@@ -1,0 +1,232 @@
+// Transport layer: moves JSON messages between browsers. Knows nothing about
+// the game. Two interchangeable implementations with the same interface:
+//
+//   'p2p'   – WebRTC data channels via PeerJS. Real internet play. PeerJS's free
+//             public server is used only for signaling (the initial handshake);
+//             after that, game traffic flows browser-to-browser.
+//   'local' – BroadcastChannel. Tabs of the same browser talk to each other.
+//             Works offline; great for developing with 4 tabs side by side.
+//
+// Host transport:   { onPeerJoin(id), onPeerLeave(id), onMessage(id, msg),
+//                     send(id, msg), broadcast(msg), kick(id), close() }
+// Client transport: { onMessage(msg), onClose(reason), send(msg), close() }
+
+const ID_PREFIX = 'boardiators-v1-'; // namespaces our room ids on the shared PeerJS server
+const PEERJS_URL = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+const noop = () => {};
+
+const randomId = () => Math.random().toString(36).slice(2, 10);
+
+// ---------------------------------------------------------------- PeerJS ---
+
+let peerJsLoading = null;
+function loadPeerJs() {
+  if (globalThis.Peer) return Promise.resolve(globalThis.Peer);
+  peerJsLoading ??= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = PEERJS_URL;
+    s.onload = () => resolve(globalThis.Peer);
+    s.onerror = () => {
+      peerJsLoading = null;
+      reject(new Error('Could not load PeerJS (are you offline?)'));
+    };
+    document.head.append(s);
+  });
+  return peerJsLoading;
+}
+
+async function hostP2P(code) {
+  const Peer = await loadPeerJs();
+  const peer = new Peer(ID_PREFIX + code);
+  const conns = new Map();
+  const t = { onPeerJoin: noop, onPeerLeave: noop, onMessage: noop };
+
+  await new Promise((resolve, reject) => {
+    peer.on('open', resolve);
+    peer.on('error', (err) =>
+      reject(new Error(err.type === 'unavailable-id' ? 'Room code already in use' : `Network error: ${err.type}`)),
+    );
+  });
+
+  peer.on('connection', (conn) => {
+    conn.on('open', () => {
+      conns.set(conn.peer, conn);
+      t.onPeerJoin(conn.peer);
+    });
+    conn.on('data', (msg) => t.onMessage(conn.peer, msg));
+    const gone = () => {
+      if (conns.delete(conn.peer)) t.onPeerLeave(conn.peer);
+    };
+    conn.on('close', gone);
+    conn.on('error', gone);
+  });
+
+  return Object.assign(t, {
+    send: (id, msg) => conns.get(id)?.send(msg),
+    broadcast: (msg) => conns.forEach((c) => c.send(msg)),
+    kick: (id) => {
+      const c = conns.get(id);
+      conns.delete(id);
+      setTimeout(() => c?.close(), 200); // let the last message flush
+    },
+    close: () => peer.destroy(),
+  });
+}
+
+async function joinP2P(code) {
+  const Peer = await loadPeerJs();
+  const peer = new Peer();
+  const t = { onMessage: noop, onClose: noop };
+
+  const conn = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Timed out connecting to room')), 15000);
+    peer.on('error', (err) => {
+      clearTimeout(timer);
+      reject(new Error(err.type === 'peer-unavailable' ? 'Room not found' : `Network error: ${err.type}`));
+    });
+    peer.on('open', () => {
+      const c = peer.connect(ID_PREFIX + code, { reliable: true });
+      c.on('open', () => {
+        clearTimeout(timer);
+        resolve(c);
+      });
+    });
+  });
+
+  let closed = false;
+  const close = (reason) => {
+    if (closed) return;
+    closed = true;
+    t.onClose(reason);
+    peer.destroy();
+  };
+  conn.on('data', (msg) => t.onMessage(msg));
+  conn.on('close', () => close('Disconnected from host'));
+  peer.on('disconnected', () => {}); // signaling lost; data channel may still be fine
+
+  return Object.assign(t, {
+    send: (msg) => conn.send(msg),
+    close: () => {
+      closed = true;
+      peer.destroy();
+    },
+  });
+}
+
+// ------------------------------------------------------ BroadcastChannel ---
+// Envelope: { kind: 'probe'|'probe-ack'|'hello'|'msg'|'bye', from, to?, data? }
+
+async function hostLocal(code) {
+  const ch = new BroadcastChannel(ID_PREFIX + code);
+  const me = 'host';
+  const peers = new Set();
+  const t = { onPeerJoin: noop, onPeerLeave: noop, onMessage: noop };
+
+  // Is another tab already hosting this code?
+  const taken = await new Promise((resolve) => {
+    const probeId = randomId();
+    const onMsg = (e) => e.data.kind === 'probe-ack' && e.data.to === probeId && resolve(true);
+    ch.addEventListener('message', onMsg);
+    ch.postMessage({ kind: 'probe', from: probeId });
+    setTimeout(() => {
+      ch.removeEventListener('message', onMsg);
+      resolve(false);
+    }, 300);
+  });
+  if (taken) {
+    ch.close();
+    throw new Error('Room code already in use');
+  }
+
+  ch.onmessage = ({ data: m }) => {
+    if (m.kind === 'probe') ch.postMessage({ kind: 'probe-ack', from: me, to: m.from });
+    if (m.to && m.to !== me) return;
+    if (m.kind === 'hello' && !peers.has(m.from)) {
+      peers.add(m.from);
+      t.onPeerJoin(m.from);
+    } else if (m.kind === 'msg' && peers.has(m.from)) {
+      t.onMessage(m.from, m.data);
+    } else if (m.kind === 'bye' && peers.delete(m.from)) {
+      t.onPeerLeave(m.from);
+    }
+  };
+  let closed = false;
+  const bye = () => !closed && ch.postMessage({ kind: 'bye', from: me });
+  addEventListener('pagehide', bye);
+
+  return Object.assign(t, {
+    send: (id, data) => ch.postMessage({ kind: 'msg', from: me, to: id, data }),
+    broadcast: (data) => peers.forEach((id) => ch.postMessage({ kind: 'msg', from: me, to: id, data })),
+    kick: (id) => {
+      peers.delete(id);
+      ch.postMessage({ kind: 'bye', from: me, to: id });
+    },
+    close: () => {
+      if (closed) return;
+      bye();
+      closed = true;
+      removeEventListener('pagehide', bye);
+      ch.close();
+    },
+  });
+}
+
+async function joinLocal(code) {
+  const ch = new BroadcastChannel(ID_PREFIX + code);
+  const me = randomId();
+  const t = { onMessage: noop, onClose: noop };
+
+  const found = await new Promise((resolve) => {
+    const onMsg = (e) => e.data.kind === 'probe-ack' && e.data.to === me && resolve(true);
+    ch.addEventListener('message', onMsg);
+    ch.postMessage({ kind: 'probe', from: me });
+    setTimeout(() => {
+      ch.removeEventListener('message', onMsg);
+      resolve(false);
+    }, 500);
+  });
+  if (!found) {
+    ch.close();
+    throw new Error('Room not found');
+  }
+
+  ch.onmessage = ({ data: m }) => {
+    if (m.from !== 'host' || (m.to && m.to !== me)) return;
+    if (m.kind === 'msg') t.onMessage(m.data);
+    if (m.kind === 'bye') {
+      closed = true;
+      ch.close();
+      t.onClose('Disconnected from host');
+    }
+  };
+  let closed = false;
+  const bye = () => !closed && ch.postMessage({ kind: 'bye', from: me, to: 'host' });
+  addEventListener('pagehide', bye);
+  ch.postMessage({ kind: 'hello', from: me, to: 'host' });
+
+  return Object.assign(t, {
+    send: (data) => ch.postMessage({ kind: 'msg', from: me, to: 'host', data }),
+    close: () => {
+      if (closed) return;
+      bye();
+      closed = true;
+      removeEventListener('pagehide', bye);
+      ch.close();
+    },
+  });
+}
+
+// ----------------------------------------------------------------- API ---
+
+export function createHostTransport(code, mode) {
+  return mode === 'local' ? hostLocal(code) : hostP2P(code);
+}
+
+export function createClientTransport(code, mode) {
+  return mode === 'local' ? joinLocal(code) : joinP2P(code);
+}
+
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
+export function makeRoomCode(length = 5) {
+  return Array.from({ length }, () => CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)]).join('');
+}

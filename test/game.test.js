@@ -1,0 +1,170 @@
+// Run with: npm test   (or: node --test)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createGame, reduce, moveTargets, spearTargets, horseTargets, skillBlocker, farthestTile, Phase, RULES,
+} from '../src/game.js';
+
+const N = RULES.boardSize - 1;
+
+function ok(state, action, sender) {
+  const r = reduce(state, action, sender);
+  assert.equal(r.error, undefined, `unexpected error: ${r.error}`);
+  return r.state;
+}
+function err(state, action, sender) {
+  const r = reduce(state, action, sender);
+  assert.ok(r.error, `expected an error for ${JSON.stringify(action)}`);
+  return r.error;
+}
+function lobby(n) {
+  let s = createGame('host');
+  for (const id of ['host', 'b', 'c', 'd'].slice(0, n)) s = ok(s, { type: 'join', name: id }, id);
+  return s;
+}
+const started = (n) => ok(lobby(n), { type: 'start' }, 'host');
+/** Test setup helper: teleport players. */
+function place(s, positions) {
+  for (const [id, pos] of Object.entries(positions)) s.players.find((p) => p.id === id).pos = pos;
+  return s;
+}
+const P = (s, id) => s.players.find((p) => p.id === id);
+
+test('lobby: seats, cap at 4, host-only start', () => {
+  const s = lobby(4);
+  assert.deepEqual(s.players.map((p) => p.seat), [0, 1, 2, 3]);
+  assert.match(err(s, { type: 'join', name: 'e' }, 'e'), /full/);
+  assert.match(err(lobby(1), { type: 'start' }, 'host'), /at least/);
+  assert.match(err(lobby(2), { type: 'start' }, 'b'), /host/);
+  const g = started(4);
+  assert.equal(g.phase, Phase.PLAYING);
+  assert.deepEqual(g.players.map((p) => p.pos), [[0, 0], [N, N], [N, 0], [0, N]]);
+  assert.ok(g.players.every((p) => p.hp === 3));
+});
+
+test('move up to 2 tiles, turn order wraps', () => {
+  let s = started(3);
+  assert.equal(moveTargets(s, 'host').length, 8); // 3x3 quadrant minus self, corner
+  assert.match(err(s, { type: 'move', to: [3, 0] }, 'host'), /Illegal/);
+  assert.match(err(s, { type: 'move', to: [1, 1] }, 'b'), /turn/);
+  s = ok(s, { type: 'move', to: [2, 2] }, 'host');
+  s = ok(s, { type: 'move', to: [N - 2, N] }, 'b');
+  s = ok(s, { type: 'move', to: [N, 1] }, 'c');
+  assert.equal(s.turnSeat, 0);
+});
+
+test('state is never mutated in place', () => {
+  const s = started(2);
+  const before = JSON.stringify(s);
+  reduce(s, { type: 'move', to: [1, 1] }, 'host');
+  assert.equal(JSON.stringify(s), before);
+});
+
+test('tackling deals 1 damage and respawns the victim far away', () => {
+  let s = place(started(2), { host: [5, 5], b: [6, 6] });
+  s = ok(s, { type: 'move', to: [6, 6] }, 'host');
+  assert.equal(P(s, 'b').hp, 2);
+  assert.deepEqual(P(s, 'host').pos, [6, 6]);
+  const [x, y] = P(s, 'b').pos;
+  assert.equal(Math.max(Math.abs(x - 6), Math.abs(y - 6)), N - 6); // as far from (6,6) as the board allows
+});
+
+test('farthestTile maximizes distance to the nearest other player', () => {
+  const s = place(started(3), { host: [0, 0], c: [N, 0] });
+  const tile = farthestTile(s, P(s, 'b'));
+  assert.equal(tile[1], N); // bottom row, between the two
+});
+
+test('shield: free action, blocks its direction, limits move to 1, no horse', () => {
+  let s = place(started(2), { host: [5, 5], b: [7, 5] });
+  s = ok(s, { type: 'shield', dir: [1, 0] }, 'host'); // facing right
+  assert.equal(s.turnSeat, 0, 'shield does not end the turn');
+  assert.ok(moveTargets(s, 'host').every((t) => Math.abs(t.x - 5) <= 1 && Math.abs(t.y - 5) <= 1));
+  assert.equal(horseTargets(s, 'host').length, 0);
+  assert.match(skillBlocker(s, 'host', 'horse'), /shield/);
+  s = ok(s, { type: 'move', to: [5, 4] }, 'host'); // keeps shield, moves 1
+  // B attacks from the right side of host -> blocked: host not a target
+  place(s, { b: [7, 4] });
+  assert.ok(!moveTargets(s, 'b').some((t) => t.x === 5 && t.y === 4));
+  // From another side it's allowed
+  place(s, { b: [5, 2] });
+  assert.ok(moveTargets(s, 'b').some((t) => t.x === 5 && t.y === 4 && t.hit));
+  // Can toggle off
+  s.turnSeat = 0;
+  s = ok(s, { type: 'shield', dir: null }, 'host');
+  assert.equal(P(s, 'host').shieldDir, null);
+});
+
+test('bow: not on first turn, flies until it hits, shield blocks', () => {
+  let s = started(2);
+  assert.match(err(s, { type: 'bow', dir: [1, 1] }, 'host'), /first turn/);
+  s = ok(s, { type: 'move', to: [1, 1] }, 'host');
+  s = ok(s, { type: 'move', to: [N - 1, N - 1] }, 'b');
+  s = ok(s, { type: 'bow', dir: [1, 1] }, 'host'); // diagonal across the whole board
+  assert.equal(P(s, 'b').hp, 2);
+  assert.equal(s.lastAction.kind, 'bow');
+});
+
+test('bow is blocked by a shield facing the shooter', () => {
+  let s = place(started(2), { host: [1, 1], b: [10, 1] });
+  P(s, 'host').turnsTaken = 1;
+  P(s, 'b').shieldDir = [-1, 0];
+  s = ok(s, { type: 'bow', dir: [1, 0] }, 'host');
+  assert.equal(P(s, 'b').hp, 3);
+  assert.equal(s.lastAction.blocked, true);
+});
+
+test('spear: up to 3 tiles in 8 directions, first piece blocks the line', () => {
+  let s = place(started(3), { host: [5, 5], b: [5, 8], c: [5, 9] });
+  const t = spearTargets(s, 'host');
+  assert.deepEqual(t, [{ x: 5, y: 8, hit: true }]);
+  s = ok(s, { type: 'spear', to: [5, 8] }, 'host');
+  assert.equal(P(s, 'b').hp, 2);
+  assert.deepEqual(P(s, 'host').pos, [5, 5], 'spear does not move you');
+  place(s, { host: [0, 0], b: [10, 10], c: [N, N] });
+  s.turnSeat = 0;
+  assert.match(err(s, { type: 'spear', to: [10, 10] }, 'host'), /reach/);
+});
+
+test('horse: straight line, jumps over pieces, only the landing tile is hit', () => {
+  let s = place(started(3), { host: [2, 2], b: [4, 2], c: [6, 2] });
+  const targets = horseTargets(s, 'host');
+  assert.ok(targets.some((t) => t.x === 8 && t.y === 2 && !t.hit), 'can jump past both');
+  assert.ok(!targets.some((t) => t.x === 3 && t.y === 4), 'only straight lines');
+  s = ok(s, { type: 'horse', to: [6, 2] }, 'host');
+  assert.equal(P(s, 'b').hp, 3);
+  assert.equal(P(s, 'c').hp, 2);
+});
+
+test('heal: costs this turn and the next, +1 hp, capped, interrupted by damage', () => {
+  let s = started(2);
+  assert.match(err(s, { type: 'heal' }, 'host'), /full/);
+  P(s, 'host').hp = 1;
+  s = ok(s, { type: 'heal' }, 'host');
+  assert.equal(s.turnSeat, 1);
+  s = ok(s, { type: 'move', to: [N - 1, N - 1] }, 'b');
+  assert.equal(P(s, 'host').hp, 2, 'healed when the skipped turn passes');
+  assert.equal(s.turnSeat, 1, 'host turn was skipped');
+  // Interruption
+  s = place(s, { host: [5, 5], b: [6, 6] });
+  s.turnSeat = 0;
+  s = ok(s, { type: 'heal' }, 'host');
+  s = ok(s, { type: 'move', to: [5, 5] }, 'b');
+  assert.equal(P(s, 'host').hp, 1);
+  assert.equal(P(s, 'host').healing, false);
+  assert.equal(s.turnSeat, 0);
+});
+
+test('last gladiator standing wins; leaving passes the turn', () => {
+  let s = place(started(3), { host: [5, 5], b: [6, 6] });
+  P(s, 'b').hp = 1;
+  s = ok(s, { type: 'move', to: [6, 6] }, 'host');
+  assert.equal(P(s, 'b').alive, false);
+  assert.equal(s.turnSeat, 2, 'eliminated seat skipped');
+  s = ok(s, { type: 'leave' }, 'c');
+  assert.equal(s.phase, Phase.OVER);
+  assert.equal(s.winnerId, 'host');
+  s = ok(s, { type: 'restart' }, 'host');
+  assert.equal(s.phase, Phase.LOBBY);
+  assert.equal(s.players.length, 2);
+});

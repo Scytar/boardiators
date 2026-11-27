@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Boardiators</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main id="app">
+      <!-- MENU -->
+      <section class="screen" data-screen="menu">
+        <h1>Boardiators</h1>
+        <p class="tagline">Four gladiators. One arena. Last one standing wins.</p>
+
+        <label class="field">
+          <span>Your name</span>
+          <input id="name" maxlength="16" autocomplete="nickname" placeholder="Gladiator" />
+        </label>
+
+        <div class="menu-actions">
+          <button id="create" class="primary">Create room</button>
+          <div class="join-row">
+            <input id="join-code" maxlength="5" placeholder="CODE" aria-label="Room code" />
+            <button id="join">Join room</button>
+          </div>
+        </div>
+
+        <label class="check">
+          <input type="checkbox" id="local-mode" />
+          <span>Offline test mode <small>(tabs in this browser only)</small></span>
+        </label>
+      </section>
+
+      <!-- CONNECTING -->
+      <section class="screen" data-screen="connecting">
+        <div class="spinner" aria-hidden="true"></div>
+        <p id="connecting-text">Connecting…</p>
+        <button id="cancel-connect" class="ghost">Cancel</button>
+      </section>
+
+      <!-- LOBBY -->
+      <section class="screen" data-screen="lobby">
+        <h2>Room <span id="lobby-code" class="code"></span></h2>
+        <button id="copy-link" class="ghost small">Copy invite link</button>
+        <ul id="lobby-players" class="player-list"></ul>
+        <p id="lobby-hint" class="hint"></p>
+        <div class="row">
+          <button id="leave-lobby" class="ghost">Leave</button>
+          <button id="start" class="primary">Start game</button>
+        </div>
+      </section>
+
+      <!-- PLAYING / GAME OVER (same screen, overlay for game over) -->
+      <section class="screen" data-screen="game">
+        <div class="game-layout">
+          <div id="board" class="board" role="grid" aria-label="Arena"></div>
+          <aside class="sidebar">
+            <p class="room-tag">Room <span id="game-code" class="code"></span></p>
+            <p id="turn-banner" class="turn-banner"></p>
+
+            <div id="skills" class="skills" role="toolbar" aria-label="Actions">
+              <button data-skill="move" title="Move up to 2 tiles (1 with shield up)"><span>👣</span>Move</button>
+              <button data-skill="shield" title="Raise/lower and aim your shield. Free — doesn't end your turn"><span>🛡️</span>Shield</button>
+              <button data-skill="bow" title="Fire an arrow in a straight line across the board"><span>🏹</span>Bow</button>
+              <button data-skill="spear" title="Hit an enemy up to 3 tiles away in a straight line"><span>🔱</span>Spear</button>
+              <button data-skill="horse" title="Charge in a straight line, jumping over anything. Hits only where you land"><span>🐎</span>Horse</button>
+              <button data-skill="heal" title="Spend this turn and the next to recover 1 health"><span>❤️</span>Heal</button>
+            </div>
+
+            <div id="action-panel" class="action-panel">
+              <p id="action-hint" class="action-hint"></p>
+              <div id="dir-pad" class="dir-pad" hidden></div>
+              <button id="confirm-heal" class="primary small" hidden>Heal (skip 2 turns)</button>
+            </div>
+
+            <ul id="game-players" class="player-list compact"></ul>
+            <ol id="log" class="log"></ol>
+            <button id="leave-game" class="ghost small">Leave game</button>
+          </aside>
+        </div>
+        <div id="over" class="overlay" hidden>
+          <div class="overlay-card">
+            <h2 id="over-title"></h2>
+            <div class="row">
+              <button id="over-leave" class="ghost">Leave</button>
+              <button id="restart" class="primary">Back to lobby</button>
+            </div>
+            <p id="over-hint" class="hint"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ERROR -->
+      <section class="screen" data-screen="error">
+        <h2>Something went wrong</h2>
+        <p id="error-text"></p>
+        <button id="error-back" class="primary">Back to menu</button>
+      </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="src/app.js"></script>
+  </body>
+</html>
