@@ -5,20 +5,19 @@
 // rings out over the new beginning ("loops into itself"). Everything is
 // scheduled on the Web Audio clock, so there are no gaps or timer jitter.
 //
-//   import { startMusic, setMusicOn, isMusicOn } from './music.js';
+//   import { startMusic, setMusicVolume, setMusicMuted } from './music.js';
 //   startMusic();  // after the first user gesture (browsers block autoplay)
 
 import { audioContext } from './sfx.js';
 
 const SONG_URL = new URL('./boardiators.mp3', import.meta.url);
 const LOOP_OVERLAP = 3; // seconds before the end where the next loop starts
-const VOLUME = 0.4;
+const FULL_SCALE = 0.8; // gain at 100% volume, so 50% = 0.4
 const SCHEDULE_AHEAD = 60; // seconds of loops kept queued (background tabs throttle timers)
 
-let on = true;
-try {
-  on = localStorage.getItem('bd-music') !== '0';
-} catch {}
+// Always starts at 50% and unmuted on page load (nothing is saved).
+let volume = 0.5;
+let muted = false;
 
 let buffer = null; // decoded song
 let loading = null; // Promise while fetching/decoding
@@ -28,15 +27,24 @@ let timer = 0;
 let nextAt = 0; // audio-clock time the next loop starts
 const playing = new Set(); // scheduled/playing sources
 
-export const isMusicOn = () => on;
+export const musicVolume = () => volume;
+export const isMusicMuted = () => muted;
+const level = () => (muted ? 0 : volume * FULL_SCALE);
 
-export function setMusicOn(value) {
-  on = value;
-  try {
-    localStorage.setItem('bd-music', value ? '1' : '0');
-  } catch {}
-  if (on) startMusic();
-  else stopMusic();
+/** Volume 0..1. Changes apply immediately (short ramp to avoid clicks). */
+export function setMusicVolume(v) {
+  volume = Math.min(1, Math.max(0, v));
+  applyLevel();
+}
+export function setMusicMuted(m) {
+  muted = m;
+  applyLevel();
+}
+function applyLevel() {
+  const ac = audioContext();
+  if (!ac || !gain) return;
+  gain.gain.cancelScheduledValues(ac.currentTime);
+  gain.gain.setTargetAtTime(level(), ac.currentTime, 0.05);
 }
 
 async function load(ac) {
@@ -58,16 +66,16 @@ async function load(ac) {
 /** Starts the theme if music is on. Safe to call repeatedly. */
 export async function startMusic() {
   const ac = audioContext();
-  if (!on || !ac || timer) return;
+  if (!ac || timer) return;
   timer = -1; // "starting" — blocks re-entry while loading
   const buf = await load(ac);
-  if (!buf || !on) {
+  if (!buf) {
     timer = 0;
     return;
   }
   gain = ac.createGain();
-  gain.gain.setValueAtTime(0.0001, ac.currentTime);
-  gain.gain.exponentialRampToValueAtTime(VOLUME, ac.currentTime + 1.5); // gentle fade-in
+  gain.gain.setValueAtTime(0, ac.currentTime);
+  gain.gain.linearRampToValueAtTime(level(), ac.currentTime + 1.5); // gentle fade-in
   gain.connect(ac.destination);
   nextAt = ac.currentTime + 0.05;
   schedule();
@@ -87,26 +95,4 @@ function schedule() {
     playing.add(src);
     nextAt += period;
   }
-}
-
-function stopMusic() {
-  const ac = audioContext();
-  if (timer > 0) clearInterval(timer);
-  timer = 0;
-  if (!ac || !gain) return;
-  const g = gain;
-  const sources = [...playing];
-  playing.clear();
-  gain = null;
-  g.gain.cancelScheduledValues(ac.currentTime);
-  g.gain.setValueAtTime(g.gain.value, ac.currentTime);
-  g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.4); // quick fade-out
-  setTimeout(() => {
-    sources.forEach((s) => {
-      try {
-        s.stop();
-      } catch {}
-    });
-    g.disconnect();
-  }, 450);
 }

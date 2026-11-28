@@ -1,45 +1,63 @@
 // Tiny synthesized sound effects (Web Audio). No audio files to load or license.
 //
-//   import { sfx, unlockAudio, setMuted, isMuted } from './sfx.js';
+//   import { sfx, unlockAudio, setSfxVolume, setSfxMuted } from './sfx.js';
 //   sfx.damage();
 //
 // Browsers only allow audio after a user gesture, so call unlockAudio() from
 // the first click/keypress (app.js does this globally).
 
+// Volume 0..1 (the settings slider). Always starts at 50% and unmuted on page
+// load, on purpose: nothing here is saved.
+const FULL_SCALE = 0.7; // gain at 100%, so 50% = 0.35
 let ctx = null;
 let master = null;
+let volume = 0.5;
 let muted = false;
-try {
-  muted = localStorage.getItem('bd-muted') === '1';
-} catch {}
 
+const effectiveGain = () => (muted ? 0 : volume * FULL_SCALE);
+
+const unlockListeners = new Set();
+
+/**
+ * Creates/resumes the AudioContext. Browsers only let it run after a user
+ * gesture (Chrome sometimes allows it earlier for sites you play media on a
+ * lot), so this is called once at load (may stay locked) and on every gesture.
+ */
 export function unlockAudio() {
   if (!ctx) {
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!AC) return;
     ctx = new AC();
     master = ctx.createGain();
-    master.gain.value = muted ? 0 : 0.35;
+    master.gain.value = effectiveGain();
     master.connect(ctx.destination);
+    ctx.addEventListener('statechange', () => unlockListeners.forEach((fn) => fn(audioUnlocked())));
   }
-  if (ctx.state === 'suspended') ctx.resume();
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 }
+
+/** True once the browser lets audio play. */
+export const audioUnlocked = () => ctx?.state === 'running';
+/** Calls fn(unlocked) whenever that changes. */
+export const onAudioUnlock = (fn) => unlockListeners.add(fn);
 
 /** The shared AudioContext (null until the first user gesture). */
 export const audioContext = () => ctx;
 
-export const isMuted = () => muted;
-export function setMuted(m) {
+export const sfxVolume = () => volume;
+export const isSfxMuted = () => muted;
+export function setSfxVolume(v) {
+  volume = Math.min(1, Math.max(0, v));
+  if (master) master.gain.value = effectiveGain();
+}
+export function setSfxMuted(m) {
   muted = m;
-  try {
-    localStorage.setItem('bd-muted', m ? '1' : '0');
-  } catch {}
-  if (master) master.gain.value = m ? 0 : 0.35;
+  if (master) master.gain.value = effectiveGain();
 }
 
 /** One oscillator note with a quick attack/decay envelope. */
 function tone(freq, { at = 0, dur = 0.15, type = 'sine', vol = 0.6, slideTo = null } = {}) {
-  if (!ctx || muted) return;
+  if (!ctx || muted || volume === 0) return;
   const t = ctx.currentTime + at;
   const osc = ctx.createOscillator();
   const g = ctx.createGain();
@@ -56,7 +74,7 @@ function tone(freq, { at = 0, dur = 0.15, type = 'sine', vol = 0.6, slideTo = nu
 
 /** Short filtered noise burst (hits, impacts). */
 function noise({ at = 0, dur = 0.12, vol = 0.5, freq = 1200 } = {}) {
-  if (!ctx || muted) return;
+  if (!ctx || muted || volume === 0) return;
   const t = ctx.currentTime + at;
   const len = Math.ceil(ctx.sampleRate * dur);
   const buf = ctx.createBuffer(1, len, ctx.sampleRate);

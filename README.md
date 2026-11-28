@@ -90,12 +90,16 @@ There's no Move button: moving is what you do unless a skill is selected.
 
 **Action replays (turn-based):** every action plays a 1-second animation with its own sound. Moves slide (with footsteps), Horse leaps across (gallop), arrows fly, spears thrust and pull back, and Heal glows. Hits flash the victim away at the moment of impact, and the victim pops back in at their respawn tile. The next player can't act until the replay ends; anything they queue fires right after it. Real-time mode stays instant.
 
-**Theme song:** put your track at `src/boardiators.mp3`. It starts with your first click or key press (browsers block autoplay) and plays on every screen. Each loop starts 3 seconds before the end of the file, so the ending rings out over the new beginning. To change the overlap or volume, edit `LOOP_OVERLAP` and `VOLUME` in `src/music.js`. The **Music** switch on the title screen and in the ☰ menu turns it off, and the choice is remembered. Without the file, the game just runs silently.
+**Theme song:** put your track at `src/boardiators.mp3`. It starts with your first click or key press (browsers block autoplay) and plays on every screen. Each loop starts 3 seconds before the end of the file, so the ending rings out over the new beginning. To change the overlap, edit `LOOP_OVERLAP` in `src/music.js`. Without the file, the game just runs silently.
 
-**Sounds** play for joining a room, players coming and going, the countdown and the start, your turn, each action (turn-based), raising and lowering a shield, hits, blocks, deaths, and victory or defeat. Mute them in the ☰ menu.
+**Sounds** play for joining a room, players coming and going, the countdown and the start, your turn, each action (turn-based), raising and lowering a shield, hits, blocks, deaths, and victory or defeat.
+
+**Autoplay:** browsers don't let a page play sound until you click, tap or press a key. The game tries to start the music as soon as the page opens. Chrome sometimes allows that on sites you often play media on. Otherwise a **🔇 Sound off — tap to turn on** pill shows next to ⚙ until your first interaction.
+
+**Audio settings (⚙):** the gear button is on every screen (top-right on the menus, next to ☰ in game). It opens a panel with a volume slider and a mute button for **Music** and for **Effects**. Both start at 50% and unmuted every time the game opens; nothing is saved.
 
 - The board always fills the largest square that fits the screen. The action bar sits underneath in portrait and on the right in landscape. Number badges on the skill buttons are hidden on touch screens.
-- **☰ button:** opens the menu (room code, players, log, sound and stick toggles, controls help, invite, leave). Drag it to any corner; it snaps there and remembers your choice.
+- **☰ button:** opens the menu (room code, players, log, drag-to-act toggle, controls help, invite, leave). Drag it to any corner; it snaps there and remembers your choice.
 
 ## Architecture
 

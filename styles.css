@@ -345,6 +345,49 @@ kbd {
 @keyframes pop { 0% { transform: scale(1.6); opacity: 0; } 25% { transform: scale(1); opacity: 1; } 100% { transform: scale(0.9); opacity: 0.85; } }
 
 /* ---------- Panel extras ---------- */
+/* ---------- Audio settings ---------- */
+.settings-btn {
+  --size: 40px;
+  position: fixed; z-index: 30; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+  width: var(--size); height: var(--size); padding: 0; border-radius: 50%;
+  display: grid; place-items: center; font-size: 1.2rem; line-height: 1;
+  background: rgba(33, 31, 39, 0.92); border: 1px solid var(--line); color: var(--text);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); backdrop-filter: blur(6px);
+}
+/* In game: beside the ☰ button, on the side facing the middle of the screen */
+body.in-game .settings-btn { top: auto; right: auto; bottom: auto; left: auto; }
+body.in-game .settings-btn[data-corner='tl'] { top: calc(var(--wrap-top) + 12px); left: calc(var(--wrap-left) + 64px); }
+body.in-game .settings-btn[data-corner='tr'] { top: calc(var(--wrap-top) + 12px); right: calc(var(--wrap-right) + 64px); }
+body.in-game .settings-btn[data-corner='bl'] { bottom: calc(var(--wrap-bottom) + 12px); left: calc(var(--wrap-left) + 64px); }
+body.in-game .settings-btn[data-corner='br'] { bottom: calc(var(--wrap-bottom) + 12px); right: calc(var(--wrap-right) + 64px); }
+.sound-pill {
+  position: fixed; z-index: 30; top: calc(16px + env(safe-area-inset-top)); right: calc(62px + env(safe-area-inset-right));
+  display: flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; font-size: 0.82rem;
+  background: rgba(33, 31, 39, 0.92); border: 1px solid var(--accent); color: var(--text);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); animation: nudge 2.4s ease-in-out infinite;
+}
+.sound-pill[hidden] { display: none; }
+@keyframes nudge { 0%, 100% { transform: none; } 50% { transform: translateX(-3px); } }
+@media (prefers-reduced-motion: reduce) { .sound-pill { animation: none; } }
+body.in-game .sound-pill { display: none; }
+body.fab-dragging .settings-btn { opacity: 0; pointer-events: none; }
+
+.modal {
+  width: min(380px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--panel, #1d1c22); color: var(--text); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+}
+.modal::backdrop { background: rgba(8, 8, 12, 0.6); backdrop-filter: blur(2px); }
+.modal form { display: flex; flex-direction: column; gap: 14px; }
+.modal h2 { margin: 0; font-size: 1.15rem; }
+.audio-row { display: grid; grid-template-columns: 40px 64px 1fr 44px; align-items: center; gap: 10px; }
+.audio-row label { font-size: 0.95rem; }
+.audio-row input[type='range'] { width: 100%; accent-color: var(--accent); }
+.audio-row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 0.85rem; }
+.audio-row.muted input[type='range'], .audio-row.muted output, .audio-row.muted label { opacity: 0.4; }
+.mute-btn { width: 40px; height: 40px; padding: 0; border-radius: 10px; font-size: 1.15rem; line-height: 1; display: grid; place-items: center; }
+.mute-btn[aria-pressed='true'] { border-color: var(--danger); }
+.modal .hint { font-size: 0.8rem; text-align: center; }
+
 .toggles { display: flex; gap: 16px; }
 .toggles .check { justify-content: flex-start; color: var(--text); }
 .help summary { cursor: pointer; color: var(--muted); font-size: 0.88rem; }

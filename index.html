@@ -32,11 +32,6 @@
           <span>Offline test mode <small>(tabs in this browser only)</small></span>
         </label>
 
-        <label class="check">
-          <input type="checkbox" class="opt-music" id="menu-music" />
-          <span>Music</span>
-        </label>
-
         <p class="version" id="version"></p>
       </section>
 
@@ -128,8 +123,6 @@
           <ul id="game-players" class="player-list compact"></ul>
           <ol id="log" class="log"></ol>
           <div class="toggles">
-            <label class="check"><input type="checkbox" id="opt-sound" /> <span>Sound</span></label>
-            <label class="check"><input type="checkbox" class="opt-music" /> <span>Music</span></label>
             <label class="check"><input type="checkbox" id="opt-stick" /> <span>Drag to act</span></label>
           </div>
           <details class="help">
@@ -168,6 +161,30 @@
         <button id="error-back" class="primary">Back to menu</button>
       </section>
     </main>
+
+    <!-- Audio settings: visible on every screen (in game it sits next to the ☰ button) -->
+    <button id="sound-pill" class="sound-pill" type="button" title="Browsers keep audio off until you interact with the page">🔇 <span>Sound off — tap to turn on</span></button>
+    <button id="settings-btn" class="settings-btn open-audio" type="button" aria-label="Audio settings" title="Audio settings">⚙</button>
+
+    <dialog id="audio-dialog" class="modal" aria-labelledby="audio-title">
+      <form method="dialog">
+        <h2 id="audio-title">Audio</h2>
+        <div class="audio-row">
+          <button type="button" class="mute-btn" id="bgm-mute" aria-pressed="false" title="Mute music">🎵</button>
+          <label for="bgm-vol">Music</label>
+          <input type="range" id="bgm-vol" min="0" max="100" step="1" />
+          <output id="bgm-val" for="bgm-vol"></output>
+        </div>
+        <div class="audio-row">
+          <button type="button" class="mute-btn" id="sfx-mute" aria-pressed="false" title="Mute sound effects">🔊</button>
+          <label for="sfx-vol">Effects</label>
+          <input type="range" id="sfx-vol" min="0" max="100" step="1" />
+          <output id="sfx-val" for="sfx-vol"></output>
+        </div>
+        <p class="hint">Both start at 50% each time the game opens.</p>
+        <button class="primary" value="close">Done</button>
+      </form>
+    </dialog>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 

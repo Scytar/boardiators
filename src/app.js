@@ -10,10 +10,10 @@ import { StateMachine } from './fsm.js';
 import { hostSession, joinSession } from './session.js';
 import { makeRoomCode } from './net.js';
 import { setupKeyboard, setupStick } from './controls.js';
-import { sfx, unlockAudio, setMuted, isMuted } from './sfx.js';
+import { sfx, unlockAudio, audioUnlocked, onAudioUnlock, setSfxVolume, setSfxMuted, sfxVolume, isSfxMuted } from './sfx.js';
 import { VERSION } from './version.js';
 import { playAction } from './fx.js';
-import { startMusic, setMusicOn, isMusicOn } from './music.js';
+import { startMusic, setMusicVolume, setMusicMuted, musicVolume, isMusicMuted } from './music.js';
 import {
   RULES, DIRS, COLORS, Phase, Mode, currentPlayer, playerById, isRealtime, boardSize, notReady,
   colorOwners, cooldownLeft, countdownLeft, shieldCooldown,
@@ -153,6 +153,62 @@ const onGesture = () => {
 addEventListener('pointerdown', onGesture, { capture: true });
 addEventListener('keydown', onGesture, { capture: true });
 
+// Try right away: allowed in some cases (e.g. Chrome, for sites you often play
+// media on). Otherwise the "sound is off" pill shows until the first gesture.
+const soundPill = $('#sound-pill');
+const updateSoundPill = () => (soundPill.hidden = audioUnlocked());
+onAudioUnlock((unlocked) => {
+  updateSoundPill();
+  if (unlocked) startMusic();
+});
+unlockAudio();
+updateSoundPill();
+
+// ------------------------------------------------------ Audio settings ---
+// Modal with volume + mute for music (BGM) and sound effects (SFX).
+
+const audioDialog = $('#audio-dialog');
+const audioUi = {
+  bgm: { vol: $('#bgm-vol'), val: $('#bgm-val'), mute: $('#bgm-mute'), on: '🎵', off: '🔇',
+    get: musicVolume, set: setMusicVolume, muted: isMusicMuted, setMuted: setMusicMuted },
+  sfx: { vol: $('#sfx-vol'), val: $('#sfx-val'), mute: $('#sfx-mute'), on: '🔊', off: '🔇',
+    get: sfxVolume, set: setSfxVolume, muted: isSfxMuted, setMuted: setSfxMuted },
+};
+function syncAudioUi() {
+  for (const ch of Object.values(audioUi)) {
+    const pct = Math.round(ch.get() * 100);
+    ch.vol.value = pct;
+    ch.val.textContent = `${pct}%`;
+    ch.mute.textContent = ch.muted() ? ch.off : ch.on;
+    ch.mute.setAttribute('aria-pressed', String(ch.muted()));
+    ch.vol.closest('.audio-row').classList.toggle('muted', ch.muted());
+  }
+}
+for (const [name, ch] of Object.entries(audioUi)) {
+  ch.vol.addEventListener('input', () => {
+    ch.set(ch.vol.value / 100);
+    if (ch.muted() && ch.vol.value > 0) ch.setMuted(false); // moving the slider unmutes
+    syncAudioUi();
+  });
+  if (name === 'sfx') ch.vol.addEventListener('change', () => sfx.playerJoin()); // preview at the new level
+  ch.mute.addEventListener('click', () => {
+    ch.setMuted(!ch.muted());
+    syncAudioUi();
+  });
+}
+document.querySelectorAll('.open-audio').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    unlockAudio();
+    startMusic();
+    syncAudioUi();
+    audioDialog.showModal();
+  }),
+);
+audioDialog.addEventListener('click', (e) => {
+  if (e.target === audioDialog) audioDialog.close(); // click on the backdrop
+});
+syncAudioUi();
+
 // -------------------------------------------------------- Menu / lobby ---
 
 function readName() {
@@ -222,18 +278,6 @@ $('#colors').addEventListener('click', (e) => {
 });
 
 // Options in the in-game panel
-$('#opt-sound').checked = !isMuted();
-$('#opt-sound').onchange = (e) => setMuted(!e.target.checked);
-// Music toggles (title screen + in-game panel), kept in sync
-const musicBoxes = document.querySelectorAll('.opt-music');
-musicBoxes.forEach((box) => {
-  box.checked = isMusicOn();
-  box.onchange = (e) => {
-    unlockAudio();
-    setMusicOn(e.target.checked);
-    musicBoxes.forEach((b) => (b.checked = e.target.checked));
-  };
-});
 $('#opt-stick').checked = ctx.stickOn;
 $('#opt-stick').onchange = (e) => {
   ctx.stickOn = e.target.checked;
@@ -447,7 +491,7 @@ $('#confirm-heal').onclick = () => confirmHeal('buffer');
 
 // Keyboard
 setupKeyboard({
-  enabled: () => app.state === 'game',
+  enabled: () => app.state === 'game' && !audioDialog.open,
   onDirection: (vec) => {
     if (ctx.skill === 'heal') return;
     perform({ skill: ctx.skill, vec }, 'premove');
@@ -495,6 +539,7 @@ let fabDrag = null;
 function placeFab() {
   fab.dataset.corner = fabCorner;
   panel.dataset.corner = fabCorner;
+  $('#settings-btn').dataset.corner = fabCorner; // in game the gear rides next to ☰
   fab.style.left = fab.style.top = '';
 }
 placeFab();
@@ -518,6 +563,7 @@ fab.addEventListener('pointermove', (e) => {
   if (!fabDrag.moved && Math.hypot(dx, dy) < 6) return;
   fabDrag.moved = true;
   fab.classList.add('dragging');
+  document.body.classList.add('fab-dragging');
   const { rect } = fabDrag;
   fab.style.left = `${clamp(rect.left + dx, 4, innerWidth - rect.width - 4)}px`;
   fab.style.top = `${clamp(rect.top + dy, 4, innerHeight - rect.height - 4)}px`;
@@ -527,6 +573,7 @@ function endFabDrag(cancelled) {
   const { moved } = fabDrag;
   fabDrag = null;
   fab.classList.remove('dragging');
+  document.body.classList.remove('fab-dragging');
   if (!moved) {
     if (!cancelled) setPanel(panel.hidden);
     return;
