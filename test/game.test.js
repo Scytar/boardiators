@@ -85,24 +85,76 @@ test('farthestTile maximizes distance to the nearest other player', () => {
   assert.equal(tile[1], N); // bottom row, between the two
 });
 
-test('shield: free action, blocks its direction, limits move to 1, no horse', () => {
+test('shield: free action, limits move to 1, no horse, can be lowered', () => {
   let s = place(started(2), { host: [5, 5], b: [7, 5] });
   s = ok(s, { type: 'shield', dir: [1, 0] }, 'host'); // facing right
   assert.equal(s.turnSeat, 0, 'shield does not end the turn');
   assert.ok(moveTargets(s, 'host').every((t) => Math.abs(t.x - 5) <= 1 && Math.abs(t.y - 5) <= 1));
   assert.equal(horseTargets(s, 'host').length, 0);
   assert.match(skillBlocker(s, 'host', 'horse'), /shield/);
-  s = ok(s, { type: 'move', to: [5, 4] }, 'host'); // keeps shield, moves 1
-  // B attacks from the right side of host -> blocked: host not a target
-  place(s, { b: [7, 4] });
-  assert.ok(!moveTargets(s, 'b').some((t) => t.x === 5 && t.y === 4));
-  // From another side it's allowed
-  place(s, { b: [5, 2] });
-  assert.ok(moveTargets(s, 'b').some((t) => t.x === 5 && t.y === 4 && t.hit));
-  // Can toggle off
-  s.turnSeat = 0;
   s = ok(s, { type: 'shield', dir: null }, 'host');
   assert.equal(P(s, 'host').shieldDir, null);
+  assert.equal(P(s, 'host').shieldTurns, 0, 'lowering by choice has no cooldown');
+});
+
+test('shield blocks one hit from its direction, then breaks for 2 turns', () => {
+  let s = place(started(2), { host: [5, 5], b: [7, 5] });
+  s = ok(s, { type: 'shield', dir: [1, 0] }, 'host');
+  s = ok(s, { type: 'move', to: [5, 4] }, 'host'); // keeps shield, moves 1 → now at (5,4)
+  place(s, { b: [6, 4] }); // b attacks from the right (shield side)
+  const t = moveTargets(s, 'b').find((t) => t.x === 5 && t.y === 4);
+  assert.deepEqual([t.hit, t.blocked], [true, true], 'attack is allowed but marked as blocked');
+  s = ok(s, { type: 'move', to: [5, 4] }, 'b');
+  assert.equal(P(s, 'host').hp, 3, 'no damage');
+  assert.deepEqual(P(s, 'b').pos, [6, 4], 'attacker bounces off');
+  assert.equal(P(s, 'host').shieldDir, null, 'shield broke');
+  assert.equal(P(s, 'host').shieldTurns, 2);
+  // Host turn 1 after the break: can't raise
+  assert.match(skillBlocker(s, 'host', 'shield'), /broken \(2 turns\)/);
+  assert.match(err(s, { type: 'shield', dir: [1, 0] }, 'host'), /broken/);
+  s = ok(s, { type: 'move', to: [3, 2] }, 'host');
+  s = ok(s, { type: 'move', to: [7, 4] }, 'b');
+  // Host turn 2: still broken
+  assert.match(skillBlocker(s, 'host', 'shield'), /broken \(1 turn\)/);
+  s = ok(s, { type: 'move', to: [2, 2] }, 'host');
+  s = ok(s, { type: 'move', to: [8, 4] }, 'b');
+  // Host turn 3: available again
+  assert.equal(skillBlocker(s, 'host', 'shield'), null);
+  s = ok(s, { type: 'shield', dir: [0, 1] }, 'host');
+});
+
+test('a blocked hit from another side still does damage', () => {
+  let s = place(started(2), { host: [5, 5], b: [5, 3] });
+  s = ok(s, { type: 'shield', dir: [1, 0] }, 'host');
+  s = ok(s, { type: 'move', to: [5, 4] }, 'host');
+  s = ok(s, { type: 'move', to: [5, 4] }, 'b'); // from above, shield faces right
+  assert.equal(P(s, 'host').hp, 2);
+});
+
+test('spear and horse also break the shield instead of damaging', () => {
+  let s = place(started(2), { host: [5, 5], b: [8, 5] });
+  P(s, 'host').shieldDir = [1, 0];
+  s.turnSeat = 1;
+  s = ok(s, { type: 'spear', to: [5, 5] }, 'b');
+  assert.equal(P(s, 'host').hp, 3);
+  assert.equal(P(s, 'host').shieldDir, null);
+  assert.equal(s.lastAction.blocked, true);
+  s = place(s, { b: [11, 5] });
+  P(s, 'host').shieldDir = [1, 0];
+  P(s, 'host').shieldTurns = 0;
+  s.turnSeat = 1;
+  s = ok(s, { type: 'horse', to: [5, 5] }, 'b');
+  assert.deepEqual(P(s, 'b').pos, [11, 5], 'rider stays put');
+  assert.equal(P(s, 'host').hp, 3);
+});
+
+test('real-time: broken shield waits 2 cooldowns', () => {
+  let s = place(started(2, { mode: Mode.REALTIME, cooldown: 2 }), { host: [5, 5], b: [8, 5] });
+  s = ok(s, { type: 'shield', dir: [1, 0] }, 'host', 0);
+  s = ok(s, { type: 'spear', to: [5, 5] }, 'b', 0);
+  assert.equal(P(s, 'host').shieldDir, null);
+  assert.match(err(s, { type: 'shield', dir: [1, 0] }, 'host', 3999), /broken/);
+  s = ok(s, { type: 'shield', dir: [1, 0] }, 'host', 4000);
 });
 
 test('bow: not on first turn, flies until it hits, shield blocks', () => {
@@ -127,7 +179,7 @@ test('bow is blocked by a shield facing the shooter', () => {
 test('spear: up to 3 tiles in 8 directions, first piece blocks the line', () => {
   let s = place(started(3), { host: [5, 5], b: [5, 8], c: [5, 9] });
   const t = spearTargets(s, 'host');
-  assert.deepEqual(t, [{ x: 5, y: 8, hit: true }]);
+  assert.deepEqual(t, [{ x: 5, y: 8, hit: true, blocked: false }]);
   s = ok(s, { type: 'spear', to: [5, 8] }, 'host');
   assert.equal(P(s, 'b').hp, 2);
   assert.deepEqual(P(s, 'host').pos, [5, 5], 'spear does not move you');

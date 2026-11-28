@@ -9,7 +9,7 @@ import { hostSession, joinSession } from './session.js';
 import { makeRoomCode } from './net.js';
 import {
   RULES, DIRS, Phase, Mode, currentPlayer, playerById, pieceAt, isRealtime, boardSize, notReady,
-  cooldownLeft, moveTargets, spearTargets, horseTargets, skillBlocker, arrowPath,
+  cooldownLeft, shieldCooldown, moveTargets, spearTargets, horseTargets, skillBlocker, arrowPath,
 } from './game.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -189,7 +189,14 @@ $('#skills').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-skill]');
   if (!btn || btn.disabled) return;
   const skill = btn.dataset.skill;
-  ctx.skill = ctx.skill === skill && skill !== 'move' ? 'move' : skill; // tap again to cancel
+  const me = playerById(ctx.session.state, ctx.session.myId);
+  if (skill === 'shield' && me?.shieldDir) {
+    // Shield is up: one tap lowers it (free) and goes back to moving.
+    dispatch({ type: 'shield', dir: null });
+    ctx.skill = 'move';
+  } else {
+    ctx.skill = ctx.skill === skill && skill !== 'move' ? 'move' : skill; // tap again to cancel
+  }
   render();
 });
 
@@ -208,8 +215,8 @@ $('#board').addEventListener('click', (e) => {
   const to = [Number(sq.dataset.x), Number(sq.dataset.y)];
   const dir = [Math.sign(to[0] - me.pos[0]), Math.sign(to[1] - me.pos[1])];
   if (ctx.skill === 'shield') {
-    // Tap a neighbour to aim the shield there; tap yourself to lower it. Free action.
-    dispatch({ type: 'shield', dir: dir[0] || dir[1] ? dir : null });
+    // Tap a neighbour to raise the shield facing it. Free action.
+    dispatch({ type: 'shield', dir });
   } else if (ctx.skill === 'bow') {
     dispatch({ type: 'bow', dir });
   } else {
@@ -322,15 +329,30 @@ function startClock() {
     rafId = requestAnimationFrame(tick);
     const s = ctx.session?.state;
     if (!s || !isRealtime(s) || s.phase !== Phase.PLAYING) return;
+    const me = playerById(s, ctx.session.myId);
     const ready = updateCooldownHud(s);
-    if (wasReady !== null && ready !== wasReady) render();
-    wasReady = ready;
+    const broken = updateShieldButton(s, me, ctx.session.now());
+    const sig = `${ready}|${broken}`;
+    if (wasReady !== null && sig !== wasReady) render();
+    wasReady = sig;
   };
   rafId = requestAnimationFrame(tick);
 }
 function stopClock() {
   cancelAnimationFrame(rafId);
   wasReady = null;
+}
+
+/** Shield button: "Lower" while raised, a countdown badge while broken. Returns true if broken. */
+function updateShieldButton(s, me, now) {
+  const btn = document.querySelector('#skills [data-skill=shield]');
+  const cd = me?.alive ? shieldCooldown(s, me.id, now) : null;
+  btn.querySelector('.lbl').textContent = me?.shieldDir ? 'Lower' : 'Shield';
+  const badge = btn.querySelector('.badge');
+  badge.hidden = !cd;
+  if (cd) badge.textContent = cd.turns ? String(cd.turns) : `${Math.ceil(cd.ms / 1000)}s`;
+  btn.classList.toggle('broken', Boolean(cd));
+  return Boolean(cd);
 }
 
 /** Updates the banner for real-time mode. Returns true when the player can act. */
@@ -383,7 +405,7 @@ function render() {
 
 const hearts = (hp) => '♥'.repeat(Math.max(0, hp)) + '♡'.repeat(Math.max(0, RULES.maxHp - hp));
 
-function playerItem(p, { me, turn, inGame, lobby, hostId } = {}) {
+function playerItem(p, { me, turn, inGame, lobby, hostId, broken } = {}) {
   const li = document.createElement('li');
   li.classList.toggle('turn', Boolean(turn));
   li.classList.toggle('dead', Boolean(inGame && !p.alive));
@@ -408,6 +430,7 @@ function playerItem(p, { me, turn, inGame, lobby, hostId } = {}) {
     p.id === hostId ? 'host' : '',
     p.id === me ? 'you' : '',
     inGame && p.shieldDir ? `🛡️${dirArrow(p.shieldDir)}` : '',
+    inGame && broken ? 'shield broken' : '',
     inGame && p.healing ? 'healing' : '',
     p.connected === false ? 'left' : '',
   ]
@@ -526,7 +549,6 @@ function targetsFor(s, meId, skill) {
         list.push({ x, y, shield: true, selected: me.shieldDir?.[0] === d[0] && me.shieldDir?.[1] === d[1] });
       }
     }
-    if (me.shieldDir) list.push({ x: me.pos[0], y: me.pos[1], shield: true, lower: true });
   }
   return new Map(list.map((t) => [`${t.x},${t.y}`, t]));
 }
@@ -576,7 +598,7 @@ function renderGame(s) {
     const t = targets.get(key);
     if (t) {
       cls += ' target';
-      if (t.hit) cls += ' hit';
+      if (t.hit) cls += t.blocked ? ' hit blocked-hit' : ' hit';
       if (t.shield) cls += t.lower ? ' shield-lower' : ' shield-dir';
       if (t.selected) cls += ' selected';
     }
@@ -594,7 +616,7 @@ function renderGame(s) {
   $('#my-hp').textContent = me ? hearts(me.hp) : '';
   $('#my-hp').style.color = me?.color ?? '';
   if (realtime && s.phase === Phase.PLAYING) {
-    wasReady = updateCooldownHud(s);
+    wasReady = `${updateCooldownHud(s)}|${Boolean(me?.alive && shieldCooldown(s, meId, now))}`;
   } else {
     $('#cooldown-fill').style.transform = 'scaleX(0)';
     banner.classList.toggle('mine', myTurn);
@@ -613,6 +635,7 @@ function renderGame(s) {
     btn.classList.toggle('active-shield', skill === 'shield' && Boolean(me?.shieldDir));
     btn.title = blocker ? `${btn.title.split(' — ')[0]} — ${blocker}` : btn.title.split(' — ')[0];
   }
+  updateShieldButton(s, me, now);
   $('#action-hint').textContent = hintFor(s, me, myTurn, recovering);
   $('#confirm-heal').hidden = !(myTurn && ctx.skill === 'heal');
   $('#confirm-heal').disabled = recovering;
@@ -623,7 +646,7 @@ function renderGame(s) {
     $('#mode-tag').textContent = realtime ? `Real-time · ${s.settings.cooldown}s` : 'Turn-based';
     $('#game-players').replaceChildren(
       ...s.players.map((p) =>
-        playerItem(p, { me: meId, inGame: true, hostId: s.hostId, turn: !realtime && p.seat === s.turnSeat && s.phase === Phase.PLAYING }),
+        playerItem(p, { me: meId, inGame: true, hostId: s.hostId, broken: p.alive && Boolean(shieldCooldown(s, p.id, now)), turn: !realtime && p.seat === s.turnSeat && s.phase === Phase.PLAYING }),
       ),
     );
     const log = $('#log');
@@ -657,7 +680,7 @@ function hintFor(s, me, myTurn, recovering) {
     case 'move':
       return me.shieldDir ? `Shield up: move 1 tile${wait}, or pick a skill.` : `Tap a tile to move up to 2${wait}, or pick a skill.`;
     case 'shield':
-      return me.shieldDir ? 'Tap a neighbour to re-aim, or yourself to lower. Free.' : 'Tap a neighbouring tile to face your shield there. Free.';
+      return 'Tap a neighbouring tile to raise your shield facing it. Free. It breaks after blocking one hit.';
     case 'bow':
       return `Tap any highlighted tile to shoot in that direction${wait}.`;
     case 'spear':

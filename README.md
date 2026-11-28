@@ -40,13 +40,13 @@ Hitting someone deals 1 damage, and they **respawn on the empty tile farthest fr
 | Action | What it does |
 |---|---|
 | 👣 **Move** | To any tile up to 2 away (you can step over others). Landing on an enemy hits them and you take their tile. |
-| 🛡️ **Shield** | Face one of 8 directions. Attacks from that direction can't hurt you. While it's up you can only move 1 tile and can't use Horse. Free action. |
+| 🛡️ **Shield** | Free action. Tap Shield, then a neighbouring tile, to face that way; tap the button again to lower it. It blocks **one** hit from that direction, then breaks and can't be raised for your next 2 turns (real-time: 2× the cooldown). While it's up you can only move 1 tile and can't use Horse. |
 | 🏹 **Bow** | Pick a direction. The arrow flies across the whole board and hits the first gladiator in its path. Not allowed on your first turn. |
 | 🔱 **Spear** | Hit an enemy up to 3 tiles away in a straight or diagonal line. The first piece in a line stops the spear. |
 | 🐎 **Horse** | Charge up to 6 tiles in a straight line, jumping over anything. Only the landing tile is hit. |
 | ❤️ **Heal** | Uses this turn and your next one, then gives +1 health (max 3). Getting hit cancels it. |
 
-"From that direction" means the 8-way direction from the defender toward the attacker. A shield facing ↗ blocks anything coming from up-right, at any distance. You can't move or charge onto an enemy whose shield faces you, and an arrow that hits a shield is stopped.
+"From that direction" means the 8-way direction from the defender toward the attacker. A shield facing ↗ blocks anything coming from up-right, at any distance. Attacking into a shield is allowed, and the target shows a dashed steel ring: the hit does no damage, breaks the shield, and the attacker stays where they were (their turn or cooldown is still spent). An arrow that hits a shield stops there.
 
 All the numbers (ranges, health, size limits, cooldown limits) are in `RULES` at the top of `src/game.js`.
 
@@ -73,7 +73,7 @@ The other players press **I'm ready**. The host can start once everyone is ready
 
 - The board always fills the largest square that fits the screen. The action bar sits underneath in portrait and on the right in landscape.
 - **☰ button:** tap it to open the menu (room code, players and health, log, invite, leave). Drag it to any corner; it snaps there and remembers your choice.
-- **Shield:** tap Shield, then tap a neighbouring tile to face that way. Tap yourself to lower it.
+- **Shield:** tap Shield, then a neighbouring tile, to raise it; you're returned to Move automatically. One tap on the button (now labelled *Lower*) lowers it. While broken, the button shows the turns or seconds left.
 - **Bow:** tap any highlighted tile to shoot in that direction.
 - **Esc** cancels the selected skill or closes the menu.
 

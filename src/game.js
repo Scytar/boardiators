@@ -23,6 +23,8 @@ export const RULES = Object.freeze({
   cooldownDefault: 3,
   cooldownGraceMs: 150, // tolerance for clock offset / latency between peers
   healCooldownFactor: 2, // heal "costs two turns"
+  shieldBreakTurns: 2, // after blocking a hit, the shield is down for this many of your turns
+  // (real-time: this many cooldowns' worth of seconds)
 });
 
 export const Mode = Object.freeze({ TURN: 'turn', REALTIME: 'realtime' });
@@ -94,6 +96,21 @@ export function cooldownLeft(s, playerId, now) {
   return Math.max(0, p.readyAt - now);
 }
 
+/** Is the shield usable again after breaking? */
+function shieldReady(s, p, now) {
+  return isRealtime(s) ? now >= p.shieldReadyAt : p.shieldTurns <= 0;
+}
+
+/**
+ * How long until a broken shield can be raised again:
+ * { turns } in turn mode, { ms } in real-time, or null if it's available.
+ */
+export function shieldCooldown(s, playerId, now) {
+  const p = playerById(s, playerId);
+  if (!p || shieldReady(s, p, now)) return null;
+  return isRealtime(s) ? { ms: p.shieldReadyAt - now } : { turns: p.shieldTurns };
+}
+
 /** Validates a turn-ending action's actor: returns the player or an error string. */
 function turnActor(s, sender, now) {
   const p = actor(s, sender);
@@ -119,8 +136,7 @@ export function moveTargets(s, playerId) {
       const y = p.pos[1] + dy;
       if ((!dx && !dy) || !inBounds(s, x, y)) continue;
       const other = pieceAt(s, x, y);
-      if (other && shieldBlocks(other, p.pos)) continue;
-      out.push({ x, y, hit: Boolean(other) });
+      out.push({ x, y, hit: Boolean(other), blocked: Boolean(other && shieldBlocks(other, p.pos)) });
     }
   }
   return out;
@@ -137,7 +153,7 @@ export function spearTargets(s, playerId) {
       if (!inBounds(s, x, y)) break;
       const other = pieceAt(s, x, y);
       if (other) {
-        if (!shieldBlocks(other, p.pos)) out.push({ x, y, hit: true });
+        out.push({ x, y, hit: true, blocked: shieldBlocks(other, p.pos) });
         break; // like a queen: the first piece in the line stops the spear
       }
     }
@@ -155,8 +171,7 @@ export function horseTargets(s, playerId) {
       const y = p.pos[1] + dy * k;
       if (!inBounds(s, x, y)) break;
       const other = pieceAt(s, x, y); // pieces in between are jumped over
-      if (other && shieldBlocks(other, p.pos)) continue;
-      out.push({ x, y, hit: Boolean(other) });
+      out.push({ x, y, hit: Boolean(other), blocked: Boolean(other && shieldBlocks(other, p.pos)) });
     }
   }
   return out;
@@ -166,7 +181,13 @@ export function horseTargets(s, playerId) {
 export function skillBlocker(s, playerId, skill, now = Infinity) {
   const p = actor(s, playerId);
   if (!p) return isRealtime(s) ? 'Cannot act' : 'Not your turn';
-  if (skill === 'shield') return null; // free action, always available
+  if (skill === 'shield') {
+    // Free action. Lowering is always allowed; raising needs the shield to be intact.
+    if (p.shieldDir) return null;
+    const cd = shieldCooldown(s, playerId, now === Infinity ? 0 : now);
+    if (!cd) return null;
+    return cd.turns ? `Shield broken (${cd.turns} turn${cd.turns > 1 ? 's' : ''})` : 'Shield broken';
+  }
   if (p.healing) return 'Healing';
   if (isRealtime(s) && now < p.readyAt) return 'Recovering';
   switch (skill) {
@@ -318,10 +339,11 @@ const handlers = {
   },
 
   // ---- free action: does NOT end the turn / start a cooldown ----
-  shield(s, { dir }, sender) {
+  shield(s, { dir }, sender, now) {
     const p = actor(s, sender);
     if (!p) return 'Not your turn';
     if (dir !== null && !isDir(dir)) return 'Invalid direction';
+    if (dir && !p.shieldDir && !shieldReady(s, p, now)) return 'Your shield is broken';
     p.shieldDir = dir ? [dir[0], dir[1]] : null;
   },
 
@@ -332,9 +354,14 @@ const handlers = {
     if (!containsTile(moveTargets(s, sender), to)) return 'Illegal move';
     const from = p.pos;
     const victim = pieceAt(s, to[0], to[1]);
-    p.pos = [to[0], to[1]];
-    setLast(s, 'move', p, [from, p.pos], victim ? p.pos : null);
-    if (victim) damage(s, victim, p, 'tackled');
+    if (victim && shieldBlocks(victim, from)) {
+      setLast(s, 'move', p, [from, victim.pos], victim.pos, true);
+      breakShield(s, victim, p, 'tackle', now); // attacker bounces off and stays put
+    } else {
+      p.pos = [to[0], to[1]];
+      setLast(s, 'move', p, [from, p.pos], victim ? p.pos : null);
+      if (victim) damage(s, victim, p, 'tackled');
+    }
     endTurn(s, p, now);
   },
 
@@ -346,10 +373,15 @@ const handlers = {
     if (!containsTile(horseTargets(s, sender), to)) return 'Illegal charge';
     const from = p.pos;
     const victim = pieceAt(s, to[0], to[1]);
-    p.pos = [to[0], to[1]];
-    setLast(s, 'horse', p, line(from, p.pos), victim ? p.pos : null);
-    if (victim) damage(s, victim, p, 'trampled');
-    else log(s, `${p.name} charged on horseback`);
+    if (victim && shieldBlocks(victim, from)) {
+      setLast(s, 'horse', p, line(from, victim.pos), victim.pos, true);
+      breakShield(s, victim, p, 'charge', now); // horse is turned away; rider stays put
+    } else {
+      p.pos = [to[0], to[1]];
+      setLast(s, 'horse', p, line(from, p.pos), victim ? p.pos : null);
+      if (victim) damage(s, victim, p, 'trampled');
+      else log(s, `${p.name} charged on horseback`);
+    }
     endTurn(s, p, now);
   },
 
@@ -360,8 +392,10 @@ const handlers = {
     if (err) return err;
     if (!containsTile(spearTargets(s, sender), to)) return 'Out of reach';
     const victim = pieceAt(s, to[0], to[1]);
-    setLast(s, 'spear', p, line(p.pos, to).slice(1), [to[0], to[1]]);
-    damage(s, victim, p, 'speared');
+    const blocked = shieldBlocks(victim, p.pos);
+    setLast(s, 'spear', p, line(p.pos, to).slice(1), [to[0], to[1]], blocked);
+    if (blocked) breakShield(s, victim, p, 'spear', now);
+    else damage(s, victim, p, 'speared');
     endTurn(s, p, now);
   },
 
@@ -377,7 +411,7 @@ const handlers = {
       log(s, `${p.name}'s arrow missed`);
     } else if (shieldBlocks(victim, p.pos)) {
       setLast(s, 'bow', p, path, victim.pos, true);
-      log(s, `${victim.name}'s shield blocked ${p.name}'s arrow`);
+      breakShield(s, victim, p, 'arrow', now);
     } else {
       setLast(s, 'bow', p, path, victim.pos);
       damage(s, victim, p, 'shot');
@@ -403,7 +437,10 @@ const handlers = {
 // ------------------------------------------------------------- Mechanics ---
 
 function freshFighter() {
-  return { pos: null, alive: true, hp: RULES.maxHp, shieldDir: null, healing: false, healAt: 0, readyAt: 0, turnsTaken: 0 };
+  return {
+    pos: null, alive: true, hp: RULES.maxHp, shieldDir: null, shieldTurns: 0, shieldReadyAt: 0,
+    healing: false, healAt: 0, readyAt: 0, turnsTaken: 0,
+  };
 }
 
 function damage(s, victim, attacker, verb) {
@@ -418,6 +455,19 @@ function damage(s, victim, attacker, verb) {
     victim.pos = farthestTile(s, victim);
     log(s, `${attacker.name} ${verb} ${victim.name} (${victim.hp}♥ left)`);
   }
+}
+
+function breakShield(s, victim, attacker, what, now) {
+  victim.shieldDir = null;
+  if (isRealtime(s)) victim.shieldReadyAt = now + s.settings.cooldown * 1000 * RULES.shieldBreakTurns;
+  else victim.shieldTurns = RULES.shieldBreakTurns;
+  log(s, `${victim.name}'s shield blocked ${attacker.name}'s ${what} — and broke!`);
+}
+
+/** Turn mode: called once for every turn a player spends (played or skipped). */
+function spendTurn(p) {
+  p.turnsTaken++;
+  if (p.shieldTurns > 0) p.shieldTurns--;
 }
 
 function finishHeal(s, p) {
@@ -465,7 +515,8 @@ function eliminate(s, victim) {
 }
 
 function endTurn(s, p, now, factor = 1) {
-  p.turnsTaken++;
+  if (isRealtime(s)) p.turnsTaken++;
+  else spendTurn(p);
   if (s.phase !== Phase.PLAYING) return;
   if (isRealtime(s)) p.readyAt = now + s.settings.cooldown * 1000 * factor;
   else advanceTurn(s);
@@ -479,7 +530,7 @@ function advanceTurn(s) {
     s.turnNumber++;
     const next = currentPlayer(s);
     if (!next.healing) return;
-    next.turnsTaken++;
+    spendTurn(next);
     finishHeal(s, next);
   }
 }
