@@ -11,7 +11,10 @@
     <main id="app">
       <!-- MENU -->
       <section class="screen" data-screen="menu">
-        <h1>Boardiators</h1>
+        <div class="game-title">
+    	  <img src="src/title.png" alt="Boardiators Logo" class="title-logo">
+    	  <img src="src/gladiators.png" alt="Gladiator Sprites" class="title-sprites">
+	</div>
         <p class="tagline">Four gladiators. One arena. Last one standing wins.</p>
 
         <label class="field">
@@ -181,7 +184,7 @@
           <input type="range" id="sfx-vol" min="0" max="100" step="1" />
           <output id="sfx-val" for="sfx-vol"></output>
         </div>
-        <p class="hint">Both start at 50% each time the game opens.</p>
+        <p class="hint">Both start at 20% each time the game opens.</p>
         <button class="primary" value="close">Done</button>
       </form>
     </dialog>
