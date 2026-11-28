@@ -61,8 +61,8 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .check { display: flex; gap: 8px; align-items: center; justify-content: center; color: var(--muted); font-size: 0.9rem; }
 .row { display: flex; gap: 10px; }
 .row > * { flex: 1; }
-.game-title { display: flex; flex-direction: column; align-items: center; gap: 20px; }
-.title-logo, .title-sprites { max-width: 100%; height: auto; image-rendering: pixelated; }s
+.game-title { display: flex; flex-direction: column; align-items: center; gap: 20px; width: 100%; max-width: 800px; margin: 0 auto; }
+.title-logo, .title-sprites { display: block; max-width: 100%; height: auto; image-rendering: -moz-crisp-edges; image-rendering: -webkit-crisp-edges; image-rendering: pixelated; image-rendering: crisp-edges; }
 .code { font-family: ui-monospace, Consolas, monospace; letter-spacing: 0.15em; color: var(--accent); }
 
 /* Lobby settings */
