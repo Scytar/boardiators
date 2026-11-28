@@ -48,13 +48,41 @@ Hitting someone deals 1 damage, and they **respawn on the empty tile farthest fr
 
 "From that direction" means the 8-way direction from the defender toward the attacker. A shield facing ↗ blocks anything coming from up-right, at any distance. You can't move or charge onto an enemy whose shield faces you, and an arrow that hits a shield is stopped.
 
-All the numbers (board size, ranges, health) are in `RULES` at the top of `src/game.js`.
+All the numbers (ranges, health, size limits, cooldown limits) are in `RULES` at the top of `src/game.js`.
+
+## Lobby settings
+
+The host sets these before the game. Changing any of them resets everyone's Ready.
+
+- **Mode:** *Turn-based* (players take turns in order) or *Real-time* (everyone acts at once, each with their own cooldown).
+- **One action every X seconds** (real-time only): 1–30 s, in half-second steps.
+- **Arena size:** 8×8 up to 40×40.
+
+The other players press **I'm ready**. The host can start once everyone is ready.
+
+### Real-time mode
+
+- Any action except Shield starts your cooldown. The banner fills up and counts down until you can act again.
+- You can still pick a skill while recovering. The targets show faded and become clickable when you're ready.
+- Shield is free at any time, even while recovering.
+- **Heal** takes 2× the cooldown, then gives +1 health. Getting hit cancels it.
+- **Bow** can't be your very first action.
+- **Timing is decided by the host's clock.** Each action is stamped by the host, so nobody can speed up their own cooldown. Clients estimate the host's clock with ping/pong (NTP-style) so their countdown matches. A 150 ms grace window absorbs small network delays.
+
+## Controls and layout
+
+- The board always fills the largest square that fits the screen. The action bar sits underneath in portrait and on the right in landscape.
+- **☰ button:** tap it to open the menu (room code, players and health, log, invite, leave). Drag it to any corner; it snaps there and remembers your choice.
+- **Shield:** tap Shield, then tap a neighbouring tile to face that way. Tap yourself to lower it.
+- **Bow:** tap any highlighted tile to shoot in that direction.
+- **Esc** cancels the selected skill or closes the menu.
 
 ## Architecture
 
 ```
 src/
-  game.js     Pure rules: reduce(state, action, senderId) → { state } | { error }
+  game.js     Pure rules: reduce(state, action, senderId, now) → { state } | { error }
+              (`now` comes from the host's clock, which keeps the rules deterministic)
               + target helpers (moveTargets, spearTargets, …) used by both UI and validation
   fsm.js      Small finite state machine (app screens)
   session.js  Protocol: authoritative host ↔ clients

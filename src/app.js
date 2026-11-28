@@ -2,14 +2,14 @@
 //   - StateMachine decides which screen is active and which events are valid,
 //   - session.js talks to the network,
 //   - game.js owns the rules (and tells the UI which tiles are valid targets),
-//   - render*() functions are pure "state in, DOM out".
+//   - render*() functions turn state into DOM.
 
 import { StateMachine } from './fsm.js';
 import { hostSession, joinSession } from './session.js';
 import { makeRoomCode } from './net.js';
 import {
-  RULES, DIRS, Phase, currentPlayer, playerById, pieceAt,
-  moveTargets, spearTargets, horseTargets, skillBlocker, arrowPath,
+  RULES, DIRS, Phase, Mode, currentPlayer, playerById, pieceAt, isRealtime, boardSize, notReady,
+  cooldownLeft, moveTargets, spearTargets, horseTargets, skillBlocker, arrowPath,
 } from './game.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -25,7 +25,7 @@ const ctx = {
   session: null,
   attempt: 0, // increments per connection attempt so a cancelled one can't sneak back in
   skill: 'move', // currently selected action (local UI state, never sent until used)
-  skillTurn: -1, // turnNumber the selection belongs to; a new turn resets it
+  skillTurn: -1, // turn mode: turnNumber the selection belongs to; a new turn resets it
 };
 
 // ------------------------------------------------------- State machine ---
@@ -74,7 +74,16 @@ const app = new StateMachine({
     game: {
       enter: () => {
         showScreen('game');
+        document.body.classList.add('in-game');
+        setPanel(false);
+        layout();
         render();
+        startClock();
+      },
+      exit: () => {
+        document.body.classList.remove('in-game');
+        setPanel(false);
+        stopClock();
       },
       on: { BACK_TO_LOBBY: 'lobby', LEAVE: 'menu', DISCONNECTED: 'error' },
     },
@@ -110,36 +119,40 @@ function leave() {
   app.send('LEAVE');
 }
 
-// -------------------------------------------------------------- Inputs ---
+const dispatch = (action) => ctx.session?.dispatch(action);
+
+// -------------------------------------------------------- Menu / lobby ---
 
 function readName() {
   const name = $('#name').value.trim().slice(0, 16);
   safeStorage('set', 'bd-name', name);
   return name;
 }
-const mode = () => ($('#local-mode').checked ? 'local' : 'p2p');
+const netMode = () => ($('#local-mode').checked ? 'local' : 'p2p');
 
-$('#create').onclick = () => app.send('CREATE', { kind: 'host', code: makeRoomCode(), name: readName(), mode: mode() });
-
+$('#create').onclick = () => app.send('CREATE', { kind: 'host', code: makeRoomCode(), name: readName(), mode: netMode() });
 $('#join').onclick = () => {
   const code = $('#join-code').value.trim().toUpperCase();
   if (code.length !== 5) return toast('Enter the 5-letter room code');
-  app.send('JOIN', { kind: 'client', code, name: readName(), mode: mode() });
+  app.send('JOIN', { kind: 'client', code, name: readName(), mode: netMode() });
 };
 $('#join-code').addEventListener('keydown', (e) => e.key === 'Enter' && $('#join').click());
-
 $('#cancel-connect').onclick = () => {
   ctx.attempt++;
   app.send('CANCEL');
 };
-$('#start').onclick = () => ctx.session.dispatch({ type: 'start' });
-$('#restart').onclick = () => ctx.session.dispatch({ type: 'restart' });
+$('#start').onclick = () => dispatch({ type: 'start' });
+$('#restart').onclick = () => dispatch({ type: 'restart' });
+$('#ready').onclick = () => {
+  const me = playerById(ctx.session.state, ctx.session.myId);
+  dispatch({ type: 'ready', ready: !me?.ready });
+};
 $('#leave-lobby').onclick = leave;
 $('#leave-game').onclick = leave;
 $('#over-leave').onclick = leave;
 $('#error-back').onclick = () => app.send('BACK');
 
-$('#copy-link').onclick = async () => {
+async function copyInvite() {
   const url = new URL(location.href);
   url.search = '';
   url.searchParams.set('room', ctx.session.roomCode);
@@ -150,63 +163,202 @@ $('#copy-link').onclick = async () => {
   } catch {
     toast(url.toString());
   }
-};
+}
+$('#copy-link').onclick = copyInvite;
+$('#copy-link-game').onclick = copyInvite;
 
-// Skill bar
+// Settings (host only). Sliders update their label live and send on release.
+const cooldownInput = $('#cooldown-input');
+const boardInput = $('#board-input');
+Object.assign(cooldownInput, { min: RULES.cooldownMin, max: RULES.cooldownMax });
+Object.assign(boardInput, { min: RULES.boardMin, max: RULES.boardMax });
+const fmtCooldown = (v) => `${Number(v)}s`;
+const fmtBoard = (v) => `${v}×${v}`;
+
+document.querySelectorAll('.seg [data-mode]').forEach((b) => {
+  b.onclick = () => dispatch({ type: 'settings', patch: { mode: b.dataset.mode } });
+});
+cooldownInput.addEventListener('input', () => ($('#cooldown-val').textContent = fmtCooldown(cooldownInput.value)));
+cooldownInput.addEventListener('change', () => dispatch({ type: 'settings', patch: { cooldown: Number(cooldownInput.value) } }));
+boardInput.addEventListener('input', () => ($('#board-val').textContent = fmtBoard(boardInput.value)));
+boardInput.addEventListener('change', () => dispatch({ type: 'settings', patch: { boardSize: Number(boardInput.value) } }));
+
+// ---------------------------------------------------------- Game input ---
+
 $('#skills').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-skill]');
   if (!btn || btn.disabled) return;
   const skill = btn.dataset.skill;
-  ctx.skill = ctx.skill === skill && skill !== 'move' ? 'move' : skill; // click again to cancel
+  ctx.skill = ctx.skill === skill && skill !== 'move' ? 'move' : skill; // tap again to cancel
   render();
 });
 
 $('#confirm-heal').onclick = () => {
-  ctx.session.dispatch({ type: 'heal' });
+  dispatch({ type: 'heal' });
   ctx.skill = 'move';
+  render();
 };
 
-// Direction pad (shield + bow)
-$('#dir-pad').addEventListener('click', (e) => {
-  const btn = e.target.closest('button');
-  if (!btn || btn.disabled) return;
-  const dir = btn.dataset.dir ? JSON.parse(btn.dataset.dir) : null;
-  if (ctx.skill === 'shield') {
-    ctx.session.dispatch({ type: 'shield', dir });
-    ctx.skill = 'move'; // shield is free: go straight back to choosing an action
-  } else if (ctx.skill === 'bow' && dir) {
-    ctx.session.dispatch({ type: 'bow', dir });
-    ctx.skill = 'move';
-  }
-});
-
-// Board clicks: meaning depends on the selected skill
+// Board clicks: meaning depends on the selected skill.
 $('#board').addEventListener('click', (e) => {
   const sq = e.target.closest('.sq.target');
   if (!sq || !ctx.session) return;
+  const s = ctx.session.state;
+  const me = playerById(s, ctx.session.myId);
   const to = [Number(sq.dataset.x), Number(sq.dataset.y)];
-  if (ctx.skill === 'bow') {
-    const me = playerById(ctx.session.state, ctx.session.myId);
-    ctx.session.dispatch({ type: 'bow', dir: [Math.sign(to[0] - me.pos[0]), Math.sign(to[1] - me.pos[1])] });
+  const dir = [Math.sign(to[0] - me.pos[0]), Math.sign(to[1] - me.pos[1])];
+  if (ctx.skill === 'shield') {
+    // Tap a neighbour to aim the shield there; tap yourself to lower it. Free action.
+    dispatch({ type: 'shield', dir: dir[0] || dir[1] ? dir : null });
+  } else if (ctx.skill === 'bow') {
+    dispatch({ type: 'bow', dir });
   } else {
-    ctx.session.dispatch({ type: ctx.skill, to });
+    dispatch({ type: ctx.skill, to });
   }
   ctx.skill = 'move';
+  render();
 });
 
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && app.state === 'game' && ctx.skill !== 'move') {
+  if (e.key !== 'Escape' || app.state !== 'game') return;
+  if (!$('#panel').hidden) setPanel(false);
+  else if (ctx.skill !== 'move') {
     ctx.skill = 'move';
     render();
   }
 });
 
+// -------------------------------------------- Floating menu button (FAB) ---
+// Tap: open/close the panel. Drag: move it; on release it snaps to the
+// nearest corner of the board area, remembered per browser.
+
+const fab = $('#fab');
+const panel = $('#panel');
+let fabCorner = ['tl', 'tr', 'bl', 'br'].includes(safeStorage('get', 'bd-fab')) ? safeStorage('get', 'bd-fab') : 'br';
+let drag = null;
+
+function placeFab() {
+  fab.dataset.corner = fabCorner;
+  panel.dataset.corner = fabCorner;
+  fab.style.left = fab.style.top = '';
+}
+placeFab();
+
+function setPanel(open) {
+  panel.hidden = !open;
+  fab.setAttribute('aria-expanded', String(open));
+  fab.classList.toggle('open', open);
+  if (open) render();
+}
+
+fab.addEventListener('pointerdown', (e) => {
+  drag = { x: e.clientX, y: e.clientY, moved: false, rect: fab.getBoundingClientRect() };
+  fab.setPointerCapture(e.pointerId);
+});
+fab.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  const dy = e.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+  drag.moved = true;
+  fab.classList.add('dragging');
+  const { rect } = drag;
+  fab.style.left = `${clamp(rect.left + dx, 4, innerWidth - rect.width - 4)}px`;
+  fab.style.top = `${clamp(rect.top + dy, 4, innerHeight - rect.height - 4)}px`;
+});
+function endDrag(e, cancelled) {
+  if (!drag) return;
+  const { moved } = drag;
+  drag = null;
+  fab.classList.remove('dragging');
+  if (!moved) {
+    if (!cancelled) setPanel(panel.hidden);
+    return;
+  }
+  const r = fab.getBoundingClientRect();
+  const cx = r.left + r.width / 2;
+  const cy = r.top + r.height / 2;
+  fabCorner = (cy < innerHeight / 2 ? 't' : 'b') + (cx < innerWidth / 2 ? 'l' : 'r');
+  safeStorage('set', 'bd-fab', fabCorner);
+  placeFab();
+}
+fab.addEventListener('pointerup', (e) => endDrag(e, false));
+fab.addEventListener('pointercancel', (e) => endDrag(e, true));
+fab.addEventListener('click', (e) => e.detail === 0 && setPanel(panel.hidden)); // keyboard activation
+
+document.addEventListener('pointerdown', (e) => {
+  if (!panel.hidden && !panel.contains(e.target) && !fab.contains(e.target)) setPanel(false);
+});
+
+// ------------------------------------------------------------- Layout ---
+// The board is the largest square that fits the space left by the action bar.
+// The FAB is positioned relative to the board area via CSS variables.
+
+const boardWrap = $('#board-wrap');
+function layout() {
+  if (app.state !== 'game') return;
+  const r = boardWrap.getBoundingClientRect();
+  const size = Math.max(120, Math.floor(Math.min(r.width, r.height)));
+  const board = $('#board');
+  board.style.width = board.style.height = `${size}px`;
+  const root = document.documentElement.style;
+  root.setProperty('--wrap-top', `${r.top}px`);
+  root.setProperty('--wrap-left', `${r.left}px`);
+  root.setProperty('--wrap-right', `${innerWidth - r.right}px`);
+  root.setProperty('--wrap-bottom', `${innerHeight - r.bottom}px`);
+}
+new ResizeObserver(layout).observe(boardWrap);
+addEventListener('resize', layout);
+
+// ------------------------------------------------- Real-time clock loop ---
+// Only the cooldown bar animates every frame; the board re-renders when the
+// cooldown ends (so targets become clickable) or when new state arrives.
+
+let rafId = 0;
+let wasReady = null;
+function startClock() {
+  stopClock();
+  const tick = () => {
+    rafId = requestAnimationFrame(tick);
+    const s = ctx.session?.state;
+    if (!s || !isRealtime(s) || s.phase !== Phase.PLAYING) return;
+    const ready = updateCooldownHud(s);
+    if (wasReady !== null && ready !== wasReady) render();
+    wasReady = ready;
+  };
+  rafId = requestAnimationFrame(tick);
+}
+function stopClock() {
+  cancelAnimationFrame(rafId);
+  wasReady = null;
+}
+
+/** Updates the banner for real-time mode. Returns true when the player can act. */
+function updateCooldownHud(s) {
+  const { session } = ctx;
+  const me = playerById(s, session.myId);
+  const banner = $('#turn-banner');
+  const fill = $('#cooldown-fill');
+  if (!me?.alive) {
+    $('#turn-text').textContent = 'Eliminated — spectating';
+    fill.style.transform = 'scaleX(0)';
+    banner.classList.remove('mine');
+    return false;
+  }
+  const left = cooldownLeft(s, me.id, session.now());
+  const total = s.settings.cooldown * 1000 * (me.healing ? RULES.healCooldownFactor : 1);
+  const ready = left <= 0;
+  banner.classList.toggle('mine', ready);
+  fill.style.transform = `scaleX(${ready ? 0 : Math.min(1, left / total)})`;
+  $('#turn-text').textContent = ready ? 'Ready — act!' : `${me.healing ? 'Healing' : 'Recovering'} ${(left / 1000).toFixed(1)}s`;
+  return ready;
+}
+
 // ----------------------------------------------------------- Rendering ---
 
 const DIR_ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
-// Layout of the 3x3 pad, as indexes into DIRS (null = center button).
-const PAD_LAYOUT = [7, 0, 1, 6, null, 2, 5, 4, 3];
 const dirAngle = ([dx, dy]) => (Math.atan2(dx, -dy) * 180) / Math.PI;
+const dirArrow = (d) => DIR_ARROWS[DIRS.findIndex((x) => x[0] === d[0] && x[1] === d[1])];
 
 // Original gladiator-helmet token. Colored via CSS `color` (currentColor).
 const HELMET_SVG = `
@@ -229,14 +381,12 @@ function render() {
   if (app.state === 'game') renderGame(s);
 }
 
-function hearts(hp) {
-  return '♥'.repeat(Math.max(0, hp)) + '♡'.repeat(Math.max(0, RULES.maxHp - hp));
-}
+const hearts = (hp) => '♥'.repeat(Math.max(0, hp)) + '♡'.repeat(Math.max(0, RULES.maxHp - hp));
 
-function playerItem(p, { me, turn, inGame } = {}) {
+function playerItem(p, { me, turn, inGame, lobby, hostId } = {}) {
   const li = document.createElement('li');
   li.classList.toggle('turn', Boolean(turn));
-  li.classList.toggle('dead', inGame && !p.alive);
+  li.classList.toggle('dead', Boolean(inGame && !p.alive));
   const dot = document.createElement('span');
   dot.className = 'dot';
   dot.style.background = p.color;
@@ -255,209 +405,271 @@ function playerItem(p, { me, turn, inGame } = {}) {
   const tag = document.createElement('span');
   tag.className = 'tag';
   tag.textContent = [
-    p.id === 'host' ? 'host' : '',
+    p.id === hostId ? 'host' : '',
     p.id === me ? 'you' : '',
-    inGame && p.shieldDir ? `🛡️${DIR_ARROWS[DIRS.findIndex((d) => d[0] === p.shieldDir[0] && d[1] === p.shieldDir[1])]}` : '',
+    inGame && p.shieldDir ? `🛡️${dirArrow(p.shieldDir)}` : '',
     inGame && p.healing ? 'healing' : '',
     p.connected === false ? 'left' : '',
   ]
     .filter(Boolean)
     .join(' · ');
   li.append(tag);
+  if (lobby && p.id !== hostId) {
+    const badge = document.createElement('span');
+    badge.className = 'ready-badge' + (p.ready ? ' on' : '');
+    badge.textContent = p.ready ? '✓ Ready' : 'Not ready';
+    li.append(badge);
+  }
   return li;
 }
 
 function renderLobby(s) {
   const { session } = ctx;
+  const host = session.isHost;
+  const me = playerById(s, session.myId);
+  const { mode, cooldown, boardSize: n } = s.settings;
   $('#lobby-code').textContent = session.roomCode;
+
+  // Settings
+  document.querySelectorAll('.seg [data-mode]').forEach((b) => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('selected', on);
+    b.setAttribute('aria-checked', String(on));
+    b.disabled = !host;
+  });
+  $('#cooldown-setting').hidden = mode !== Mode.REALTIME;
+  for (const [input, value, label, fmt] of [
+    [cooldownInput, cooldown, '#cooldown-val', fmtCooldown],
+    [boardInput, n, '#board-val', fmtBoard],
+  ]) {
+    input.disabled = !host;
+    if (document.activeElement !== input) {
+      input.value = value;
+      $(label).textContent = fmt(value);
+    }
+  }
+  $('#settings-note').textContent = host
+    ? 'Changing settings resets everyone’s Ready.'
+    : 'Only the host can change settings.';
+
+  // Players
   const list = $('#lobby-players');
-  list.replaceChildren(...s.players.map((p) => playerItem(p, { me: session.myId })));
+  list.replaceChildren(...s.players.map((p) => playerItem(p, { me: session.myId, lobby: true, hostId: s.hostId })));
   for (let i = s.players.length; i < RULES.maxPlayers; i++) {
     const li = document.createElement('li');
     li.className = 'empty';
     li.textContent = 'Waiting for gladiator…';
     list.append(li);
   }
+
+  // Buttons + hint
+  const waiting = notReady(s);
   const enough = s.players.length >= RULES.minPlayers;
-  $('#start').hidden = !session.isHost;
-  $('#start').disabled = !enough;
-  $('#lobby-hint').textContent = session.isHost
-    ? enough
-      ? 'Ready when you are.'
-      : `Share the code. Need at least ${RULES.minPlayers} players.`
-    : 'Waiting for the host to start…';
+  $('#start').hidden = !host;
+  $('#start').disabled = !enough || waiting.length > 0;
+  $('#ready').hidden = host;
+  $('#ready').textContent = me?.ready ? 'Not ready' : "I'm ready";
+  $('#ready').classList.toggle('primary', !me?.ready);
+  $('#ready').classList.toggle('ghost', Boolean(me?.ready));
+  $('#lobby-hint').textContent = host
+    ? !enough
+      ? `Share the code. Need at least ${RULES.minPlayers} players.`
+      : waiting.length
+        ? `Waiting for ${waiting.map((p) => p.name).join(', ')} to be ready…`
+        : 'Everyone is ready!'
+    : me?.ready
+      ? 'Waiting for the host to start…'
+      : 'Press Ready when you’re set.';
 }
 
-/** Tiles to highlight for the selected skill: Map "x,y" -> { hit } */
-function targetsFor(s, me, skill) {
+// -- Board grid: built once per size, then updated in place (cheap even at 40×40).
+const grid = { n: 0, cells: [] };
+function ensureGrid(n) {
+  if (grid.n === n) return;
+  const board = $('#board');
+  board.style.setProperty('--n', n);
+  grid.n = n;
+  grid.cells = [];
+  const frag = document.createDocumentFragment();
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const sq = document.createElement('button');
+      sq.dataset.x = x;
+      sq.dataset.y = y;
+      sq.setAttribute('aria-label', `Column ${x + 1}, row ${y + 1}`);
+      grid.cells.push(sq);
+      frag.append(sq);
+    }
+  }
+  board.replaceChildren(frag);
+}
+
+/** Tiles to highlight for the selected skill: Map "x,y" -> { hit, selected } */
+function targetsFor(s, meId, skill) {
   let list = [];
-  if (skill === 'move') list = moveTargets(s, me);
-  if (skill === 'spear') list = spearTargets(s, me);
-  if (skill === 'horse') list = horseTargets(s, me);
+  if (skill === 'move') list = moveTargets(s, meId);
+  if (skill === 'spear') list = spearTargets(s, meId);
+  if (skill === 'horse') list = horseTargets(s, meId);
   if (skill === 'bow') {
     for (const dir of DIRS) {
-      const { path, victim } = arrowPath(s, me, dir);
+      const { path, victim } = arrowPath(s, meId, dir);
       for (const [x, y] of path) list.push({ x, y, hit: victim?.pos[0] === x && victim?.pos[1] === y });
     }
+  }
+  if (skill === 'shield') {
+    const me = playerById(s, meId);
+    const n = boardSize(s);
+    for (const d of DIRS) {
+      const x = me.pos[0] + d[0];
+      const y = me.pos[1] + d[1];
+      if (x >= 0 && y >= 0 && x < n && y < n) {
+        list.push({ x, y, shield: true, selected: me.shieldDir?.[0] === d[0] && me.shieldDir?.[1] === d[1] });
+      }
+    }
+    if (me.shieldDir) list.push({ x: me.pos[0], y: me.pos[1], shield: true, lower: true });
   }
   return new Map(list.map((t) => [`${t.x},${t.y}`, t]));
 }
 
 function renderGame(s) {
   const { session } = ctx;
-  const me = session.myId;
-  const mine = playerById(s, me);
+  const meId = session.myId;
+  const me = playerById(s, meId);
+  const realtime = isRealtime(s);
+  const now = session.now();
+  const playing = s.phase === Phase.PLAYING && me?.alive;
   const turnP = currentPlayer(s);
-  const myTurn = s.phase === Phase.PLAYING && turnP?.id === me;
+  // "Can I act at all" (turn mode: my turn; real-time: always while alive).
+  const myTurn = playing && (realtime || turnP?.id === meId);
+  const recovering = realtime && myTurn && cooldownLeft(s, meId, now) > 0;
 
-  // A new turn (or not my turn) resets the selected skill.
-  if (!myTurn || ctx.skillTurn !== s.turnNumber) {
+  // Turn mode: a new turn resets the selected skill.
+  if (!myTurn || (!realtime && ctx.skillTurn !== s.turnNumber)) {
     ctx.skill = 'move';
     ctx.skillTurn = s.turnNumber;
   }
-  if (myTurn && ctx.skill !== 'move' && ctx.skill !== 'shield' && skillBlocker(s, me, ctx.skill)) ctx.skill = 'move';
-
-  $('#game-code').textContent = session.roomCode;
+  const blockerFor = (skill) => {
+    const b = myTurn ? skillBlocker(s, meId, skill, now) : 'Not your turn';
+    return b === 'Recovering' ? null : b; // in real-time you can pre-select while recovering
+  };
+  if (ctx.skill !== 'move' && blockerFor(ctx.skill)) ctx.skill = 'move';
 
   // ---- Board ----
-  const targets = myTurn ? targetsFor(s, me, ctx.skill) : new Map();
+  ensureGrid(boardSize(s));
+  const targets = myTurn ? targetsFor(s, meId, ctx.skill) : new Map();
   const last = s.lastAction;
   const trail = new Set((last?.path ?? []).map(([x, y]) => `${x},${y}`));
   const impact = last?.hit ? `${last.hit[0]},${last.hit[1]}` : null;
   const board = $('#board');
-  board.style.setProperty('--n', RULES.boardSize);
   board.dataset.skill = myTurn ? ctx.skill : '';
+  const lockBoard = recovering && ctx.skill !== 'shield'; // shield is free even while recovering
+  board.classList.toggle('recovering', lockBoard);
+  board.querySelectorAll('.token').forEach((t) => t.remove());
 
-  const squares = [];
-  for (let y = 0; y < RULES.boardSize; y++) {
-    for (let x = 0; x < RULES.boardSize; x++) {
-      const key = `${x},${y}`;
-      const sq = document.createElement('button');
-      sq.className = 'sq' + ((x + y) % 2 ? ' dark' : '');
-      sq.dataset.x = x;
-      sq.dataset.y = y;
-      if (trail.has(key)) sq.classList.add('trail', `trail-${last.kind}`);
-      if (impact === key) sq.classList.add(last.blocked ? 'blocked' : 'impact');
-
-      const occupant = pieceAt(s, x, y);
-      if (occupant) sq.append(tokenEl(occupant, occupant.id === me, turnP?.id === occupant.id));
-
-      const t = targets.get(key);
-      if (t) {
-        sq.classList.add('target');
-        if (t.hit) sq.classList.add('hit');
-      } else {
-        sq.disabled = true;
-      }
-      sq.setAttribute('aria-label', `${String.fromCharCode(65 + (x % 26))}${y + 1}${occupant ? `, ${occupant.name}` : ''}`);
-      squares.push(sq);
+  for (const sq of grid.cells) {
+    const x = Number(sq.dataset.x);
+    const y = Number(sq.dataset.y);
+    const key = `${x},${y}`;
+    let cls = 'sq' + ((x + y) % 2 ? ' dark' : '');
+    if (trail.has(key)) cls += ` trail trail-${last.kind}`;
+    if (impact === key) cls += last.blocked ? ' blocked' : ' impact';
+    const t = targets.get(key);
+    if (t) {
+      cls += ' target';
+      if (t.hit) cls += ' hit';
+      if (t.shield) cls += t.lower ? ' shield-lower' : ' shield-dir';
+      if (t.selected) cls += ' selected';
     }
+    sq.className = cls;
+    sq.disabled = !t || lockBoard;
   }
-  board.replaceChildren(...squares);
+  for (const p of s.players) {
+    if (!p.alive || !p.pos) continue;
+    const cell = grid.cells[p.pos[1] * grid.n + p.pos[0]];
+    cell.append(tokenEl(p, p.id === meId, !realtime && turnP?.id === p.id));
+  }
 
-  // ---- Turn banner ----
+  // ---- HUD ----
   const banner = $('#turn-banner');
-  banner.classList.toggle('mine', myTurn);
-  banner.textContent =
-    s.phase === Phase.OVER ? 'Game over' : myTurn ? 'Your turn' : `${turnP?.name ?? '…'}'s turn`;
+  $('#my-hp').textContent = me ? hearts(me.hp) : '';
+  $('#my-hp').style.color = me?.color ?? '';
+  if (realtime && s.phase === Phase.PLAYING) {
+    wasReady = updateCooldownHud(s);
+  } else {
+    $('#cooldown-fill').style.transform = 'scaleX(0)';
+    banner.classList.toggle('mine', myTurn);
+    $('#turn-text').textContent =
+      s.phase === Phase.OVER ? 'Game over'
+        : !me?.alive ? 'Eliminated — spectating'
+          : myTurn ? 'Your turn' : `${turnP?.name ?? '…'}'s turn`;
+  }
 
   // ---- Skill bar ----
   for (const btn of document.querySelectorAll('#skills button')) {
     const skill = btn.dataset.skill;
-    const blocker = myTurn ? skillBlocker(s, me, skill) : 'Not your turn';
+    const blocker = blockerFor(skill);
     btn.disabled = Boolean(blocker);
     btn.classList.toggle('selected', myTurn && ctx.skill === skill);
-    btn.classList.toggle('active-shield', skill === 'shield' && Boolean(mine?.shieldDir));
-    btn.dataset.blocker = blocker ?? '';
+    btn.classList.toggle('active-shield', skill === 'shield' && Boolean(me?.shieldDir));
+    btn.title = blocker ? `${btn.title.split(' — ')[0]} — ${blocker}` : btn.title.split(' — ')[0];
   }
-  renderActionPanel(s, me, myTurn, mine);
+  $('#action-hint').textContent = hintFor(s, me, myTurn, recovering);
+  $('#confirm-heal').hidden = !(myTurn && ctx.skill === 'heal');
+  $('#confirm-heal').disabled = recovering;
 
-  // ---- Players + log ----
-  $('#game-players').replaceChildren(
-    ...s.players.map((p) =>
-      playerItem(p, { me, inGame: true, turn: p.seat === s.turnSeat && s.phase === Phase.PLAYING }),
-    ),
-  );
-  const log = $('#log');
-  log.replaceChildren(
-    ...s.log.map((line) => {
-      const li = document.createElement('li');
-      li.textContent = line;
-      return li;
-    }),
-  );
-  log.scrollTop = log.scrollHeight;
+  // ---- Panel (only when open) ----
+  if (!panel.hidden) {
+    $('#game-code').textContent = session.roomCode;
+    $('#mode-tag').textContent = realtime ? `Real-time · ${s.settings.cooldown}s` : 'Turn-based';
+    $('#game-players').replaceChildren(
+      ...s.players.map((p) =>
+        playerItem(p, { me: meId, inGame: true, hostId: s.hostId, turn: !realtime && p.seat === s.turnSeat && s.phase === Phase.PLAYING }),
+      ),
+    );
+    const log = $('#log');
+    log.replaceChildren(
+      ...s.log.map((line) => {
+        const li = document.createElement('li');
+        li.textContent = line;
+        return li;
+      }),
+    );
+    log.scrollTop = log.scrollHeight;
+  }
 
   // ---- Game over ----
   const over = s.phase === Phase.OVER;
   $('#over').hidden = !over;
   if (over) {
     const winner = playerById(s, s.winnerId);
-    $('#over-title').textContent = !winner ? 'Nobody survived' : winner.id === me ? 'You are the champion! 🏆' : `${winner.name} is the champion`;
+    $('#over-title').textContent = !winner ? 'Nobody survived' : winner.id === meId ? 'You are the champion! 🏆' : `${winner.name} is the champion`;
     $('#restart').hidden = !session.isHost;
     $('#over-hint').textContent = session.isHost ? '' : 'Waiting for the host…';
   }
 }
 
-function renderActionPanel(s, me, myTurn, mine) {
-  const hint = $('#action-hint');
-  const pad = $('#dir-pad');
-  const heal = $('#confirm-heal');
-  pad.hidden = true;
-  heal.hidden = true;
-
-  if (!myTurn) {
-    hint.textContent = mine?.alive === false ? 'You were eliminated. Watch the fight!' : 'Wait for your turn.';
-    return;
-  }
+function hintFor(s, me, myTurn, recovering) {
+  if (s.phase !== Phase.PLAYING) return '';
+  if (!me?.alive) return 'You were eliminated. Watch the fight!';
+  if (!myTurn) return 'Wait for your turn.';
+  const wait = recovering ? ' (when ready)' : '';
   switch (ctx.skill) {
     case 'move':
-      hint.textContent = mine.shieldDir
-        ? 'Shield up: you can move 1 tile. Or pick a skill.'
-        : 'Click a tile to move (up to 2), or pick a skill.';
-      break;
+      return me.shieldDir ? `Shield up: move 1 tile${wait}, or pick a skill.` : `Tap a tile to move up to 2${wait}, or pick a skill.`;
     case 'shield':
-      hint.textContent = mine.shieldDir
-        ? 'Re-aim your shield, or lower it (center). Free action.'
-        : 'Pick the direction your shield faces. Free action.';
-      renderPad(pad, mine.shieldDir, { center: mine.shieldDir ? 'Lower' : null });
-      break;
+      return me.shieldDir ? 'Tap a neighbour to re-aim, or yourself to lower. Free.' : 'Tap a neighbouring tile to face your shield there. Free.';
     case 'bow':
-      hint.textContent = 'Pick a direction (or click a highlighted tile). The arrow flies until it hits someone.';
-      renderPad(pad, null, {});
-      break;
+      return `Tap any highlighted tile to shoot in that direction${wait}.`;
     case 'spear':
-      hint.textContent = 'Click a highlighted enemy within 3 tiles.';
-      break;
+      return `Tap a ringed enemy within ${RULES.spearRange} tiles${wait}.`;
     case 'horse':
-      hint.textContent = `Charge up to ${RULES.horseRange} tiles in a straight line. Only the landing tile is hit.`;
-      break;
+      return `Charge up to ${RULES.horseRange} tiles in a line${wait}. Only the landing tile is hit.`;
     case 'heal':
-      hint.textContent = 'Healing uses this turn and your next one. Getting hit interrupts it.';
-      heal.hidden = false;
-      break;
+      return isRealtime(s)
+        ? `+1♥ after ${s.settings.cooldown * RULES.healCooldownFactor}s. Getting hit cancels it.`
+        : 'Uses this turn and your next. Getting hit cancels it.';
   }
-}
-
-function renderPad(pad, activeDir, { center }) {
-  pad.hidden = false;
-  pad.replaceChildren(
-    ...PAD_LAYOUT.map((i) => {
-      const b = document.createElement('button');
-      if (i === null) {
-        b.className = 'pad-center';
-        b.textContent = center ?? '';
-        b.disabled = !center;
-        return b;
-      }
-      const dir = DIRS[i];
-      b.textContent = DIR_ARROWS[i];
-      b.dataset.dir = JSON.stringify(dir);
-      b.setAttribute('aria-label', `Direction ${DIR_ARROWS[i]}`);
-      if (activeDir && activeDir[0] === dir[0] && activeDir[1] === dir[1]) b.classList.add('selected');
-      return b;
-    }),
-  );
+  return '';
 }
 
 function tokenEl(p, isMe, isTurn) {
@@ -484,6 +696,10 @@ function tokenEl(p, isMe, isTurn) {
 
 // ------------------------------------------------------------- Helpers ---
 
+function clamp(v, lo, hi) {
+  return Math.min(hi, Math.max(lo, v));
+}
+
 let toastTimer;
 function toast(msg) {
   const el = $('#toast');
@@ -501,5 +717,5 @@ function safeStorage(op, key, value) {
   }
 }
 
-// Expose for debugging in the console: bd.app.state, bd.ctx.session.state
+// Debugging in the console: bd.app.state, bd.ctx.session.state
 window.bd = { app, ctx };

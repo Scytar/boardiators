@@ -13,7 +13,7 @@
 //   { myId, isHost, roomCode, state, dispatch(action), leave(),
 //     onState(state), onError(message), onClosed(reason) }
 
-import { createGame, reduce, RULES } from './game.js';
+import { createGame, reduce, tickDue, RULES } from './game.js';
 import { createHostTransport, createClientTransport } from './net.js';
 
 const HOST_ID = 'host';
@@ -31,9 +31,14 @@ export async function hostSession({ code, name, mode }) {
     onClosed: noop,
   };
 
+  // The host's clock is THE clock: every action is stamped with it, so the
+  // rules stay deterministic and nobody can fake their own cooldown.
+  session.now = () => Date.now();
+
   const apply = (action, senderId) => {
-    const result = reduce(session.state, action, senderId);
+    const result = reduce(session.state, action, senderId, Date.now());
     if (result.error) {
+      if (action.type === 'tick') return false;
       if (senderId === HOST_ID) session.onError(result.error);
       else transport.send(senderId, { t: 'error', message: result.error });
       return false;
@@ -55,8 +60,16 @@ export async function hostSession({ code, name, mode }) {
   };
 
   transport.onMessage = (peerId, msg) => {
-    if (msg?.t === 'action' && msg.action && typeof msg.action === 'object') apply(msg.action, peerId);
+    if (msg?.t === 'ping') transport.send(peerId, { t: 'pong', c: msg.c, h: Date.now() });
+    else if (msg?.t === 'action' && msg.action && typeof msg.action === 'object' && msg.action.type !== 'tick') {
+      apply(msg.action, peerId);
+    }
   };
+
+  // Real-time housekeeping: finish heals when their time comes.
+  const ticker = setInterval(() => {
+    if (tickDue(session.state, Date.now())) apply({ type: 'tick' }, HOST_ID);
+  }, 100);
 
   transport.onPeerLeave = (peerId) => {
     if (session.state.players.some((p) => p.id === peerId)) apply({ type: 'leave' }, peerId);
@@ -64,6 +77,7 @@ export async function hostSession({ code, name, mode }) {
 
   session.dispatch = (action) => apply(action, HOST_ID);
   session.leave = () => {
+    clearInterval(ticker);
     transport.broadcast({ t: 'closed', message: 'The host closed the room' });
     setTimeout(() => transport.close(), 100);
   };
@@ -84,23 +98,47 @@ export async function joinSession({ code, name, mode }) {
     onClosed: noop,
   };
 
+  // Clock sync (NTP-style): estimate host time = local time + offset, using the
+  // ping with the smallest round trip (least affected by network jitter).
+  let offset = 0;
+  let bestRtt = Infinity;
+  session.now = () => Date.now() + offset;
+  const ping = () => transport.send({ t: 'ping', c: Date.now() });
+  const onPong = ({ c, h }) => {
+    const rtt = Date.now() - c;
+    if (rtt <= bestRtt) {
+      bestRtt = rtt;
+      offset = h + rtt / 2 - Date.now();
+    }
+  };
+  let pinger = null;
+
   let ended = false;
   const end = (reason) => {
     if (ended) return;
     ended = true;
+    clearInterval(pinger);
     transport.close();
     session.onClosed(reason);
   };
 
   // Resolve only once the host has accepted us AND sent a first state,
   // so the UI never has to render a half-initialized session.
-  await new Promise((resolve, reject) => {
+  const joined = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Host did not respond')), 8000);
     transport.onMessage = (msg) => {
       switch (msg?.t) {
         case 'welcome':
           session.myId = msg.playerId;
           transport.send({ t: 'action', action: { type: 'join', name } });
+          ping();
+          pinger = setInterval(() => {
+            bestRtt *= 1.1; // let old samples age out slowly
+            ping();
+          }, 4000);
+          break;
+        case 'pong':
+          onPong(msg);
           break;
         case 'rejected':
           clearTimeout(timer);
@@ -135,10 +173,18 @@ export async function joinSession({ code, name, mode }) {
       end(reason);
     };
   });
+  try {
+    await joined;
+  } catch (e) {
+    clearInterval(pinger);
+    transport.close();
+    throw e;
+  }
 
   session.dispatch = (action) => transport.send({ t: 'action', action });
   session.leave = () => {
     ended = true;
+    clearInterval(pinger);
     transport.close();
   };
   return session;

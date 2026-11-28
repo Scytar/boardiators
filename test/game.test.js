@@ -2,18 +2,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createGame, reduce, moveTargets, spearTargets, horseTargets, skillBlocker, farthestTile, Phase, RULES,
+  createGame, reduce, moveTargets, spearTargets, horseTargets, skillBlocker, farthestTile, cooldownLeft, tickDue,
+  Phase, RULES, Mode,
 } from '../src/game.js';
 
-const N = RULES.boardSize - 1;
+const N = RULES.boardDefault - 1;
 
-function ok(state, action, sender) {
-  const r = reduce(state, action, sender);
+function ok(state, action, sender, now = 0) {
+  const r = reduce(state, action, sender, now);
   assert.equal(r.error, undefined, `unexpected error: ${r.error}`);
   return r.state;
 }
-function err(state, action, sender) {
-  const r = reduce(state, action, sender);
+function err(state, action, sender, now = 0) {
+  const r = reduce(state, action, sender, now);
   assert.ok(r.error, `expected an error for ${JSON.stringify(action)}`);
   return r.error;
 }
@@ -22,7 +23,15 @@ function lobby(n) {
   for (const id of ['host', 'b', 'c', 'd'].slice(0, n)) s = ok(s, { type: 'join', name: id }, id);
   return s;
 }
-const started = (n) => ok(lobby(n), { type: 'start' }, 'host');
+function allReady(s) {
+  for (const p of s.players) if (p.id !== 'host') s = ok(s, { type: 'ready', ready: true }, p.id);
+  return s;
+}
+const started = (n, settings) => {
+  let s = lobby(n);
+  if (settings) s = ok(s, { type: 'settings', patch: settings }, 'host');
+  return ok(allReady(s), { type: 'start' }, 'host');
+};
 /** Test setup helper: teleport players. */
 function place(s, positions) {
   for (const [id, pos] of Object.entries(positions)) s.players.find((p) => p.id === id).pos = pos;
@@ -35,7 +44,8 @@ test('lobby: seats, cap at 4, host-only start', () => {
   assert.deepEqual(s.players.map((p) => p.seat), [0, 1, 2, 3]);
   assert.match(err(s, { type: 'join', name: 'e' }, 'e'), /full/);
   assert.match(err(lobby(1), { type: 'start' }, 'host'), /at least/);
-  assert.match(err(lobby(2), { type: 'start' }, 'b'), /host/);
+  assert.match(err(allReady(lobby(2)), { type: 'start' }, 'b'), /host/);
+  assert.match(err(lobby(2), { type: 'start' }, 'host'), /ready/);
   const g = started(4);
   assert.equal(g.phase, Phase.PLAYING);
   assert.deepEqual(g.players.map((p) => p.pos), [[0, 0], [N, N], [N, 0], [0, N]]);
@@ -97,7 +107,7 @@ test('shield: free action, blocks its direction, limits move to 1, no horse', ()
 
 test('bow: not on first turn, flies until it hits, shield blocks', () => {
   let s = started(2);
-  assert.match(err(s, { type: 'bow', dir: [1, 1] }, 'host'), /first turn/);
+  assert.match(err(s, { type: 'bow', dir: [1, 1] }, 'host'), /first/);
   s = ok(s, { type: 'move', to: [1, 1] }, 'host');
   s = ok(s, { type: 'move', to: [N - 1, N - 1] }, 'b');
   s = ok(s, { type: 'bow', dir: [1, 1] }, 'host'); // diagonal across the whole board
@@ -167,4 +177,53 @@ test('last gladiator standing wins; leaving passes the turn', () => {
   s = ok(s, { type: 'restart' }, 'host');
   assert.equal(s.phase, Phase.LOBBY);
   assert.equal(s.players.length, 2);
+});
+
+test('settings: host-only, clamped, changing them un-readies everyone', () => {
+  let s = allReady(lobby(3));
+  assert.match(err(s, { type: 'settings', patch: { boardSize: 10 } }, 'b'), /host/);
+  s = ok(s, { type: 'settings', patch: { boardSize: 99, cooldown: 0.2, mode: Mode.REALTIME } }, 'host');
+  assert.deepEqual(s.settings, { mode: 'realtime', boardSize: RULES.boardMax, cooldown: RULES.cooldownMin });
+  assert.ok(s.players.every((p) => !p.ready));
+  s = ok(s, { type: 'settings', patch: { boardSize: 3 } }, 'host');
+  assert.equal(s.settings.boardSize, RULES.boardMin);
+  assert.match(err(s, { type: 'settings', patch: { mode: 'chaos' } }, 'host'), /mode/);
+});
+
+test('board size sets corners and bounds', () => {
+  const s = started(4, { boardSize: 8 });
+  assert.deepEqual(s.players.map((p) => p.pos), [[0, 0], [7, 7], [7, 0], [0, 7]]);
+  assert.ok(moveTargets(s, 'host').every((t) => t.x < 8 && t.y < 8));
+});
+
+test('real-time: everyone can act, cooldown per player, shield is free', () => {
+  const T = 10_000;
+  let s = started(3, { mode: Mode.REALTIME, cooldown: 2 });
+  assert.equal(s.turnSeat, null);
+  s = ok(s, { type: 'move', to: [N - 1, N - 1] }, 'b', T); // not host's 'turn', still allowed
+  s = ok(s, { type: 'move', to: [1, 1] }, 'host', T + 10);
+  assert.equal(cooldownLeft(s, 'host', T + 10), 2000);
+  assert.match(err(s, { type: 'move', to: [2, 2] }, 'host', T + 1000), /recovering/i);
+  assert.match(skillBlocker(s, 'host', 'move', T + 1000), /Recovering/);
+  s = ok(s, { type: 'shield', dir: [1, 0] }, 'host', T + 1000); // free during cooldown
+  s = ok(s, { type: 'move', to: [2, 2] }, 'host', T + 2010 - RULES.cooldownGraceMs); // grace window
+  s = ok(s, { type: 'move', to: [N - 1, 1] }, 'c', T + 2100);
+});
+
+test('real-time heal: double cooldown, finished by host tick, interrupted by damage', () => {
+  let s = started(2, { mode: Mode.REALTIME, cooldown: 1 });
+  P(s, 'host').hp = 1;
+  s = ok(s, { type: 'heal' }, 'host', 0);
+  assert.equal(cooldownLeft(s, 'host', 0), 2000);
+  assert.equal(tickDue(s, 1999), false);
+  assert.equal(tickDue(s, 2000), true);
+  assert.match(err(s, { type: 'tick' }, 'b', 2000), /host/);
+  s = ok(s, { type: 'tick' }, 'host', 2000);
+  assert.equal(P(s, 'host').hp, 2);
+  // interrupted
+  s = place(s, { host: [5, 5], b: [6, 6] });
+  s = ok(s, { type: 'heal' }, 'host', 3000);
+  s = ok(s, { type: 'move', to: [5, 5] }, 'b', 3000);
+  assert.equal(P(s, 'host').hp, 1);
+  assert.equal(tickDue(s, 9999), false);
 });

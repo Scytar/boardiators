@@ -1,15 +1,13 @@
 // Boardiators — pure game rules. No DOM, no networking, no randomness, no clock.
 //
-// Everything that changes the game goes through `reduce(state, action, senderId)`.
-// It validates the action and returns either { state } (a NEW state object)
-// or { error }. Because it is pure and deterministic:
-//   - the host can run it as the single source of truth (authoritative host),
-//   - it is trivial to unit-test,
-//   - the same function can later drive a real-time "tick" loop or replays.
+// Everything that changes the game goes through
+//   reduce(state, action, senderId, now) → { state } | { error }
+// `now` (ms) is supplied by the HOST, so the rules stay pure and deterministic:
+// same inputs → same output. That's what lets the same rules run turn-based
+// or real-time, and makes them trivial to unit-test or replay.
 
 // All tunable numbers live here.
 export const RULES = Object.freeze({
-  boardSize: 20,
   maxPlayers: 4,
   minPlayers: 2,
   maxHp: 3,
@@ -17,17 +15,26 @@ export const RULES = Object.freeze({
   shieldMoveRange: 1, // move range while the shield is up
   spearRange: 3,
   horseRange: 6, // max straight-line distance for a horse charge
+  boardMin: 8,
+  boardMax: 40,
+  boardDefault: 20,
+  cooldownMin: 1, // real-time mode: seconds between actions
+  cooldownMax: 30,
+  cooldownDefault: 3,
+  cooldownGraceMs: 150, // tolerance for clock offset / latency between peers
+  healCooldownFactor: 2, // heal "costs two turns"
 });
+
+export const Mode = Object.freeze({ TURN: 'turn', REALTIME: 'realtime' });
 
 // The 8 directions, clockwise from "up". y grows downwards (row 0 is the top).
 export const DIRS = Object.freeze([
   [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1],
 ]);
 
-const N = RULES.boardSize - 1;
-const START_SQUARES = [[0, 0], [N, N], [N, 0], [0, N]];
 const COLORS = ['#e4572e', '#2fa4d6', '#f2c14e', '#7bc043'];
 const COLOR_NAMES = ['Red', 'Blue', 'Yellow', 'Green'];
+const startSquares = (n) => [[0, 0], [n - 1, n - 1], [n - 1, 0], [0, n - 1]];
 
 // Game phases form their own state machine:
 //   lobby --start--> playing --(one gladiator left)--> over --restart--> lobby
@@ -37,10 +44,11 @@ export function createGame(hostId) {
   return {
     phase: Phase.LOBBY,
     hostId,
+    settings: { mode: Mode.TURN, boardSize: RULES.boardDefault, cooldown: RULES.cooldownDefault },
     players: [],
-    // player: { id, name, seat, color, colorName, connected,
-    //           pos:[x,y]|null, alive, hp, shieldDir:[dx,dy]|null, healing, turnsTaken }
-    turnSeat: null,
+    // player: { id, name, seat, color, colorName, connected, ready,
+    //           pos:[x,y]|null, alive, hp, shieldDir:[dx,dy]|null, healing, healAt, readyAt, turnsTaken }
+    turnSeat: null, // turn mode only
     turnNumber: 0,
     winnerId: null,
     lastAction: null, // { kind, by, path:[[x,y]...], hit:[x,y]|null, blocked } — for UI feedback
@@ -55,24 +63,44 @@ export const playerById = (s, id) => s.players.find((p) => p.id === id);
 export const currentPlayer = (s) => s.players.find((p) => p.seat === s.turnSeat) ?? null;
 export const pieceAt = (s, x, y) =>
   s.players.find((p) => p.alive && p.pos && p.pos[0] === x && p.pos[1] === y) ?? null;
+export const isRealtime = (s) => s.settings.mode === Mode.REALTIME;
+export const boardSize = (s) => s.settings.boardSize;
 
-const inBounds = (x, y) => x >= 0 && y >= 0 && x < RULES.boardSize && y < RULES.boardSize;
+const inBounds = (s, x, y) => x >= 0 && y >= 0 && x < s.settings.boardSize && y < s.settings.boardSize;
 const chebyshev = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
 const sameDir = (a, b) => Boolean(a && b) && a[0] === b[0] && a[1] === b[1];
 const isDir = (d) => Array.isArray(d) && DIRS.some((x) => sameDir(x, d));
 /** Direction (one of the 8, roughly) pointing from `from` towards `to`. */
 const dirTowards = (from, to) => [Math.sign(to[0] - from[0]), Math.sign(to[1] - from[1])];
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 /** Does `defender`'s shield stop an attack coming from `sourcePos`? */
 export function shieldBlocks(defender, sourcePos) {
   return sameDir(defender.shieldDir, dirTowards(defender.pos, sourcePos));
 }
 
-/** The player whose turn it is, if it's `playerId` and they can act. */
+/** The player if they're allowed to act at all right now (ignores real-time cooldown). */
 function actor(s, playerId) {
   if (s.phase !== Phase.PLAYING) return null;
   const p = playerById(s, playerId);
-  return p && p.alive && p.seat === s.turnSeat ? p : null;
+  if (!p || !p.alive) return null;
+  return isRealtime(s) || p.seat === s.turnSeat ? p : null;
+}
+
+/** Real-time mode: ms until this player may act again (0 = ready). */
+export function cooldownLeft(s, playerId, now) {
+  const p = playerById(s, playerId);
+  if (!p || !isRealtime(s)) return 0;
+  return Math.max(0, p.readyAt - now);
+}
+
+/** Validates a turn-ending action's actor: returns the player or an error string. */
+function turnActor(s, sender, now) {
+  const p = actor(s, sender);
+  if (!p) return isRealtime(s) ? 'You cannot act now' : 'Not your turn';
+  if (p.healing) return 'Healing';
+  if (isRealtime(s) && now + RULES.cooldownGraceMs < p.readyAt) return 'Still recovering';
+  return p;
 }
 
 // ------------------------------------------------- Targets (UI + checks) ---
@@ -89,7 +117,7 @@ export function moveTargets(s, playerId) {
     for (let dx = -range; dx <= range; dx++) {
       const x = p.pos[0] + dx;
       const y = p.pos[1] + dy;
-      if ((!dx && !dy) || !inBounds(x, y)) continue;
+      if ((!dx && !dy) || !inBounds(s, x, y)) continue;
       const other = pieceAt(s, x, y);
       if (other && shieldBlocks(other, p.pos)) continue;
       out.push({ x, y, hit: Boolean(other) });
@@ -106,7 +134,7 @@ export function spearTargets(s, playerId) {
     for (let k = 1; k <= RULES.spearRange; k++) {
       const x = p.pos[0] + dx * k;
       const y = p.pos[1] + dy * k;
-      if (!inBounds(x, y)) break;
+      if (!inBounds(s, x, y)) break;
       const other = pieceAt(s, x, y);
       if (other) {
         if (!shieldBlocks(other, p.pos)) out.push({ x, y, hit: true });
@@ -125,7 +153,7 @@ export function horseTargets(s, playerId) {
     for (let k = 1; k <= RULES.horseRange; k++) {
       const x = p.pos[0] + dx * k;
       const y = p.pos[1] + dy * k;
-      if (!inBounds(x, y)) break;
+      if (!inBounds(s, x, y)) break;
       const other = pieceAt(s, x, y); // pieces in between are jumped over
       if (other && shieldBlocks(other, p.pos)) continue;
       out.push({ x, y, hit: Boolean(other) });
@@ -134,14 +162,16 @@ export function horseTargets(s, playerId) {
   return out;
 }
 
-/** Why a skill can't be used right now, or null if it can. */
-export function skillBlocker(s, playerId, skill) {
+/** Why a skill can't be used right now, or null if it can. Pass `now` for real-time cooldowns. */
+export function skillBlocker(s, playerId, skill, now = Infinity) {
   const p = actor(s, playerId);
-  if (!p) return 'Not your turn';
+  if (!p) return isRealtime(s) ? 'Cannot act' : 'Not your turn';
+  if (skill === 'shield') return null; // free action, always available
   if (p.healing) return 'Healing';
+  if (isRealtime(s) && now < p.readyAt) return 'Recovering';
   switch (skill) {
     case 'bow':
-      return p.turnsTaken < 1 ? 'Not on your first turn' : null;
+      return p.turnsTaken < 1 ? 'Not on your first action' : null;
     case 'spear':
       return spearTargets(s, playerId).length ? null : 'No enemy within reach';
     case 'horse':
@@ -161,20 +191,30 @@ export function arrowPath(s, playerId, dir) {
   for (;;) {
     x += dir[0];
     y += dir[1];
-    if (!inBounds(x, y)) return { path, victim: null };
+    if (!inBounds(s, x, y)) return { path, victim: null };
     path.push([x, y]);
     const other = pieceAt(s, x, y);
     if (other) return { path, victim: other };
   }
 }
 
+/** Lobby: who still has to press Ready (the host doesn't need to). */
+export function notReady(s) {
+  return s.players.filter((p) => p.id !== s.hostId && !p.ready);
+}
+
+/** Real-time: does the host need to run a 'tick' (a heal finished)? */
+export function tickDue(s, now) {
+  return s.phase === Phase.PLAYING && isRealtime(s) && s.players.some((p) => p.alive && p.healing && p.healAt <= now);
+}
+
 // --------------------------------------------------------------- Reducer ---
 
-export function reduce(state, action, senderId) {
+export function reduce(state, action, senderId, now = 0) {
   const handler = handlers[action?.type];
   if (!handler) return { error: `Unknown action "${action?.type}"` };
   const draft = structuredClone(state);
-  const error = handler(draft, action, senderId);
+  const error = handler(draft, action, senderId, now);
   if (error) return { error };
   draft.version++;
   return { state: draft };
@@ -194,7 +234,7 @@ const handlers = {
     const cleanName = String(name ?? '').trim().slice(0, 16) || `Gladiator ${seat + 1}`;
     s.players.push({
       id: sender, name: cleanName, seat, color: COLORS[seat], colorName: COLOR_NAMES[seat],
-      connected: true, ...freshFighter(),
+      connected: true, ready: false, ...freshFighter(),
     });
     s.players.sort((a, b) => a.seat - b.seat);
     log(s, `${cleanName} entered the arena`);
@@ -212,25 +252,72 @@ const handlers = {
     log(s, `${p.name} left`);
   },
 
-  start(s, _a, sender) {
+  settings(s, { patch }, sender) {
+    if (sender !== s.hostId) return 'Only the host can change settings';
+    if (s.phase !== Phase.LOBBY) return 'Settings are locked during a game';
+    if (!patch || typeof patch !== 'object') return 'Invalid settings';
+    const next = { ...s.settings };
+    if ('mode' in patch) {
+      if (!Object.values(Mode).includes(patch.mode)) return 'Invalid mode';
+      next.mode = patch.mode;
+    }
+    if ('boardSize' in patch) {
+      const n = Math.round(Number(patch.boardSize));
+      if (!Number.isFinite(n)) return 'Invalid board size';
+      next.boardSize = clamp(n, RULES.boardMin, RULES.boardMax);
+    }
+    if ('cooldown' in patch) {
+      const c = Math.round(Number(patch.cooldown) * 2) / 2; // half-second steps
+      if (!Number.isFinite(c)) return 'Invalid cooldown';
+      next.cooldown = clamp(c, RULES.cooldownMin, RULES.cooldownMax);
+    }
+    const changed = JSON.stringify(next) !== JSON.stringify(s.settings);
+    s.settings = next;
+    if (changed) for (const p of s.players) p.ready = false; // everyone re-confirms the new rules
+  },
+
+  ready(s, { ready }, sender) {
+    if (s.phase !== Phase.LOBBY) return 'Not in the lobby';
+    const p = playerById(s, sender);
+    if (!p) return 'Not in room';
+    p.ready = Boolean(ready);
+  },
+
+  start(s, _a, sender, now) {
     if (sender !== s.hostId) return 'Only the host can start';
     if (s.phase !== Phase.LOBBY) return 'Already started';
     if (s.players.length < RULES.minPlayers) return `Need at least ${RULES.minPlayers} players`;
-    for (const p of s.players) Object.assign(p, freshFighter(), { pos: [...START_SQUARES[p.seat]] });
-    Object.assign(s, { phase: Phase.PLAYING, turnSeat: s.players[0].seat, turnNumber: 1, winnerId: null, lastAction: null });
-    log(s, 'Let the games begin!');
+    const waiting = notReady(s);
+    if (waiting.length) return `Waiting for ${waiting.map((p) => p.name).join(', ')} to be ready`;
+    const starts = startSquares(s.settings.boardSize);
+    for (const p of s.players) Object.assign(p, freshFighter(), { pos: [...starts[p.seat]], readyAt: now });
+    Object.assign(s, {
+      phase: Phase.PLAYING,
+      turnSeat: isRealtime(s) ? null : s.players[0].seat,
+      turnNumber: 1, winnerId: null, lastAction: null,
+    });
+    log(s, isRealtime(s) ? `Real-time! One action every ${s.settings.cooldown}s. Fight!` : 'Let the games begin!');
   },
 
   restart(s, _a, sender) {
     if (sender !== s.hostId) return 'Only the host can restart';
     if (s.phase !== Phase.OVER) return 'Game is not over';
     s.players = s.players.filter((p) => p.connected);
-    for (const p of s.players) Object.assign(p, freshFighter());
+    for (const p of s.players) Object.assign(p, freshFighter(), { ready: false });
     Object.assign(s, { phase: Phase.LOBBY, turnSeat: null, turnNumber: 0, winnerId: null, lastAction: null });
     log(s, 'Back to the lobby');
   },
 
-  // ---- free action: does NOT end the turn ----
+  // Host-only housekeeping for real-time mode (finishes heals whose time has come).
+  tick(s, _a, sender, now) {
+    if (sender !== s.hostId) return 'Only the host can tick';
+    if (!tickDue(s, now)) return 'Nothing to do';
+    for (const p of s.players) {
+      if (p.alive && p.healing && p.healAt <= now) finishHeal(s, p);
+    }
+  },
+
+  // ---- free action: does NOT end the turn / start a cooldown ----
   shield(s, { dir }, sender) {
     const p = actor(s, sender);
     if (!p) return 'Not your turn';
@@ -239,22 +326,21 @@ const handlers = {
   },
 
   // ---- turn-ending actions ----
-  move(s, { to }, sender) {
-    const p = actor(s, sender);
-    if (!p) return 'Not your turn';
-    const target = containsTile(moveTargets(s, sender), to);
-    if (!target) return 'Illegal move';
+  move(s, { to }, sender, now) {
+    const p = turnActor(s, sender, now);
+    if (typeof p === 'string') return p;
+    if (!containsTile(moveTargets(s, sender), to)) return 'Illegal move';
     const from = p.pos;
     const victim = pieceAt(s, to[0], to[1]);
     p.pos = [to[0], to[1]];
     setLast(s, 'move', p, [from, p.pos], victim ? p.pos : null);
     if (victim) damage(s, victim, p, 'tackled');
-    endTurn(s, p);
+    endTurn(s, p, now);
   },
 
-  horse(s, { to }, sender) {
-    const p = actor(s, sender);
-    if (!p) return 'Not your turn';
+  horse(s, { to }, sender, now) {
+    const p = turnActor(s, sender, now);
+    if (typeof p === 'string') return p;
     const err = skillBlocker(s, sender, 'horse');
     if (err) return err;
     if (!containsTile(horseTargets(s, sender), to)) return 'Illegal charge';
@@ -264,24 +350,24 @@ const handlers = {
     setLast(s, 'horse', p, line(from, p.pos), victim ? p.pos : null);
     if (victim) damage(s, victim, p, 'trampled');
     else log(s, `${p.name} charged on horseback`);
-    endTurn(s, p);
+    endTurn(s, p, now);
   },
 
-  spear(s, { to }, sender) {
-    const p = actor(s, sender);
-    if (!p) return 'Not your turn';
+  spear(s, { to }, sender, now) {
+    const p = turnActor(s, sender, now);
+    if (typeof p === 'string') return p;
     const err = skillBlocker(s, sender, 'spear');
     if (err) return err;
     if (!containsTile(spearTargets(s, sender), to)) return 'Out of reach';
     const victim = pieceAt(s, to[0], to[1]);
     setLast(s, 'spear', p, line(p.pos, to).slice(1), [to[0], to[1]]);
     damage(s, victim, p, 'speared');
-    endTurn(s, p);
+    endTurn(s, p, now);
   },
 
-  bow(s, { dir }, sender) {
-    const p = actor(s, sender);
-    if (!p) return 'Not your turn';
+  bow(s, { dir }, sender, now) {
+    const p = turnActor(s, sender, now);
+    if (typeof p === 'string') return p;
     const err = skillBlocker(s, sender, 'bow');
     if (err) return err;
     if (!isDir(dir)) return 'Invalid direction';
@@ -296,30 +382,34 @@ const handlers = {
       setLast(s, 'bow', p, path, victim.pos);
       damage(s, victim, p, 'shot');
     }
-    endTurn(s, p);
+    endTurn(s, p, now);
   },
 
-  heal(s, _a, sender) {
-    const p = actor(s, sender);
-    if (!p) return 'Not your turn';
+  heal(s, _a, sender, now) {
+    const p = turnActor(s, sender, now);
+    if (typeof p === 'string') return p;
     const err = skillBlocker(s, sender, 'heal');
     if (err) return err;
-    p.healing = true; // finishes when their next turn comes around (that turn is skipped)
+    p.healing = true;
+    // Turn mode: finishes when their next turn comes around (that turn is skipped).
+    // Real-time: finishes after two cooldowns (host 'tick').
+    p.healAt = now + s.settings.cooldown * 1000 * RULES.healCooldownFactor;
     setLast(s, 'heal', p, [p.pos], null);
     log(s, `${p.name} is tending their wounds`);
-    endTurn(s, p);
+    endTurn(s, p, now, RULES.healCooldownFactor);
   },
 };
 
 // ------------------------------------------------------------- Mechanics ---
 
 function freshFighter() {
-  return { pos: null, alive: true, hp: RULES.maxHp, shieldDir: null, healing: false, turnsTaken: 0 };
+  return { pos: null, alive: true, hp: RULES.maxHp, shieldDir: null, healing: false, healAt: 0, readyAt: 0, turnsTaken: 0 };
 }
 
 function damage(s, victim, attacker, verb) {
   victim.hp -= 1;
   victim.healing = false; // getting hit interrupts healing
+  victim.healAt = 0;
   victim.shieldDir = null;
   if (victim.hp <= 0) {
     log(s, `${attacker.name} ${verb} ${victim.name} — eliminated!`);
@@ -330,14 +420,22 @@ function damage(s, victim, attacker, verb) {
   }
 }
 
+function finishHeal(s, p) {
+  p.healing = false;
+  p.healAt = 0;
+  p.hp = Math.min(RULES.maxHp, p.hp + 1);
+  log(s, `${p.name} recovered 1♥ (${p.hp}♥)`);
+}
+
 /** Empty tile that maximizes the distance to the nearest other gladiator. */
 export function farthestTile(s, who) {
-  const others = s.players.filter((p) => p.alive && p.pos && p !== who && p.id !== who.id).map((p) => p.pos);
+  const n = s.settings.boardSize;
+  const others = s.players.filter((p) => p.alive && p.pos && p.id !== who.id).map((p) => p.pos);
   let best = null;
   let bestMin = -1;
   let bestSum = -1;
-  for (let y = 0; y < RULES.boardSize; y++) {
-    for (let x = 0; x < RULES.boardSize; x++) {
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
       if (others.some((o) => o[0] === x && o[1] === y)) continue;
       const d = others.map((o) => chebyshev(o, [x, y]));
       const min = d.length ? Math.min(...d) : 0;
@@ -353,7 +451,7 @@ export function farthestTile(s, who) {
 }
 
 function eliminate(s, victim) {
-  const wasTheirTurn = victim.seat === s.turnSeat;
+  const wasTheirTurn = !isRealtime(s) && victim.seat === s.turnSeat;
   Object.assign(victim, { alive: false, pos: null, healing: false, shieldDir: null, hp: 0 });
   const alive = s.players.filter((p) => p.alive);
   if (alive.length <= 1) {
@@ -366,9 +464,11 @@ function eliminate(s, victim) {
   }
 }
 
-function endTurn(s, p) {
+function endTurn(s, p, now, factor = 1) {
   p.turnsTaken++;
-  if (s.phase === Phase.PLAYING) advanceTurn(s);
+  if (s.phase !== Phase.PLAYING) return;
+  if (isRealtime(s)) p.readyAt = now + s.settings.cooldown * 1000 * factor;
+  else advanceTurn(s);
 }
 
 function advanceTurn(s) {
@@ -379,10 +479,8 @@ function advanceTurn(s) {
     s.turnNumber++;
     const next = currentPlayer(s);
     if (!next.healing) return;
-    next.healing = false;
-    next.hp = Math.min(RULES.maxHp, next.hp + 1);
     next.turnsTaken++;
-    log(s, `${next.name} recovered 1♥ (${next.hp}♥)`);
+    finishHeal(s, next);
   }
 }
 
