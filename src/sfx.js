@@ -11,7 +11,7 @@
 const FULL_SCALE = 0.7; // gain at 100%, so 50% = 0.35
 let ctx = null;
 let master = null;
-let volume = 0.5;
+let volume = 0.2;
 let muted = false;
 
 const effectiveGain = () => (muted ? 0 : volume * FULL_SCALE);
