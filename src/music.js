@@ -15,9 +15,24 @@ const LOOP_OVERLAP = 3; // seconds before the end where the next loop starts
 const FULL_SCALE = 0.8; // gain at 100% volume, so 50% = 0.4
 const SCHEDULE_AHEAD = 60; // seconds of loops kept queued (background tabs throttle timers)
 
-// Always starts at 20% and unmuted on page load (nothing is saved).
-let volume = 0.2;
-let muted = false;
+// Remembered between visits (localStorage); 20% and unmuted the first time.
+const loadSetting = (key, fallback) => {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : JSON.parse(v);
+  } catch {
+    return fallback;
+  }
+};
+const saveSetting = (key, value) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+};
+const clamp01 = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.2);
+
+let volume = clamp01(loadSetting('bd-music-volume', 0.2));
+let muted = loadSetting('bd-music-muted', false) === true;
 
 let buffer = null; // decoded song
 let loading = null; // Promise while fetching/decoding
@@ -33,11 +48,13 @@ const level = () => (muted ? 0 : volume * FULL_SCALE);
 
 /** Volume 0..1. Changes apply immediately (short ramp to avoid clicks). */
 export function setMusicVolume(v) {
-  volume = Math.min(1, Math.max(0, v));
+  volume = clamp01(v);
+  saveSetting('bd-music-volume', volume);
   applyLevel();
 }
 export function setMusicMuted(m) {
-  muted = m;
+  muted = Boolean(m);
+  saveSetting('bd-music-muted', muted);
   applyLevel();
 }
 function applyLevel() {

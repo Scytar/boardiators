@@ -12,11 +12,11 @@
       <!-- MENU -->
       <section class="screen" data-screen="menu">
         <div class="title-screen-header">
-    	  <div class="title-art">
-            <img src="src/title.png" alt="Boardiators Logo" class="game-logo">
-            <img src="src/gladiators.png" alt="Gladiators" class="game-sprites">
-    	  </div>
-	</div>
+          <h1 class="title-art">
+            <img src="src/title.png" alt="Boardiators" class="game-logo" />
+            <img src="src/gladiators.png" alt="" class="game-sprites" />
+          </h1>
+        </div>
         <p class="tagline">Four gladiators. One arena. Last one standing wins.</p>
 
         <label class="field">
@@ -77,6 +77,8 @@
         </div>
 
         <ul id="lobby-players" class="player-list"></ul>
+        <button id="add-bot" class="ghost small add-bot" type="button" hidden>🤖 Add bot</button>
+        <div id="chat-slot-lobby" class="chat-slot-lobby"></div>
         <p id="lobby-hint" class="hint"></p>
         <div class="row">
           <button id="leave-lobby" class="ghost">Leave</button>
@@ -105,8 +107,8 @@
               <button data-skill="shield" title="Raise your shield (free). Again to lower. Breaks after blocking one hit"><kbd>1</kbd><span>🛡️</span><em class="lbl">Shield</em><b class="badge" hidden></b></button>
               <button data-skill="bow" title="Fire an arrow in a straight line across the board"><kbd>2</kbd><span>🏹</span><em class="lbl">Bow</em></button>
               <button data-skill="spear" title="Hit an enemy up to 3 tiles away in a straight line"><kbd>3</kbd><span>🔱</span><em class="lbl">Spear</em></button>
-              <button data-skill="horse" title="Charge in a straight line, jumping over anything"><kbd>4</kbd><span>🐎</span><em class="lbl">Horse</em></button>
-              <button data-skill="heal" title="Spend two actions' worth of time to recover 1 health"><kbd>5</kbd><span>❤️</span><em class="lbl">Heal</em></button>
+              <button data-skill="horse" title="Charge in a straight line, jumping over anything. Usable every other turn"><kbd>4</kbd><span>🐎</span><em class="lbl">Horse</em><b class="badge" hidden></b></button>
+              <button data-skill="heal" title="Recover 1 health when your next turn starts. Then recharges for 5 turns"><kbd>5</kbd><span>❤️</span><em class="lbl">Heal</em><b class="badge" hidden></b></button>
             </div>
             <button id="confirm-heal" class="primary small" hidden>Confirm heal <kbd>Enter</kbd></button>
           </div>
@@ -138,6 +140,7 @@
               <li><kbd>1</kbd> raises the shield where you last moved; <kbd>1</kbd> again lowers it.</li>
               <li>Drag anywhere on the arena to aim, release to act.</li>
               <li>Act before your turn to queue a pre-move. <kbd>Esc</kbd> cancels.</li>
+              <li><kbd>T</kbd>: open the chat. <kbd>Esc</kbd> closes it.</li>
             </ul>
           </details>
           <div class="row">
@@ -169,6 +172,21 @@
 
     <!-- Audio settings: visible on every screen (in game it sits next to the ☰ button) -->
     <button id="sound-pill" class="sound-pill" type="button" title="Browsers keep audio off until you interact with the page">🔇 <span>Sound off — tap to turn on</span></button>
+    <!-- Room chat: one widget, shown inline in the lobby and in a drawer during the match -->
+    <section id="chat" class="chat" aria-label="Room chat" hidden>
+      <div class="chat-head">
+        <span>Chat</span>
+        <button type="button" id="chat-close" class="chat-close" aria-label="Close chat">✕</button>
+      </div>
+      <ol id="chat-log" class="chat-log" aria-live="polite"></ol>
+      <form id="chat-form" class="chat-form" autocomplete="off">
+        <input id="chat-input" maxlength="200" placeholder="Say something…" aria-label="Chat message" enterkeyhint="send" />
+        <button class="primary small" aria-label="Send">Send</button>
+      </form>
+    </section>
+    <button id="chat-btn" class="chat-btn" type="button" aria-label="Open chat (T)" title="Chat (T)">💬<b id="chat-unread" class="chat-unread" hidden></b></button>
+    <div id="chat-peek" class="chat-peek" aria-hidden="true"></div>
+
     <button id="settings-btn" class="settings-btn open-audio" type="button" aria-label="Audio settings" title="Audio settings">⚙</button>
 
     <dialog id="audio-dialog" class="modal" aria-labelledby="audio-title">
@@ -186,7 +204,7 @@
           <input type="range" id="sfx-vol" min="0" max="100" step="1" />
           <output id="sfx-val" for="sfx-vol"></output>
         </div>
-        <p class="hint">Both start at 20% each time the game opens.</p>
+        <p class="hint">Saved in this browser for next time.</p>
         <button class="primary" value="close">Done</button>
       </form>
     </dialog>

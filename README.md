@@ -43,8 +43,8 @@ Hitting someone deals 1 damage, and they **respawn on the empty tile farthest fr
 | 🛡️ **Shield** | Free action. Raising it faces the way you last moved; tap a neighbouring tile or press a direction to re-aim. Tap the button again to lower it. It blocks **one** hit from that direction, then breaks and can't be raised for your next 2 turns (real-time: 2× the cooldown). While it's up you can only move 1 tile and can't use Horse. |
 | 🏹 **Bow** | Pick a direction. The arrow flies across the whole board and hits the first gladiator in its path. Not allowed on your first turn. |
 | 🔱 **Spear** | Hit an enemy up to 3 tiles away in a straight or diagonal line. The first piece in a line stops the spear. |
-| 🐎 **Horse** | Charge up to 6 tiles in a straight line, jumping over anything. Only the landing tile is hit. |
-| ❤️ **Heal** | Uses this turn and your next one, then gives +1 health (max 3). Getting hit cancels it. |
+| 🐎 **Horse** | Charge up to 6 tiles in a straight line, jumping over anything. Only the landing tile is hit. Usable every other turn. |
+| ❤️ **Heal** | Uses this turn only. You get +1 health (max 3) when your next turn starts; getting hit before then cancels it. Then it recharges for 5 turns. |
 
 "From that direction" means the 8-way direction from the defender toward the attacker. A shield facing ↗ blocks anything coming from up-right, at any distance. Attacking into a shield is allowed, and the target shows a dashed steel ring: the hit does no damage, breaks the shield, and the attacker stays where they were (their turn or cooldown is still spent). An arrow that hits a shield stops there.
 
@@ -58,6 +58,10 @@ The host sets these before the game. Changing any of them resets everyone's Read
 - **One action every X seconds** (real-time only): 1–30 s, in half-second steps.
 - **Arena size:** 8×8 up to 40×40.
 
+If someone joins with a name that's already in the room (ignoring upper/lower case), they automatically become e.g. **Ana (1st impostor)**, then **(2nd impostor)**, and so on.
+
+**Chat:** everyone in the room can chat, in the lobby and during the match. In the lobby the chat sits under the player list. In a match, open it with **💬** (next to ⚙) or the **T** key, and close it with **Esc** or ✕. While it's closed, new messages pop up briefly at the top of the screen, and 💬 shows an unread count. Messages are part of the room state, so late joiners see the last 60. Each message is capped at 200 characters, with a short flood guard.
+
 Each player picks one of **10 colours**. A colour someone already has is locked (it shows their initial) until they switch to another one.
 
 The other players press **I'm ready**. The host can start once everyone is ready, then there's a **3-second countdown** before anyone can act.
@@ -67,9 +71,23 @@ The other players press **I'm ready**. The host can start once everyone is ready
 - Any action except Shield starts your cooldown. The banner fills up and counts down until you can act again.
 - You can still pick a skill while recovering. The targets show faded and become clickable when you're ready.
 - Shield is free at any time, even while recovering.
-- **Heal** takes 2× the cooldown, then gives +1 health. Getting hit cancels it.
+- **Heal** gives +1 health when your normal cooldown ends (getting hit cancels it), then recharges for 6 cooldowns. **Horse** recharges for 2 cooldowns, so it can be every other action.
 - **Bow** can't be your very first action.
 - **Timing is decided by the host's clock.** Each action is stamped by the host, so nobody can speed up their own cooldown. Clients estimate the host's clock with ping/pong (NTP-style) so their countdown matches. A 150 ms grace window absorbs small network delays.
+
+## Bots
+
+In the lobby, the host can press **🤖 Add bot** to fill empty seats. Each bot row has a **Normal / Hard** switch and a ✕ to remove it. Bots are always ready. They're played by the host's browser and go through the same rule checks as everyone else, so they can't cheat. If the host leaves, the room closes as usual.
+
+**How a bot thinks** (`src/bot.js`): it tries every possible plan (optionally raising or lowering its shield, then one action), simulates each with the real rules, and scores the result:
+- **Damage first:** a hit or a kill beats anything else.
+- **Otherwise get in range:** it moves to a spot where it can hit someone next turn, or closes the distance.
+- **Danger:** it checks every enemy's moves, spear, horse and bow shots (shields included) to see who could hit it afterwards.
+- **At 1 health:** it flees out of everyone's reach and heals once nobody can reach it.
+
+**Timing:**
+- **Turn-based:** about 1.3–1.8 s, so the previous action's animation can finish.
+- **Real-time:** after its cooldown ends, a bot waits a share of the room's cooldown setting, capped at **3 s**. Normal waits 100% and Hard waits 50%. With a 2 s cooldown, a Normal bot acts every ~4 s and a Hard bot every ~3 s. Difficulty only changes reaction time, not how smart the bot is.
 
 ## Controls and layout
 
@@ -90,13 +108,15 @@ There's no Move button: moving is what you do unless a skill is selected.
 
 **Action replays (turn-based):** every action plays a 1-second animation with its own sound. Moves slide (with footsteps), Horse leaps across (gallop), arrows fly, spears thrust and pull back, and Heal glows. Hits flash the victim away at the moment of impact, and the victim pops back in at their respawn tile. The next player can't act until the replay ends; anything they queue fires right after it. Real-time mode stays instant.
 
+**Title art:** the menu shows `src/title.png` (the logo) and `src/gladiators.png` (the sprites). They're centred, scale down to fit narrow and short screens, and use pixelated scaling to keep the pixel art crisp.
+
 **Theme song:** put your track at `src/boardiators.mp3`. It starts with your first click or key press (browsers block autoplay) and plays on every screen. Each loop starts 3 seconds before the end of the file, so the ending rings out over the new beginning. To change the overlap, edit `LOOP_OVERLAP` in `src/music.js`. Without the file, the game just runs silently.
 
 **Sounds** play for joining a room, players coming and going, the countdown and the start, your turn, each action (turn-based), raising and lowering a shield, hits, blocks, deaths, and victory or defeat.
 
 **Autoplay:** browsers don't let a page play sound until you click, tap or press a key. The game tries to start the music as soon as the page opens. Chrome sometimes allows that on sites you often play media on. Otherwise a **🔇 Sound off — tap to turn on** pill shows next to ⚙ until your first interaction.
 
-**Audio settings (⚙):** the gear button is on every screen (top-right on the menus, next to ☰ in game). It opens a panel with a volume slider and a mute button for **Music** and for **Effects**. Both start at 50% and unmuted every time the game opens; nothing is saved.
+**Audio settings (⚙):** the gear button is on every screen (top-right on the menus, next to ☰ in game). It opens a panel with a volume slider and a mute button for **Music** and for **Effects**. They start at 20% the first time and are remembered in this browser, like your name.
 
 - The board always fills the largest square that fits the screen. The action bar sits underneath in portrait and on the right in landscape. Number badges on the skill buttons are hidden on touch screens.
 - **☰ button:** opens the menu (room code, players, log, drag-to-act toggle, controls help, invite, leave). Drag it to any corner; it snaps there and remembers your choice.
@@ -116,6 +136,7 @@ src/
   controls.js Raw input: keyboard (diagonal window, hotkeys) and drag thumbstick
   sfx.js      Synthesized Web Audio sound effects (no audio files)
   music.js    Theme song loop (Web Audio, overlapping loops)
+  bot.js      Bot AI (plan simulation + scoring) and the host-side driver
   fx.js       1 s action replays (turn-based), Web Animations API on an overlay
   version.js  Version shown on the title screen (kept in sync with package.json)
 ```

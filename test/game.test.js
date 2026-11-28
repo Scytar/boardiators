@@ -199,22 +199,32 @@ test('horse: straight line, jumps over pieces, only the landing tile is hit', ()
   assert.equal(P(s, 'c').hp, 2);
 });
 
-test('heal: costs this turn and the next, +1 hp, capped, interrupted by damage', () => {
+test('heal: one turn, +1 hp when your next turn starts, 5-turn recharge, interrupted by damage', () => {
   let s = started(2);
   assert.match(err(s, { type: 'heal' }, 'host'), /full/);
   P(s, 'host').hp = 1;
   s = ok(s, { type: 'heal' }, 'host');
-  assert.equal(s.turnSeat, 1);
-  s = ok(s, { type: 'move', to: [N - 1, N - 1] }, 'b');
-  assert.equal(P(s, 'host').hp, 2, 'healed when the skipped turn passes');
-  assert.equal(s.turnSeat, 1, 'host turn was skipped');
-  // Interruption
+  assert.equal(s.turnSeat, 1, 'uses only this turn');
+  assert.equal(P(s, 'host').hp, 1, 'not healed yet');
+  assert.equal(P(s, 'host').healPending, true);
+  s = ok(s, { type: 'move', to: [N - 1, N - 2] }, 'b');
+  assert.equal(s.turnSeat, 0, 'host plays normally next turn');
+  assert.equal(P(s, 'host').hp, 2, 'healed as the turn starts');
+  assert.equal(P(s, 'host').healPending, false);
+  // Recharging for 5 of host's turns
+  assert.match(skillBlocker(s, 'host', 'heal'), /5 turns/);
+  for (let i = 5; i > 0; i--) {
+    assert.match(err(s, { type: 'heal' }, 'host'), new RegExp(`${i} turn`));
+    s = ok(s, { type: 'move', to: P(s, 'host').pos[0] === 0 ? [1, 0] : [0, 0] }, 'host');
+    s = ok(s, { type: 'move', to: P(s, 'b').pos[1] === N - 2 ? [N - 1, N - 1] : [N - 1, N - 2] }, 'b');
+  }
+  assert.equal(skillBlocker(s, 'host', 'heal'), null, 'ready again on the 6th turn');
+  // Interruption: hit before the next turn → no heal
   s = place(s, { host: [5, 5], b: [6, 6] });
-  s.turnSeat = 0;
   s = ok(s, { type: 'heal' }, 'host');
   s = ok(s, { type: 'move', to: [5, 5] }, 'b');
   assert.equal(P(s, 'host').hp, 1);
-  assert.equal(P(s, 'host').healing, false);
+  assert.equal(P(s, 'host').healPending, false);
   assert.equal(s.turnSeat, 0);
 });
 
@@ -263,22 +273,24 @@ test('real-time: everyone can act, cooldown per player, shield is free', () => {
   s = ok(s, { type: 'move', to: [N - 1, 1] }, 'c', T + 2100);
 });
 
-test('real-time heal: double cooldown, finished by host tick, interrupted by damage', () => {
+test('real-time heal: normal cooldown, +1 hp when ready again (host tick), 5x recharge, interrupted by damage', () => {
   let s = started(2, { mode: Mode.REALTIME, cooldown: 1 });
   P(s, 'host').hp = 1;
   s = ok(s, { type: 'heal' }, 'host', 0);
-  assert.equal(cooldownLeft(s, 'host', 0), 2000);
-  assert.equal(tickDue(s, 1999), false);
-  assert.equal(tickDue(s, 2000), true);
-  assert.match(err(s, { type: 'tick' }, 'b', 2000), /host/);
-  s = ok(s, { type: 'tick' }, 'host', 2000);
+  assert.equal(cooldownLeft(s, 'host', 0), 1000);
+  assert.equal(tickDue(s, 999), false);
+  assert.equal(tickDue(s, 1000), true);
+  assert.match(err(s, { type: 'tick' }, 'b', 1000), /host/);
+  s = ok(s, { type: 'tick' }, 'host', 1000);
   assert.equal(P(s, 'host').hp, 2);
+  assert.match(skillBlocker(s, 'host', 'heal', 5999), /recharging/);
+  assert.equal(skillBlocker(s, 'host', 'heal', 6000), null, '(5 + 1) cooldowns later');
   // interrupted
   s = place(s, { host: [5, 5], b: [6, 6] });
-  s = ok(s, { type: 'heal' }, 'host', 3000);
-  s = ok(s, { type: 'move', to: [5, 5] }, 'b', 3000);
+  s = ok(s, { type: 'heal' }, 'host', 7000);
+  s = ok(s, { type: 'move', to: [5, 5] }, 'b', 7000);
   assert.equal(P(s, 'host').hp, 1);
-  assert.equal(tickDue(s, 9999), false);
+  assert.equal(tickDue(s, 99999), false);
 });
 
 test('countdown: no actions (not even shield) until it ends; facing points inwards', () => {
@@ -311,4 +323,56 @@ test('colours: unique, 10 to choose from, freed when the owner switches', () => 
   assert.equal(P(s, 'd').colorId, 'green');
   s = ok(allReady(s), { type: 'start' }, 'host');
   assert.match(err(s, { type: 'color', colorId: 'red' }, 'host'), /lobby/);
+});
+
+test('duplicate names get an impostor suffix', async () => {
+  const { createGame, reduce } = await import('../src/game.js');
+  let s = createGame('h');
+  const join = (id, name) => (s = reduce(s, { type: 'join', name }, id).state);
+  join('h', 'Ana');
+  join('b', 'Ana');
+  join('c', 'ana');
+  join('d', 'Bruno');
+  assert.deepEqual(s.players.map((p) => p.name), ['Ana', 'Ana (1st impostor)', 'ana (2nd impostor)', 'Bruno']);
+  // The 1st impostor leaves; a new "Ana" gets the free 1st slot back
+  s = reduce(s, { type: 'leave' }, 'b').state;
+  join('e', 'Ana');
+  assert.ok(s.players.some((p) => p.name === 'Ana (1st impostor)'));
+});
+
+test('chat: lobby and match, trimmed, flood-guarded, capped history', async () => {
+  const { createGame, reduce, RULES } = await import('../src/game.js');
+  let s = createGame('h');
+  s = reduce(s, { type: 'join', name: 'Ana' }, 'h').state;
+  s = reduce(s, { type: 'join', name: 'Bo' }, 'b').state;
+  let r = reduce(s, { type: 'chat', text: '   hello    there  ' }, 'h', 1000);
+  assert.equal(r.state.chat[0].text, 'hello there');
+  assert.equal(r.state.chat[0].name, 'Ana');
+  s = r.state;
+  assert.equal(reduce(s, { type: 'chat', text: 'again' }, 'h', 1100).error, 'Slow down');
+  assert.ok(reduce(s, { type: 'chat', text: 'hi' }, 'b', 1100).state); // others aren't blocked
+  assert.equal(reduce(s, { type: 'chat', text: '   ' }, 'h', 5000).error, 'Empty message');
+  assert.equal(reduce(s, { type: 'chat', text: 'x' }, 'stranger', 5000).error, 'Not in room');
+  assert.equal(reduce(s, { type: 'chat', text: 'y'.repeat(500) }, 'h', 5000).state.chat[1].text.length, RULES.chatMaxLength);
+  for (let i = 0; i < RULES.chatHistory + 5; i++) s = reduce(s, { type: 'chat', text: `m${i}` }, 'h', 10000 + i * 1000).state;
+  assert.equal(s.chat.length, RULES.chatHistory);
+  assert.equal(s.chat[s.chat.length - 1].text, `m${RULES.chatHistory + 4}`);
+});
+
+test('horse: usable every other turn (real-time: every other cooldown)', () => {
+  let s = place(started(2), { host: [2, 2], b: [N - 1, N - 1] });
+  s = ok(s, { type: 'horse', to: [2, 6] }, 'host');
+  s = ok(s, { type: 'move', to: [N - 2, N - 1] }, 'b');
+  assert.match(skillBlocker(s, 'host', 'horse'), /1 turn/);
+  assert.match(err(s, { type: 'horse', to: [2, 2] }, 'host'), /Horse ready in 1 turn/);
+  s = ok(s, { type: 'move', to: [2, 7] }, 'host');
+  s = ok(s, { type: 'move', to: [N - 1, N - 1] }, 'b');
+  assert.equal(skillBlocker(s, 'host', 'horse'), null);
+  s = ok(s, { type: 'horse', to: [2, 2] }, 'host');
+
+  let r = place(started(2, { mode: Mode.REALTIME, cooldown: 1 }), { host: [2, 2], b: [N - 1, N - 1] });
+  r = ok(r, { type: 'horse', to: [2, 6] }, 'host', 0);
+  assert.match(err(r, { type: 'horse', to: [2, 2] }, 'host', 1000), /recharging/);
+  r = ok(r, { type: 'move', to: [2, 7] }, 'host', 1000);
+  r = ok(r, { type: 'horse', to: [2, 2] }, 'host', 2000);
 });

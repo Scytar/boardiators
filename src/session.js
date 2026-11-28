@@ -15,8 +15,10 @@
 
 import { createGame, reduce, tickDue, RULES } from './game.js';
 import { createHostTransport, createClientTransport } from './net.js';
+import { startBotDriver } from './bot.js';
 
 const HOST_ID = 'host';
+const isBot = (id) => typeof id === 'string' && id.startsWith('bot-');
 const noop = () => {};
 
 export async function hostSession({ code, name, mode }) {
@@ -38,7 +40,7 @@ export async function hostSession({ code, name, mode }) {
   const apply = (action, senderId) => {
     const result = reduce(session.state, action, senderId, Date.now());
     if (result.error) {
-      if (action.type === 'tick') return false;
+      if (action.type === 'tick' || isBot(senderId)) return false;
       if (senderId === HOST_ID) session.onError(result.error);
       else transport.send(senderId, { t: 'error', message: result.error });
       return false;
@@ -61,7 +63,7 @@ export async function hostSession({ code, name, mode }) {
 
   transport.onMessage = (peerId, msg) => {
     if (msg?.t === 'ping') transport.send(peerId, { t: 'pong', c: msg.c, h: Date.now() });
-    else if (msg?.t === 'action' && msg.action && typeof msg.action === 'object' && msg.action.type !== 'tick') {
+    else if (msg?.t === 'action' && msg.action && typeof msg.action === 'object' && msg.action.type !== 'tick' && !isBot(peerId)) {
       apply(msg.action, peerId);
     }
   };
@@ -71,6 +73,9 @@ export async function hostSession({ code, name, mode }) {
     if (tickDue(session.state, Date.now())) apply({ type: 'tick' }, HOST_ID);
   }, 100);
 
+  // Bots are played by the host's browser, through the same validation path.
+  const stopBots = startBotDriver({ getState: () => session.state, act: (botId, action) => apply(action, botId), now: Date.now });
+
   transport.onPeerLeave = (peerId) => {
     if (session.state.players.some((p) => p.id === peerId)) apply({ type: 'leave' }, peerId);
   };
@@ -78,6 +83,7 @@ export async function hostSession({ code, name, mode }) {
   session.dispatch = (action) => apply(action, HOST_ID);
   session.leave = () => {
     clearInterval(ticker);
+    stopBots();
     transport.broadcast({ t: 'closed', message: 'The host closed the room' });
     setTimeout(() => transport.close(), 100);
   };

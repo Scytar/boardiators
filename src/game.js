@@ -22,10 +22,19 @@ export const RULES = Object.freeze({
   cooldownMax: 30,
   cooldownDefault: 3,
   cooldownGraceMs: 150, // tolerance for clock offset / latency between peers
-  healCooldownFactor: 2, // heal "costs two turns"
+  // After using a skill, it's unavailable for this many of your turns
+  // (real-time: available again after (turns + 1) cooldowns, i.e. the same rhythm).
+  skillCooldownTurns: { heal: 5, horse: 1 },
   countdownMs: 3000, // "3, 2, 1, GO" before the first action
   shieldBreakTurns: 2, // after blocking a hit, the shield is down for this many of your turns
   // (real-time: this many cooldowns' worth of seconds)
+  chatMaxLength: 200, // characters per chat message
+  chatMinIntervalMs: 400, // per-player flood guard
+  chatHistory: 60, // messages kept in the room (late joiners see these)
+  // Real-time bots wait this fraction of the cooldown setting after they're
+  // allowed to act (capped), so they don't react inhumanly fast.
+  botReaction: { normal: 1, hard: 0.5 },
+  botReactionMaxMs: 3000,
 });
 
 export const Mode = Object.freeze({ TURN: 'turn', REALTIME: 'realtime' });
@@ -66,18 +75,43 @@ export function createGame(hostId) {
     settings: { mode: Mode.TURN, boardSize: RULES.boardDefault, cooldown: RULES.cooldownDefault },
     players: [],
     // player: { id, name, seat, color, colorName, connected, ready,
-    //           pos:[x,y]|null, alive, hp, shieldDir:[dx,dy]|null, healing, healAt, readyAt, turnsTaken }
+    //           pos:[x,y]|null, alive, hp, shieldDir:[dx,dy]|null, healPending, healAt,
+    //           skillTurns:{heal,horse}, skillReadyAt:{heal,horse}, readyAt, turnsTaken, bot }
     turnSeat: null, // turn mode only
     startsAt: 0, // host time when actions unlock (after the countdown)
     turnNumber: 0,
     winnerId: null,
     lastAction: null, // { seq, kind, by, path:[[x,y]...], hit:[x,y]|null, blocked, victimId } — for UI feedback/animation
     log: [],
+    chat: [], // { seq, by, name, color, text, at } — last RULES.chatHistory messages
     version: 0, // increments on every accepted action; clients can drop stale states
   };
 }
 
 // --------------------------------------------------------------- Helpers ---
+
+export const BOT_DIFFICULTIES = ['normal', 'hard'];
+const BOT_NAMES = ['Maximus', 'Spartacus', 'Crixus', 'Flamma', 'Priscus', 'Verus', 'Commodus', 'Tetraites'];
+
+const ordinal = (n) => {
+  const t = n % 100;
+  const suffix = t >= 11 && t <= 13 ? 'th' : { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th';
+  return `${n}${suffix}`;
+};
+
+/**
+ * Same name as someone already in the room → "Ana (1st impostor)", then
+ * "(2nd impostor)", … Compared case-insensitively, ignoring any suffix.
+ */
+export function uniqueName(s, name) {
+  const base = (n) => n.replace(/ \(\d+(st|nd|rd|th) impostor\)$/, '').toLowerCase();
+  const taken = new Set(s.players.map((p) => p.name.toLowerCase()));
+  if (!s.players.some((p) => base(p.name) === name.toLowerCase())) return name;
+  for (let i = 1; ; i++) {
+    const candidate = `${name} (${ordinal(i)} impostor)`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+}
 
 export const playerById = (s, id) => s.players.find((p) => p.id === id);
 export const currentPlayer = (s) => s.players.find((p) => p.seat === s.turnSeat) ?? null;
@@ -119,6 +153,29 @@ function shieldReady(s, p, now) {
   return isRealtime(s) ? now >= p.shieldReadyAt : p.shieldTurns <= 0;
 }
 
+/** Skill recharge (heal, horse): { turns } / { ms }, or null if available. */
+export function skillCooldown(s, playerId, skill, now) {
+  const p = playerById(s, playerId);
+  if (!p) return null;
+  if (isRealtime(s)) {
+    const at = p.skillReadyAt?.[skill] ?? 0;
+    return now >= at ? null : { ms: at - now };
+  }
+  const turns = p.skillTurns?.[skill] ?? 0;
+  return turns > 0 ? { turns } : null;
+}
+export const healCooldown = (s, id, now) => skillCooldown(s, id, 'heal', now);
+export const horseCooldown = (s, id, now) => skillCooldown(s, id, 'horse', now);
+
+function startSkillCooldown(s, p, skill, now) {
+  const turns = RULES.skillCooldownTurns[skill];
+  if (isRealtime(s)) p.skillReadyAt[skill] = now + s.settings.cooldown * 1000 * (turns + 1);
+  else p.skillTurns[skill] = turns;
+}
+
+const recharging = (cd, what) =>
+  cd.turns ? `${what} ready in ${cd.turns} turn${cd.turns > 1 ? 's' : ''}` : `${what} recharging`;
+
 /**
  * How long until a broken shield can be raised again:
  * { turns } in turn mode, { ms } in real-time, or null if it's available.
@@ -139,7 +196,6 @@ function turnActor(s, sender, now) {
   const p = actor(s, sender);
   if (!p) return isRealtime(s) ? 'You cannot act now' : 'Not your turn';
   if (now < s.startsAt) return 'Get ready…';
-  if (p.healing) return 'Healing';
   if (isRealtime(s) && now + RULES.cooldownGraceMs < p.readyAt) return 'Still recovering';
   return p;
 }
@@ -213,17 +269,23 @@ export function skillBlocker(s, playerId, skill, now = Infinity) {
     if (!cd) return null;
     return cd.turns ? `Shield broken (${cd.turns} turn${cd.turns > 1 ? 's' : ''})` : 'Shield broken';
   }
-  if (p.healing) return 'Healing';
   if (isRealtime(s) && now < p.readyAt) return 'Recovering';
   switch (skill) {
     case 'bow':
       return p.turnsTaken < 1 ? 'Not on your first action' : null;
     case 'spear':
       return spearTargets(s, playerId).length ? null : 'No enemy within reach';
-    case 'horse':
+    case 'horse': {
+      const cd = horseCooldown(s, playerId, now === Infinity ? 0 : now);
+      if (cd) return recharging(cd, 'Horse');
       return p.shieldDir ? 'Lower your shield first' : null;
-    case 'heal':
+    }
+    case 'heal': {
+      if (p.healPending) return 'Already healing';
+      const cd = healCooldown(s, playerId, now === Infinity ? 0 : now);
+      if (cd) return recharging(cd, 'Heal');
       return p.hp >= RULES.maxHp ? 'Already at full health' : null;
+    }
     default:
       return null;
   }
@@ -246,12 +308,12 @@ export function arrowPath(s, playerId, dir) {
 
 /** Lobby: who still has to press Ready (the host doesn't need to). */
 export function notReady(s) {
-  return s.players.filter((p) => p.id !== s.hostId && !p.ready);
+  return s.players.filter((p) => p.id !== s.hostId && !p.bot && !p.ready); // bots are always ready
 }
 
-/** Real-time: does the host need to run a 'tick' (a heal finished)? */
+/** Real-time: does the host need to run a 'tick' (a pending heal is due)? */
 export function tickDue(s, now) {
-  return s.phase === Phase.PLAYING && isRealtime(s) && s.players.some((p) => p.alive && p.healing && p.healAt <= now);
+  return s.phase === Phase.PLAYING && isRealtime(s) && s.players.some((p) => p.alive && p.healPending && p.healAt <= now);
 }
 
 // --------------------------------------------------------------- Reducer ---
@@ -277,7 +339,7 @@ const handlers = {
     if (s.players.length >= RULES.maxPlayers) return 'Room is full';
     const taken = new Set(s.players.map((p) => p.seat));
     const seat = [0, 1, 2, 3].find((i) => !taken.has(i));
-    const cleanName = String(name ?? '').trim().slice(0, 16) || `Gladiator ${seat + 1}`;
+    const cleanName = uniqueName(s, String(name ?? '').trim().slice(0, 16) || `Gladiator ${seat + 1}`);
     // Default colour: the seat's classic colour if free, else the first free one.
     const owners = colorOwners(s);
     const c = [COLORS[seat], ...COLORS].find((x) => !owners.has(x.id));
@@ -287,6 +349,51 @@ const handlers = {
     });
     s.players.sort((a, b) => a.seat - b.seat);
     log(s, `${cleanName} entered the arena`);
+  },
+
+  // ---- bots (host only, lobby). The host's browser plays them: see bot.js ----
+  addBot(s, _a, sender) {
+    if (sender !== s.hostId) return 'Only the host can add bots';
+    if (s.phase !== Phase.LOBBY) return 'Game already in progress';
+    if (s.players.length >= RULES.maxPlayers) return 'Room is full';
+    let n = 1;
+    while (playerById(s, `bot-${n}`)) n++;
+    const used = new Set(s.players.map((p) => p.name));
+    const name = BOT_NAMES.find((x) => !used.has(`🤖 ${x}`)) ?? `Bot ${n}`;
+    const err = handlers.join(s, { name: `🤖 ${name}` }, `bot-${n}`);
+    if (err) return err;
+    Object.assign(playerById(s, `bot-${n}`), { bot: true, ready: true, difficulty: 'normal' });
+  },
+
+  botDifficulty(s, { id, difficulty }, sender) {
+    if (sender !== s.hostId) return 'Only the host can change bots';
+    if (s.phase !== Phase.LOBBY) return 'Game already in progress';
+    const p = playerById(s, id);
+    if (!p?.bot) return 'Not a bot';
+    if (!BOT_DIFFICULTIES.includes(difficulty)) return 'Unknown difficulty';
+    p.difficulty = difficulty;
+  },
+
+  removeBot(s, { id }, sender) {
+    if (sender !== s.hostId) return 'Only the host can remove bots';
+    if (s.phase !== Phase.LOBBY) return 'Game already in progress';
+    const p = playerById(s, id);
+    if (!p?.bot) return 'Not a bot';
+    s.players = s.players.filter((x) => x.id !== id);
+    log(s, `${p.name} left`);
+  },
+
+  // ---- chat: lobby and match, anyone in the room ----
+  chat(s, { text }, sender, now) {
+    const p = playerById(s, sender);
+    if (!p) return 'Not in room';
+    const clean = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, RULES.chatMaxLength);
+    if (!clean) return 'Empty message';
+    const mine = s.chat.filter((m) => m.by === sender);
+    if (mine.length && now - mine[mine.length - 1].at < RULES.chatMinIntervalMs) return 'Slow down';
+    const seq = (s.chat[s.chat.length - 1]?.seq ?? 0) + 1;
+    s.chat.push({ seq, by: sender, name: p.name, color: p.color, text: clean, at: now });
+    if (s.chat.length > RULES.chatHistory) s.chat.shift();
   },
 
   leave(s, _a, sender) {
@@ -375,12 +482,12 @@ const handlers = {
     log(s, 'Back to the lobby');
   },
 
-  // Host-only housekeeping for real-time mode (finishes heals whose time has come).
+  // Host-only housekeeping for real-time mode (applies heals whose time has come).
   tick(s, _a, sender, now) {
     if (sender !== s.hostId) return 'Only the host can tick';
     if (!tickDue(s, now)) return 'Nothing to do';
     for (const p of s.players) {
-      if (p.alive && p.healing && p.healAt <= now) finishHeal(s, p);
+      if (p.alive && p.healPending && p.healAt <= now) finishHeal(s, p);
     }
   },
 
@@ -416,7 +523,7 @@ const handlers = {
   horse(s, { to }, sender, now) {
     const p = turnActor(s, sender, now);
     if (typeof p === 'string') return p;
-    const err = skillBlocker(s, sender, 'horse');
+    const err = skillBlocker(s, sender, 'horse', now);
     if (err) return err;
     if (!containsTile(horseTargets(s, sender), to)) return 'Illegal charge';
     const from = p.pos;
@@ -432,6 +539,7 @@ const handlers = {
       else log(s, `${p.name} charged on horseback`);
     }
     endTurn(s, p, now);
+    startSkillCooldown(s, p, 'horse', now); // usable every other turn
   },
 
   spear(s, { to }, sender, now) {
@@ -471,16 +579,18 @@ const handlers = {
   heal(s, _a, sender, now) {
     const p = turnActor(s, sender, now);
     if (typeof p === 'string') return p;
-    const err = skillBlocker(s, sender, 'heal');
+    const err = skillBlocker(s, sender, 'heal', now);
     if (err) return err;
-    p.healing = true;
-    // Turn mode: finishes when their next turn comes around (that turn is skipped).
-    // Real-time: finishes after two cooldowns (host 'tick').
-    p.healAt = now + s.settings.cooldown * 1000 * RULES.healCooldownFactor;
+    // The +1♥ lands when their next turn starts (real-time: when they're ready
+    // again). Getting hit before then cancels it.
+    p.healPending = true;
+    p.healAt = now + s.settings.cooldown * 1000;
     setLast(s, 'heal', p, [p.pos], null);
     log(s, `${p.name} is tending their wounds`);
-    endTurn(s, p, now, RULES.healCooldownFactor);
+    endTurn(s, p, now);
+    startSkillCooldown(s, p, 'heal', now); // after endTurn: the turn just spent doesn't count
   },
+
 };
 
 // ------------------------------------------------------------- Mechanics ---
@@ -488,13 +598,14 @@ const handlers = {
 function freshFighter() {
   return {
     pos: null, alive: true, hp: RULES.maxHp, facing: [1, 1], shieldDir: null, shieldTurns: 0, shieldReadyAt: 0,
-    healing: false, healAt: 0, readyAt: 0, turnsTaken: 0,
+    healPending: false, healAt: 0, skillTurns: { heal: 0, horse: 0 }, skillReadyAt: { heal: 0, horse: 0 },
+    readyAt: 0, turnsTaken: 0,
   };
 }
 
 function damage(s, victim, attacker, verb) {
   victim.hp -= 1;
-  victim.healing = false; // getting hit interrupts healing
+  victim.healPending = false; // getting hit interrupts the pending heal
   victim.healAt = 0;
   victim.shieldDir = null;
   if (victim.hp <= 0) {
@@ -517,10 +628,11 @@ function breakShield(s, victim, attacker, what, now) {
 function spendTurn(p) {
   p.turnsTaken++;
   if (p.shieldTurns > 0) p.shieldTurns--;
+  for (const k of Object.keys(p.skillTurns)) if (p.skillTurns[k] > 0) p.skillTurns[k]--;
 }
 
 function finishHeal(s, p) {
-  p.healing = false;
+  p.healPending = false;
   p.healAt = 0;
   p.hp = Math.min(RULES.maxHp, p.hp + 1);
   log(s, `${p.name} recovered 1♥ (${p.hp}♥)`);
@@ -551,7 +663,7 @@ export function farthestTile(s, who) {
 
 function eliminate(s, victim) {
   const wasTheirTurn = !isRealtime(s) && victim.seat === s.turnSeat;
-  Object.assign(victim, { alive: false, pos: null, healing: false, shieldDir: null, hp: 0 });
+  Object.assign(victim, { alive: false, pos: null, shieldDir: null, healPending: false, hp: 0 });
   const alive = s.players.filter((p) => p.alive);
   if (alive.length <= 1) {
     s.phase = Phase.OVER;
@@ -563,25 +675,20 @@ function eliminate(s, victim) {
   }
 }
 
-function endTurn(s, p, now, factor = 1) {
+function endTurn(s, p, now) {
   if (isRealtime(s)) p.turnsTaken++;
   else spendTurn(p);
   if (s.phase !== Phase.PLAYING) return;
-  if (isRealtime(s)) p.readyAt = now + s.settings.cooldown * 1000 * factor;
+  if (isRealtime(s)) p.readyAt = now + s.settings.cooldown * 1000;
   else advanceTurn(s);
 }
 
 function advanceTurn(s) {
-  // Loop because a healing player's turn is consumed automatically.
-  for (let guard = 0; guard < RULES.maxPlayers + 1; guard++) {
-    const seats = s.players.filter((p) => p.alive).map((p) => p.seat).sort((a, b) => a - b);
-    s.turnSeat = seats.find((seat) => seat > s.turnSeat) ?? seats[0];
-    s.turnNumber++;
-    const next = currentPlayer(s);
-    if (!next.healing) return;
-    spendTurn(next);
-    finishHeal(s, next);
-  }
+  const seats = s.players.filter((p) => p.alive).map((p) => p.seat).sort((a, b) => a - b);
+  s.turnSeat = seats.find((seat) => seat > s.turnSeat) ?? seats[0];
+  s.turnNumber++;
+  const next = currentPlayer(s);
+  if (next?.healPending) finishHeal(s, next); // the heal lands as their turn begins
 }
 
 function line(from, to) {

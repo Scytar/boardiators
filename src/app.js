@@ -15,6 +15,7 @@ import { VERSION } from './version.js';
 import { playAction } from './fx.js';
 import { startMusic, setMusicVolume, setMusicMuted, musicVolume, isMusicMuted } from './music.js';
 import {
+  skillCooldown,
   RULES, DIRS, COLORS, Phase, Mode, currentPlayer, playerById, isRealtime, boardSize, notReady,
   colorOwners, cooldownLeft, countdownLeft, shieldCooldown,
   moveTargets, spearTargets, horseTargets, skillBlocker, arrowPath,
@@ -26,6 +27,7 @@ const SKILL_KEYS = { 1: 'shield', 2: 'bow', 3: 'spear', 4: 'horse', 5: 'heal' };
 
 const params = new URLSearchParams(location.search);
 $('#name').value = safeStorage('get', 'bd-name') ?? '';
+$('#name').addEventListener('input', () => safeStorage('set', 'bd-name', $('#name').value.trim().slice(0, 16)));
 $('#join-code').value = (params.get('room') ?? '').toUpperCase();
 $('#local-mode').checked = params.has('local');
 
@@ -40,6 +42,7 @@ const ctx = {
   prev: null, // previous game state, for sound effects
   anim: null, // turn-based action replay in progress { seq, start, timing, handle }
   shieldPop: null, // { id, at } for the shield-raise animation
+  chat: { session: null, seen: 0, heard: 0, open: false }, // seen = read up to seq; heard = sound played up to seq
   stickOn: safeStorage('get', 'bd-stick') !== '0',
 };
 
@@ -56,7 +59,10 @@ const app = new StateMachine({
   onTransition: (from, to, ev) => console.debug(`[app] ${from} --${ev}--> ${to}`),
   states: {
     menu: {
-      enter: () => showScreen('menu'),
+      enter: () => {
+        showScreen('menu');
+        if (chatReady) placeChat('none'); // first entry runs before the chat code below is initialised
+      },
       on: { CREATE: 'connecting', JOIN: 'connecting' },
     },
     connecting: {
@@ -71,6 +77,7 @@ const app = new StateMachine({
             c.session = session;
             c.prev = session.state;
             wireSession(session);
+            onChatState(session.state);
             sfx.enterRoom();
             app.send('CONNECTED');
           },
@@ -82,6 +89,7 @@ const app = new StateMachine({
     lobby: {
       enter: (c) => {
         showScreen('lobby');
+        placeChat('lobby');
         // A client may receive the "playing" snapshot as its very first state.
         if (c.session.state.phase !== Phase.LOBBY) queueMicrotask(() => app.send('GAME_STARTED'));
         render();
@@ -93,6 +101,7 @@ const app = new StateMachine({
         Object.assign(c, { skill: 'move', premove: null, aim: null });
         showScreen('game');
         document.body.classList.add('in-game');
+        placeChat('game');
         setPanel(false);
         layout();
         render();
@@ -110,6 +119,7 @@ const app = new StateMachine({
     error: {
       enter: (c, message) => {
         endSession(c);
+        placeChat('none');
         $('#error-text').textContent = message ?? 'Unknown error';
         showScreen('error');
       },
@@ -120,6 +130,7 @@ const app = new StateMachine({
 
 function wireSession(session) {
   session.onState = (state) => {
+    onChatState(state);
     maybeAnimate(ctx.prev, state);
     playStateSounds(ctx.prev, state);
     ctx.prev = state;
@@ -163,6 +174,146 @@ onAudioUnlock((unlocked) => {
 });
 unlockAudio();
 updateSoundPill();
+
+// ---------------------------------------------------------------- Chat ---
+// Messages live in the shared game state (reducer action "chat"), so everyone,
+// including late joiners, sees the same history. One widget: inline in the
+// lobby, a drawer (💬 / T) during the match.
+
+// `var` on purpose: read by the menu's enter() during start-up, before this line runs.
+var chatReady = false; // eslint-disable-line no-var
+const chatEl = $('#chat');
+const chatLog = $('#chat-log');
+const chatInput = $('#chat-input');
+const chatBtn = $('#chat-btn');
+const chatPeek = $('#chat-peek');
+let chatWhere = 'none';
+let peekTimer = 0;
+let renderedChatKey = '';
+
+function placeChat(where) {
+  chatWhere = where;
+  if (where === 'lobby') $('#chat-slot-lobby').append(chatEl);
+  else document.body.insertBefore(chatEl, chatBtn);
+  chatEl.classList.toggle('inline', where === 'lobby');
+  chatEl.classList.toggle('drawer', where === 'game');
+  if (where !== 'game') ctx.chat.open = false;
+  chatPeek.classList.remove('show');
+  updateChatVisibility();
+  const s = S();
+  if (s) renderChat(s);
+}
+
+const chatVisible = () => chatWhere === 'lobby' || (chatWhere === 'game' && ctx.chat.open);
+
+function updateChatVisibility() {
+  chatEl.hidden = !(chatWhere === 'lobby' || (chatWhere === 'game' && ctx.chat.open));
+  chatBtn.classList.toggle('open', ctx.chat.open);
+  chatBtn.setAttribute('aria-expanded', String(ctx.chat.open));
+}
+
+function setChatOpen(open) {
+  if (chatWhere !== 'game') return;
+  ctx.chat.open = open;
+  updateChatVisibility();
+  if (open) {
+    chatPeek.classList.remove('show');
+    const s = S();
+    if (s) renderChat(s);
+    chatInput.focus();
+  } else {
+    chatInput.blur();
+  }
+}
+
+/** Called for every new state: sounds, unread badge, peek bubble. */
+function onChatState(s) {
+  const c = ctx.chat;
+  const last = s.chat?.[s.chat.length - 1]?.seq ?? 0;
+  if (c.session !== ctx.session) {
+    // New room: the existing history is "already read" and makes no noise.
+    Object.assign(c, { session: ctx.session, seen: last, heard: last });
+  }
+  const myId = ctx.session?.myId;
+  const fresh = (s.chat ?? []).filter((m) => m.seq > c.heard && m.by !== myId);
+  c.heard = Math.max(c.heard, last);
+  if (fresh.length) {
+    sfx.chat();
+    if (chatWhere === 'game' && !c.open) {
+      const m = fresh[fresh.length - 1];
+      chatPeek.replaceChildren(chatLine(m, myId));
+      chatPeek.classList.add('show');
+      clearTimeout(peekTimer);
+      peekTimer = setTimeout(() => chatPeek.classList.remove('show'), 4000);
+    }
+  }
+  renderChat(s);
+}
+
+function chatLine(m, myId) {
+  const li = document.createElement('li');
+  if (m.by === myId) li.className = 'me';
+  const who = document.createElement('b');
+  who.textContent = m.name;
+  who.style.color = m.color;
+  const text = document.createElement('span');
+  text.textContent = ` ${m.text}`; // textContent: never interpreted as HTML
+  li.append(who, text);
+  return li;
+}
+
+function renderChat(s) {
+  const msgs = s.chat ?? [];
+  const myId = ctx.session?.myId;
+  const key = `${msgs[0]?.seq ?? 0}-${msgs[msgs.length - 1]?.seq ?? 0}`;
+  if (key !== renderedChatKey) {
+    renderedChatKey = key;
+    const nearBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 40;
+    chatLog.replaceChildren(...(msgs.length ? msgs.map((m) => chatLine(m, myId)) : [emptyChatLine()]));
+    if (nearBottom || msgs[msgs.length - 1]?.by === myId) chatLog.scrollTop = chatLog.scrollHeight;
+  }
+  const last = msgs[msgs.length - 1]?.seq ?? 0;
+  if (chatVisible()) ctx.chat.seen = last;
+  const unread = msgs.filter((m) => m.seq > ctx.chat.seen && m.by !== myId).length;
+  $('#chat-unread').hidden = unread === 0;
+  $('#chat-unread').textContent = unread > 9 ? '9+' : String(unread);
+}
+
+function emptyChatLine() {
+  const li = document.createElement('li');
+  li.className = 'empty';
+  li.textContent = 'No messages yet. Say hi!';
+  return li;
+}
+
+$('#chat-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = chatInput.value.trim();
+  if (!text) return;
+  dispatch({ type: 'chat', text });
+  chatInput.value = '';
+});
+chatBtn.addEventListener('click', () => setChatOpen(!ctx.chat.open));
+$('#chat-close').addEventListener('click', () => setChatOpen(false));
+chatPeek.addEventListener('click', () => setChatOpen(true));
+chatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.stopPropagation();
+    if (chatWhere === 'game') setChatOpen(false);
+    else chatInput.blur();
+  }
+});
+addEventListener('keydown', (e) => {
+  if (chatWhere !== 'game' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const el = document.activeElement;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') || audioDialog.open) return;
+  if (e.key.toLowerCase() === 't') {
+    e.preventDefault(); // don't type the "t" into the box
+    setChatOpen(true);
+  }
+});
+
+chatReady = true;
 
 // ------------------------------------------------------ Audio settings ---
 // Modal with volume + mute for music (BGM) and sound effects (SFX).
@@ -277,6 +428,18 @@ $('#colors').addEventListener('click', (e) => {
   if (sw && !sw.disabled) dispatch({ type: 'color', colorId: sw.dataset.color });
 });
 
+// Bots (host only)
+$('#add-bot').addEventListener('click', () => dispatch({ type: 'addBot' }));
+$('#lobby-players').addEventListener('click', (e) => {
+  const rm = e.target.closest('[data-remove-bot]');
+  if (rm) dispatch({ type: 'removeBot', id: rm.dataset.removeBot });
+  const diff = e.target.closest('[data-bot-diff]');
+  if (diff) {
+    const bot = playerById(S(), diff.dataset.botDiff);
+    dispatch({ type: 'botDifficulty', id: bot.id, difficulty: bot.difficulty === 'hard' ? 'normal' : 'hard' });
+  }
+});
+
 // Options in the in-game panel
 $('#opt-stick').checked = ctx.stickOn;
 $('#opt-stick').onchange = (e) => {
@@ -310,7 +473,7 @@ function canActNow(s, cmd) {
   const free = cmd?.action?.type === 'shield' || cmd?.skill === 'shield';
   if (free) return true;
   if (ctx.anim) return false; // the previous action is still playing out
-  return !me.healing && cooldownLeft(s, me.id, t) <= 0;
+  return cooldownLeft(s, me.id, t) <= 0;
 }
 
 /** ms until I can act, or Infinity if unknown (waiting for others' turns). */
@@ -334,7 +497,7 @@ function asIfReady(s) {
     ...s,
     startsAt: 0,
     turnSeat: isRealtime(s) ? null : me.seat,
-    players: s.players.map((p) => (p.id === me.id ? { ...p, readyAt: 0, healing: false } : p)),
+    players: s.players.map((p) => (p.id === me.id ? { ...p, readyAt: 0 } : p)),
   };
 }
 
@@ -540,6 +703,7 @@ function placeFab() {
   fab.dataset.corner = fabCorner;
   panel.dataset.corner = fabCorner;
   $('#settings-btn').dataset.corner = fabCorner; // in game the gear rides next to ☰
+  document.body.dataset.corner = fabCorner; // …and the 💬 button next to the gear
   fab.style.left = fab.style.top = '';
 }
 placeFab();
@@ -681,7 +845,16 @@ function updateShieldButton(s, me, t) {
   badge.hidden = !cd;
   if (cd) badge.textContent = cd.turns ? String(cd.turns) : `${Math.ceil(cd.ms / 1000)}s`;
   btn.classList.toggle('broken', Boolean(cd));
-  return Boolean(cd);
+  // Recharge badges (heal, horse)
+  let sig = String(Boolean(cd));
+  for (const skill of ['heal', 'horse']) {
+    const rc = me?.alive ? skillCooldown(s, me.id, skill, t) : null;
+    const b = document.querySelector(`#skills [data-skill=${skill}] .badge`);
+    b.hidden = !rc;
+    if (rc) b.textContent = rc.turns ? String(rc.turns) : `${Math.ceil(rc.ms / 1000)}s`;
+    sig += `|${rc ? b.textContent : ''}`;
+  }
+  return sig;
 }
 
 /** Banner for real-time mode. Returns true when the player can act. */
@@ -703,11 +876,11 @@ function updateCooldownHud(s) {
     return false;
   }
   const left = cooldownLeft(s, me.id, t);
-  const total = s.settings.cooldown * 1000 * (me.healing ? RULES.healCooldownFactor : 1);
+  const total = s.settings.cooldown * 1000;
   const ready = left <= 0;
   banner.classList.toggle('mine', ready);
   fill.style.transform = `scaleX(${ready ? 0 : Math.min(1, left / total)})`;
-  $('#turn-text').textContent = ready ? 'Ready — act!' : `${me.healing ? 'Healing' : 'Recovering'} ${(left / 1000).toFixed(1)}s`;
+  $('#turn-text').textContent = ready ? 'Ready — act!' : `${me.healPending ? 'Healing' : 'Recovering'} ${(left / 1000).toFixed(1)}s`;
   return ready;
 }
 
@@ -784,6 +957,11 @@ function playStateSounds(prev, next) {
     // Hits/blocks/deaths: right away in real-time, at the moment of impact when animating.
     const combat = animating ? false : playCombatSounds(prev, next);
     if (prev.phase === Phase.PLAYING) playShieldSounds(prev, next);
+    // A pending heal landed (start of that player's turn / end of their cooldown)
+    const before_ = new Map(prev.players.map((p) => [p.id, p]));
+    if (prev.phase === Phase.PLAYING && next.players.some((p) => p.alive && before_.get(p.id)?.alive && p.hp > before_.get(p.id).hp)) {
+      setTimeout(sfx.heal, delay);
+    }
     // Start of my turn (turn mode; the first turn is announced after the countdown)
     const me = after.get(myId);
     if (!isRealtime(next) && next.phase === Phase.PLAYING && prev.phase === Phase.PLAYING && me?.alive &&
@@ -864,7 +1042,7 @@ function render() {
 
 const hearts = (hp) => '♥'.repeat(Math.max(0, hp)) + '♡'.repeat(Math.max(0, RULES.maxHp - hp));
 
-function playerItem(p, { me, turn, inGame, lobby, hostId, broken } = {}) {
+function playerItem(p, { me, turn, inGame, lobby, hostId, broken, canRemoveBots } = {}) {
   const li = document.createElement('li');
   li.classList.toggle('turn', Boolean(turn));
   li.classList.toggle('dead', Boolean(inGame && !p.alive));
@@ -887,16 +1065,33 @@ function playerItem(p, { me, turn, inGame, lobby, hostId, broken } = {}) {
   tag.className = 'tag';
   tag.textContent = [
     p.id === hostId ? 'host' : '',
+    p.bot ? (lobby && canRemoveBots ? 'bot' : `bot · ${p.difficulty ?? 'normal'}`) : '',
     p.id === me ? 'you' : '',
     inGame && p.shieldDir ? `🛡️${dirArrow(p.shieldDir)}` : '',
     inGame && broken ? 'shield broken' : '',
-    inGame && p.healing ? 'healing' : '',
+    inGame && p.healPending ? 'healing' : '',
     p.connected === false ? 'left' : '',
   ]
     .filter(Boolean)
     .join(' · ');
   li.append(tag);
-  if (lobby && p.id !== hostId) {
+  if (lobby && p.bot && canRemoveBots) {
+    const diff = document.createElement('button');
+    diff.type = 'button';
+    diff.className = 'bot-diff' + (p.difficulty === 'hard' ? ' hard' : '');
+    diff.dataset.botDiff = p.id;
+    diff.title = 'Bot difficulty (tap to change). Hard reacts twice as fast in real-time';
+    diff.textContent = p.difficulty === 'hard' ? 'Hard' : 'Normal';
+    li.append(diff);
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'remove-bot';
+    rm.dataset.removeBot = p.id;
+    rm.setAttribute('aria-label', `Remove ${p.name}`);
+    rm.title = 'Remove bot';
+    rm.textContent = '✕';
+    li.append(rm);
+  } else if (lobby && p.id !== hostId && !p.bot) {
     const badge = document.createElement('span');
     badge.className = 'ready-badge' + (p.ready ? ' on' : '');
     badge.textContent = p.ready ? '✓ Ready' : 'Not ready';
@@ -948,14 +1143,16 @@ function renderLobby(s) {
       const who = owner ? playerById(s, owner)?.name : null;
       b.title = mine ? `${c.name} (yours)` : who ? `${c.name} — taken by ${who}` : c.name;
       b.setAttribute('aria-label', b.title);
-      b.textContent = owner && !mine ? (who?.[0] ?? '').toUpperCase() : mine ? '✓' : '';
+      b.textContent = owner && !mine ? (who?.match(/[\p{L}\p{N}]/u)?.[0] ?? '?').toUpperCase() : mine ? '✓' : ''; // skip emoji like 🤖
       return b;
     }),
   );
 
   // Players
   const list = $('#lobby-players');
-  list.replaceChildren(...s.players.map((p) => playerItem(p, { me: session.myId, lobby: true, hostId: s.hostId })));
+  list.replaceChildren(...s.players.map((p) => playerItem(p, { me: session.myId, lobby: true, hostId: s.hostId, canRemoveBots: host })));
+  $('#add-bot').hidden = !host;
+  $('#add-bot').disabled = s.players.length >= RULES.maxPlayers;
   for (let i = s.players.length; i < RULES.maxPlayers; i++) {
     const li = document.createElement('li');
     li.className = 'empty';
@@ -1185,15 +1382,15 @@ function hintFor(s, me, alive, actNow) {
       return `Charge up to ${RULES.horseRange} in a line${later}. 4 again to cancel.`;
     case 'heal':
       return isRealtime(s)
-        ? `+1♥ after ${s.settings.cooldown * RULES.healCooldownFactor}s. Enter to confirm, 5 to cancel.`
-        : 'Uses this turn and your next. Enter to confirm, 5 to cancel.';
+        ? `+1♥ when you're ready again (${s.settings.cooldown}s), then ${RULES.healCooldownTurns}× cooldown. Enter to confirm, 5 to cancel.`
+        : `Uses this turn; +1♥ when your next turn starts, then ${RULES.healCooldownTurns} turns to recharge. Enter to confirm, 5 to cancel.`;
   }
   return '';
 }
 
 function tokenEl(p, isMe, isTurn) {
   const el = document.createElement('span');
-  el.className = 'token' + (isMe ? ' mine' : '') + (isTurn ? ' turn' : '') + (p.healing ? ' healing' : '');
+  el.className = 'token' + (isMe ? ' mine' : '') + (isTurn ? ' turn' : '') + (p.healPending ? ' healing' : '');
   el.style.color = p.color;
   el.innerHTML = HELMET_SVG;
   if (p.shieldDir) {

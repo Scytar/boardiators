@@ -6,13 +6,28 @@
 // Browsers only allow audio after a user gesture, so call unlockAudio() from
 // the first click/keypress (app.js does this globally).
 
-// Volume 0..1 (the settings slider). Always starts at 50% and unmuted on page
-// load, on purpose: nothing here is saved.
+// Remembered between visits (localStorage); 20% and unmuted the first time.
+const load = (key, fallback) => {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : JSON.parse(v);
+  } catch {
+    return fallback;
+  }
+};
+const save = (key, value) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+};
+const clamp01 = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.2);
+
+// Volume 0..1 (the settings slider).
 const FULL_SCALE = 0.7; // gain at 100%, so 50% = 0.35
 let ctx = null;
 let master = null;
-let volume = 0.2;
-let muted = false;
+let volume = clamp01(load('bd-sfx-volume', 0.2));
+let muted = load('bd-sfx-muted', false) === true;
 
 const effectiveGain = () => (muted ? 0 : volume * FULL_SCALE);
 
@@ -47,11 +62,13 @@ export const audioContext = () => ctx;
 export const sfxVolume = () => volume;
 export const isSfxMuted = () => muted;
 export function setSfxVolume(v) {
-  volume = Math.min(1, Math.max(0, v));
+  volume = clamp01(v);
+  save('bd-sfx-volume', volume);
   if (master) master.gain.value = effectiveGain();
 }
 export function setSfxMuted(m) {
-  muted = m;
+  muted = Boolean(m);
+  save('bd-sfx-muted', muted);
   if (master) master.gain.value = effectiveGain();
 }
 
@@ -137,6 +154,10 @@ export const sfx = {
     tone(1400, { at: 0.05, dur: 0.12, type: 'triangle', vol: 0.15 });
   },
   shieldDown: () => tone(900, { dur: 0.1, type: 'square', vol: 0.1, slideTo: 400 }),
+  chat: () => {
+    tone(1047, { dur: 0.07, type: 'sine', vol: 0.25 });
+    tone(1397, { at: 0.07, dur: 0.1, type: 'sine', vol: 0.2 });
+  },
   // Combat
   damage: () => {
     noise({ dur: 0.1, vol: 0.6, freq: 2000 });
