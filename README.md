@@ -39,8 +39,8 @@ Hitting someone deals 1 damage, and they **respawn on the empty tile farthest fr
 
 | Action | What it does |
 |---|---|
-| 👣 **Move** | To any tile up to 2 away (you can step over others). Landing on an enemy hits them and you take their tile. |
-| 🛡️ **Shield** | Free action. Tap Shield, then a neighbouring tile, to face that way; tap the button again to lower it. It blocks **one** hit from that direction, then breaks and can't be raised for your next 2 turns (real-time: 2× the cooldown). While it's up you can only move 1 tile and can't use Horse. |
+| 👣 **Move** (default) | To any tile up to 2 away (you can step over others). Landing on an enemy hits them and you take their tile. |
+| 🛡️ **Shield** | Free action. Raising it faces the way you last moved; tap a neighbouring tile or press a direction to re-aim. Tap the button again to lower it. It blocks **one** hit from that direction, then breaks and can't be raised for your next 2 turns (real-time: 2× the cooldown). While it's up you can only move 1 tile and can't use Horse. |
 | 🏹 **Bow** | Pick a direction. The arrow flies across the whole board and hits the first gladiator in its path. Not allowed on your first turn. |
 | 🔱 **Spear** | Hit an enemy up to 3 tiles away in a straight or diagonal line. The first piece in a line stops the spear. |
 | 🐎 **Horse** | Charge up to 6 tiles in a straight line, jumping over anything. Only the landing tile is hit. |
@@ -58,7 +58,9 @@ The host sets these before the game. Changing any of them resets everyone's Read
 - **One action every X seconds** (real-time only): 1–30 s, in half-second steps.
 - **Arena size:** 8×8 up to 40×40.
 
-The other players press **I'm ready**. The host can start once everyone is ready.
+Each player picks one of **10 colours**. A colour someone already has is locked (it shows their initial) until they switch to another one.
+
+The other players press **I'm ready**. The host can start once everyone is ready, then there's a **3-second countdown** before anyone can act.
 
 ### Real-time mode
 
@@ -71,11 +73,29 @@ The other players press **I'm ready**. The host can start once everyone is ready
 
 ## Controls and layout
 
-- The board always fills the largest square that fits the screen. The action bar sits underneath in portrait and on the right in landscape.
-- **☰ button:** tap it to open the menu (room code, players and health, log, invite, leave). Drag it to any corner; it snaps there and remembers your choice.
-- **Shield:** tap Shield, then a neighbouring tile, to raise it; you're returned to Move automatically. One tap on the button (now labelled *Lower*) lowers it. While broken, the button shows the turns or seconds left.
-- **Bow:** tap any highlighted tile to shoot in that direction.
-- **Esc** cancels the selected skill or closes the menu.
+There's no Move button: moving is what you do unless a skill is selected.
+
+| Input | What it does |
+|---|---|
+| **Tap/click a tile** | Act on that tile with the selected skill (move by default). |
+| **Drag anywhere** (thumbstick) | Aim in one of 8 directions and release to act. A short drag is 1 tile, a long drag is 2 tiles (or the farthest target for Spear/Horse). Turn it off in the ☰ menu under *Drag to act*. |
+| **WASD / arrow keys** | Move or aim. Keys pressed within 0.2 s combine, so W+D is a diagonal and W, W moves 2 up. |
+| **1–5** | 1 Shield, 2 Bow, 3 Spear, 4 Horse, 5 Heal. Press the same number again to go back to moving. Pressing 1 twice raises and then lowers the shield. |
+| **Enter / Space** | Confirm Heal. |
+| **Esc** | Cancel a pre-move, close the menu, or deselect the skill. |
+
+**Pre-moves:** taps and key presses made while you can't act (waiting for your turn, recovering, or during the countdown) are queued. The queued tile is outlined in purple and fires the moment you can act, if it's still legal. Esc cancels it.
+
+**0.5 s buffer (real-time and countdown):** releasing the thumbstick or using a 1–5 action in the last 0.5 s before you're ready queues it and fires it as soon as you can act. Any earlier, you get a "Too early" message and nothing happens. In turn-based mode anything you do while waiting is a pre-move.
+
+**Action replays (turn-based):** every action plays a 1-second animation with its own sound. Moves slide (with footsteps), Horse leaps across (gallop), arrows fly, spears thrust and pull back, and Heal glows. Hits flash the victim away at the moment of impact, and the victim pops back in at their respawn tile. The next player can't act until the replay ends; anything they queue fires right after it. Real-time mode stays instant.
+
+**Theme song:** put your track at `src/boardiators.mp3`. It starts with your first click or key press (browsers block autoplay) and plays on every screen. Each loop starts 3 seconds before the end of the file, so the ending rings out over the new beginning. To change the overlap or volume, edit `LOOP_OVERLAP` and `VOLUME` in `src/music.js`. The **Music** switch on the title screen and in the ☰ menu turns it off, and the choice is remembered. Without the file, the game just runs silently.
+
+**Sounds** play for joining a room, players coming and going, the countdown and the start, your turn, each action (turn-based), raising and lowering a shield, hits, blocks, deaths, and victory or defeat. Mute them in the ☰ menu.
+
+- The board always fills the largest square that fits the screen. The action bar sits underneath in portrait and on the right in landscape. Number badges on the skill buttons are hidden on touch screens.
+- **☰ button:** opens the menu (room code, players, log, sound and stick toggles, controls help, invite, leave). Drag it to any corner; it snaps there and remembers your choice.
 
 ## Architecture
 
@@ -87,7 +107,13 @@ src/
   fsm.js      Small finite state machine (app screens)
   session.js  Protocol: authoritative host ↔ clients
   net.js      Transport: PeerJS/WebRTC (p2p) or BroadcastChannel (local)
-  app.js      App state machine + skill selection + DOM rendering
+  app.js      App state machine, input → commands (pre-moves, buffer), DOM rendering,
+              sounds from state diffs
+  controls.js Raw input: keyboard (diagonal window, hotkeys) and drag thumbstick
+  sfx.js      Synthesized Web Audio sound effects (no audio files)
+  music.js    Theme song loop (Web Audio, overlapping loops)
+  fx.js       1 s action replays (turn-based), Web Animations API on an overlay
+  version.js  Version shown on the title screen (kept in sync with package.json)
 ```
 
 **App flow:** `menu → connecting → lobby → game → (lobby | menu | error)`

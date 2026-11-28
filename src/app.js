@@ -1,18 +1,28 @@
-// UI + app-level state machine. This file only wires things together:
+// UI + app-level state machine. This file wires things together:
 //   - StateMachine decides which screen is active and which events are valid,
 //   - session.js talks to the network,
 //   - game.js owns the rules (and tells the UI which tiles are valid targets),
+//   - controls.js turns keys/drags into intents; this file decides what they mean,
+//   - sfx.js plays sounds, triggered by diffing consecutive game states,
 //   - render*() functions turn state into DOM.
 
 import { StateMachine } from './fsm.js';
 import { hostSession, joinSession } from './session.js';
 import { makeRoomCode } from './net.js';
+import { setupKeyboard, setupStick } from './controls.js';
+import { sfx, unlockAudio, setMuted, isMuted } from './sfx.js';
+import { VERSION } from './version.js';
+import { playAction } from './fx.js';
+import { startMusic, setMusicOn, isMusicOn } from './music.js';
 import {
-  RULES, DIRS, Phase, Mode, currentPlayer, playerById, pieceAt, isRealtime, boardSize, notReady,
-  cooldownLeft, shieldCooldown, moveTargets, spearTargets, horseTargets, skillBlocker, arrowPath,
+  RULES, DIRS, COLORS, Phase, Mode, currentPlayer, playerById, isRealtime, boardSize, notReady,
+  colorOwners, cooldownLeft, countdownLeft, shieldCooldown,
+  moveTargets, spearTargets, horseTargets, skillBlocker, arrowPath,
 } from './game.js';
 
 const $ = (sel) => document.querySelector(sel);
+const BUFFER_MS = 500; // stick/hotkey actions released this close to "ready" fire the moment you are
+const SKILL_KEYS = { 1: 'shield', 2: 'bow', 3: 'spear', 4: 'horse', 5: 'heal' };
 
 const params = new URLSearchParams(location.search);
 $('#name').value = safeStorage('get', 'bd-name') ?? '';
@@ -24,8 +34,13 @@ $('#local-mode').checked = params.has('local');
 const ctx = {
   session: null,
   attempt: 0, // increments per connection attempt so a cancelled one can't sneak back in
-  skill: 'move', // currently selected action (local UI state, never sent until used)
-  skillTurn: -1, // turn mode: turnNumber the selection belongs to; a new turn resets it
+  skill: 'move', // selected action; 'move' is the default (no button)
+  premove: null, // queued command, executed as soon as the player can act
+  aim: null, // live thumbstick preview { cmd, tile }
+  prev: null, // previous game state, for sound effects
+  anim: null, // turn-based action replay in progress { seq, start, timing, handle }
+  shieldPop: null, // { id, at } for the shield-raise animation
+  stickOn: safeStorage('get', 'bd-stick') !== '0',
 };
 
 // ------------------------------------------------------- State machine ---
@@ -54,7 +69,9 @@ const app = new StateMachine({
           (session) => {
             if (attempt !== c.attempt) return session.leave(); // user cancelled meanwhile
             c.session = session;
+            c.prev = session.state;
             wireSession(session);
+            sfx.enterRoom();
             app.send('CONNECTED');
           },
           (err) => attempt === c.attempt && app.send('FAILED', err.message),
@@ -72,7 +89,8 @@ const app = new StateMachine({
       on: { GAME_STARTED: 'game', LEAVE: 'menu', DISCONNECTED: 'error' },
     },
     game: {
-      enter: () => {
+      enter: (c) => {
+        Object.assign(c, { skill: 'move', premove: null, aim: null });
         showScreen('game');
         document.body.classList.add('in-game');
         setPanel(false);
@@ -80,7 +98,9 @@ const app = new StateMachine({
         render();
         startClock();
       },
-      exit: () => {
+      exit: (c) => {
+        c.anim?.handle.cancel();
+        c.anim = null;
         document.body.classList.remove('in-game');
         setPanel(false);
         stopClock();
@@ -100,6 +120,9 @@ const app = new StateMachine({
 
 function wireSession(session) {
   session.onState = (state) => {
+    maybeAnimate(ctx.prev, state);
+    playStateSounds(ctx.prev, state);
+    ctx.prev = state;
     if (app.state === 'lobby' && state.phase !== Phase.LOBBY) app.send('GAME_STARTED');
     else if (app.state === 'game' && state.phase === Phase.LOBBY) app.send('BACK_TO_LOBBY');
     else render();
@@ -111,6 +134,7 @@ function wireSession(session) {
 function endSession(c) {
   c.session?.leave();
   c.session = null;
+  c.prev = null;
 }
 
 function leave() {
@@ -120,6 +144,14 @@ function leave() {
 }
 
 const dispatch = (action) => ctx.session?.dispatch(action);
+
+// Audio may only start after a user gesture.
+const onGesture = () => {
+  unlockAudio();
+  startMusic(); // no-op if already playing or turned off
+};
+addEventListener('pointerdown', onGesture, { capture: true });
+addEventListener('keydown', onGesture, { capture: true });
 
 // -------------------------------------------------------- Menu / lobby ---
 
@@ -183,56 +215,272 @@ cooldownInput.addEventListener('change', () => dispatch({ type: 'settings', patc
 boardInput.addEventListener('input', () => ($('#board-val').textContent = fmtBoard(boardInput.value)));
 boardInput.addEventListener('change', () => dispatch({ type: 'settings', patch: { boardSize: Number(boardInput.value) } }));
 
-// ---------------------------------------------------------- Game input ---
-
-$('#skills').addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-skill]');
-  if (!btn || btn.disabled) return;
-  const skill = btn.dataset.skill;
-  const me = playerById(ctx.session.state, ctx.session.myId);
-  if (skill === 'shield' && me?.shieldDir) {
-    // Shield is up: one tap lowers it (free) and goes back to moving.
-    dispatch({ type: 'shield', dir: null });
-    ctx.skill = 'move';
-  } else {
-    ctx.skill = ctx.skill === skill && skill !== 'move' ? 'move' : skill; // tap again to cancel
-  }
-  render();
+// Colour picker
+$('#colors').addEventListener('click', (e) => {
+  const sw = e.target.closest('button[data-color]');
+  if (sw && !sw.disabled) dispatch({ type: 'color', colorId: sw.dataset.color });
 });
 
-$('#confirm-heal').onclick = () => {
-  dispatch({ type: 'heal' });
-  ctx.skill = 'move';
-  render();
+// Options in the in-game panel
+$('#opt-sound').checked = !isMuted();
+$('#opt-sound').onchange = (e) => setMuted(!e.target.checked);
+// Music toggles (title screen + in-game panel), kept in sync
+const musicBoxes = document.querySelectorAll('.opt-music');
+musicBoxes.forEach((box) => {
+  box.checked = isMusicOn();
+  box.onchange = (e) => {
+    unlockAudio();
+    setMusicOn(e.target.checked);
+    musicBoxes.forEach((b) => (b.checked = e.target.checked));
+  };
+});
+$('#opt-stick').checked = ctx.stickOn;
+$('#opt-stick').onchange = (e) => {
+  ctx.stickOn = e.target.checked;
+  safeStorage('set', 'bd-stick', ctx.stickOn ? '1' : '0');
 };
 
-// Board clicks: meaning depends on the selected skill.
-$('#board').addEventListener('click', (e) => {
-  const sq = e.target.closest('.sq.target');
-  if (!sq || !ctx.session) return;
-  const s = ctx.session.state;
-  const me = playerById(s, ctx.session.myId);
-  const to = [Number(sq.dataset.x), Number(sq.dataset.y)];
-  const dir = [Math.sign(to[0] - me.pos[0]), Math.sign(to[1] - me.pos[1])];
-  if (ctx.skill === 'shield') {
-    // Tap a neighbour to raise the shield facing it. Free action.
-    dispatch({ type: 'shield', dir });
-  } else if (ctx.skill === 'bow') {
-    dispatch({ type: 'bow', dir });
-  } else {
-    dispatch({ type: ctx.skill, to });
+// ================================================================ INPUT ===
+//
+// Every input becomes a *command*:
+//   { action }              a ready-made action (shield up/down, heal)
+//   { skill, to:[x,y] }     a tapped tile
+//   { skill, vec:[dx,dy] }  a direction from keys or the stick (|d| ≤ 2)
+// `perform(cmd, source)` either sends it now, or — if you can't act yet —
+// queues it as a pre-move. Source 'buffer' (stick, hotkeys) only queues in the
+// last BUFFER_MS before you'll be able to act; earlier it's ignored.
+
+const S = () => ctx.session?.state;
+const meOf = (s) => (s && ctx.session ? playerById(s, ctx.session.myId) : null);
+const now = () => ctx.session?.now() ?? Date.now();
+const sameXY = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
+const sign2 = (v) => [Math.sign(v[0]), Math.sign(v[1])];
+
+/** Can I perform this command right now? */
+function canActNow(s, cmd) {
+  const me = meOf(s);
+  if (!s || s.phase !== Phase.PLAYING || !me?.alive) return false;
+  const t = now();
+  if (t < s.startsAt) return false;
+  if (!isRealtime(s) && s.turnSeat !== me.seat) return false;
+  const free = cmd?.action?.type === 'shield' || cmd?.skill === 'shield';
+  if (free) return true;
+  if (ctx.anim) return false; // the previous action is still playing out
+  return !me.healing && cooldownLeft(s, me.id, t) <= 0;
+}
+
+/** ms until I can act, or Infinity if unknown (waiting for others' turns). */
+function msUntilAct(s, cmd) {
+  const me = meOf(s);
+  const t = now();
+  let wait = countdownLeft(s, t);
+  if (!isRealtime(s)) return s.turnSeat === me.seat ? Math.max(wait, animLeft()) : Infinity;
+  const free = cmd?.action?.type === 'shield' || cmd?.skill === 'shield';
+  if (!free) wait = Math.max(wait, cooldownLeft(s, me.id, t));
+  return wait;
+}
+
+/**
+ * The state as if it were my turn right now (no countdown, no cooldown) — used
+ * to show and resolve targets for pre-moves.
+ */
+function asIfReady(s) {
+  const me = meOf(s);
+  return {
+    ...s,
+    startsAt: 0,
+    turnSeat: isRealtime(s) ? null : me.seat,
+    players: s.players.map((p) => (p.id === me.id ? { ...p, readyAt: 0, healing: false } : p)),
+  };
+}
+
+/** Turns a command into a concrete action against state `s`: { action, tile } or { error }. */
+function resolve(s, cmd) {
+  const me = meOf(s);
+  if (!me?.alive) return { error: 'You are out' };
+  if (cmd.action) return { action: cmd.action, tile: null };
+  const { skill } = cmd;
+  const meId = me.id;
+
+  if (cmd.to) {
+    const dir = sign2([cmd.to[0] - me.pos[0], cmd.to[1] - me.pos[1]]);
+    if (skill === 'bow') return { action: { type: 'bow', dir }, tile: cmd.to };
+    if (skill === 'shield') return { action: { type: 'shield', dir }, tile: cmd.to };
+    return { action: { type: skill, to: cmd.to }, tile: cmd.to };
   }
-  ctx.skill = 'move';
+
+  const vec = cmd.vec;
+  const dir = sign2(vec);
+  const along = (t) => sameXY(sign2([t.x - me.pos[0], t.y - me.pos[1]]), dir) &&
+    (t.x - me.pos[0]) * dir[1] === (t.y - me.pos[1]) * dir[0]; // exactly on the line
+  switch (skill) {
+    case 'shield':
+      return { action: { type: 'shield', dir }, tile: [me.pos[0] + dir[0], me.pos[1] + dir[1]] };
+    case 'bow': {
+      const { path } = arrowPath(s, meId, dir);
+      return path.length ? { action: { type: 'bow', dir }, tile: path[path.length - 1] } : { error: 'Nothing that way' };
+    }
+    case 'spear': {
+      const t = spearTargets(s, meId).find(along);
+      return t ? { action: { type: 'spear', to: [t.x, t.y] }, tile: [t.x, t.y] } : { error: 'No enemy in reach that way' };
+    }
+    case 'horse': {
+      // Charge the first enemy in line if there is one, otherwise ride as far as possible.
+      const line = horseTargets(s, meId).filter(along).sort((a, b) =>
+        Math.max(Math.abs(a.x - me.pos[0]), Math.abs(a.y - me.pos[1])) - Math.max(Math.abs(b.x - me.pos[0]), Math.abs(b.y - me.pos[1])));
+      const t = line.find((x) => x.hit) ?? line[line.length - 1];
+      return t ? { action: { type: 'horse', to: [t.x, t.y] }, tile: [t.x, t.y] } : { error: "Can't charge that way" };
+    }
+    default: {
+      // Basic movement: up to 2 per axis (1 with shield). Shrink if blocked by the edge.
+      const range = me.shieldDir ? RULES.shieldMoveRange : RULES.moveRange;
+      let v = [Math.max(-range, Math.min(range, vec[0])), Math.max(-range, Math.min(range, vec[1]))];
+      const targets = moveTargets(s, meId);
+      for (let i = 0; i < 3; i++) {
+        const to = [me.pos[0] + v[0], me.pos[1] + v[1]];
+        if (targets.some((t) => t.x === to[0] && t.y === to[1])) return { action: { type: 'move', to }, tile: to };
+        v = v.map((n) => n - Math.sign(n)); // step closer
+        if (!v[0] && !v[1]) break;
+      }
+      return { error: "Can't move there" };
+    }
+  }
+}
+
+function perform(cmd, source = 'premove') {
+  const s = S();
+  const me = meOf(s);
+  if (!s || s.phase !== Phase.PLAYING || !me?.alive) return;
+  const isShield = cmd.action?.type === 'shield' || cmd.skill === 'shield';
+  if (canActNow(s, cmd)) {
+    const r = resolve(s, cmd);
+    if (r.error) return toast(r.error);
+    dispatch(r.action);
+    if (!(isShield && cmd.keepAim)) ctx.skill = 'move';
+    ctx.premove = null;
+    render();
+    return;
+  }
+  // Can't act yet: queue it (pre-move), unless it's a buffered input that came too early.
+  const wait = msUntilAct(s, cmd);
+  if (source === 'buffer' && Number.isFinite(wait) && wait > BUFFER_MS) {
+    toast('Too early');
+    return;
+  }
+  const r = resolve(asIfReady(s), cmd);
+  if (r.error) return toast(r.error);
+  ctx.premove = { ...cmd, tile: r.tile, label: labelFor(r.action), buffered: source === 'buffer' };
+  if (!(isShield && cmd.keepAim)) ctx.skill = 'move';
   render();
+}
+
+/** Runs the queued pre-move once allowed. Called after every render / clock tick. */
+function tryPremove() {
+  const s = S();
+  const pm = ctx.premove;
+  if (!pm || !canActNow(s, pm)) return;
+  ctx.premove = null;
+  const r = resolve(s, pm);
+  if (r.error) return toast(`Pre-move cancelled: ${r.error}`);
+  dispatch(r.action);
+  render();
+}
+
+function labelFor(a) {
+  if (a.type === 'shield') return a.dir ? `raise shield ${dirArrow(a.dir)}` : 'lower shield';
+  if (a.type === 'bow') return `shoot ${dirArrow(a.dir)}`;
+  if (a.type === 'heal') return 'heal';
+  return a.type;
+}
+
+/** Shield button / key 1: raise (in the last moved direction) or lower. */
+function shieldToggle(source) {
+  const s = S();
+  const me = meOf(s);
+  if (!me?.alive || s.phase !== Phase.PLAYING) return;
+  const pendingRaise = ctx.premove?.action?.type === 'shield' && ctx.premove.action.dir;
+  if (me.shieldDir || pendingRaise) {
+    if (pendingRaise && !me.shieldDir) ctx.premove = null; // cancel the queued raise
+    else perform({ action: { type: 'shield', dir: null } }, source);
+    ctx.skill = 'move';
+    return render();
+  }
+  const blocker = skillBlocker(asIfReady(s), me.id, 'shield', now());
+  if (blocker) return toast(blocker);
+  // Raise facing the last move direction, and keep the 8-direction picker open to re-aim.
+  perform({ action: { type: 'shield', dir: me.facing ?? [0, -1] }, keepAim: true }, source);
+  ctx.skill = 'shield';
+  render();
+}
+
+function selectSkill(skill) {
+  if (skill === 'shield') return shieldToggle('buffer');
+  const s = S();
+  const me = meOf(s);
+  if (!me?.alive || s?.phase !== Phase.PLAYING) return;
+  if (ctx.skill === skill) ctx.skill = 'move'; // same key again → back to moving
+  else {
+    const blocker = skillBlocker(asIfReady(s), me.id, skill, now());
+    if (blocker) return toast(blocker);
+    ctx.skill = skill;
+  }
+  render();
+}
+
+function confirmHeal(source) {
+  if (ctx.skill === 'heal') perform({ action: { type: 'heal' } }, source);
+}
+
+function cancelInput() {
+  if (ctx.premove) ctx.premove = null;
+  else if (!$('#panel').hidden) setPanel(false);
+  else ctx.skill = 'move';
+  render();
+}
+
+// Skill buttons
+$('#skills').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-skill]');
+  if (btn && !btn.disabled) selectSkill(btn.dataset.skill);
+});
+$('#confirm-heal').onclick = () => confirmHeal('buffer');
+
+// Keyboard
+setupKeyboard({
+  enabled: () => app.state === 'game',
+  onDirection: (vec) => {
+    if (ctx.skill === 'heal') return;
+    perform({ skill: ctx.skill, vec }, 'premove');
+  },
+  onHotkey: (n) => selectSkill(SKILL_KEYS[n]),
+  onConfirm: () => confirmHeal('buffer'),
+  onCancel: cancelInput,
 });
 
-addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || app.state !== 'game') return;
-  if (!$('#panel').hidden) setPanel(false);
-  else if (ctx.skill !== 'move') {
-    ctx.skill = 'move';
+// Thumbstick (drag anywhere on the arena)
+const stick = setupStick($('#board-wrap'), {
+  stick: $('#stick'),
+  knob: $('#stick-knob'),
+  enabled: () => app.state === 'game' && ctx.stickOn && Boolean(meOf(S())?.alive) && S().phase === Phase.PLAYING && ctx.skill !== 'heal',
+  onAim: (aim) => {
+    if (!aim) {
+      ctx.aim = null;
+    } else {
+      const cmd = { skill: ctx.skill, vec: aim.dir.map((d) => d * aim.mag) };
+      const r = resolve(asIfReady(S()), cmd);
+      ctx.aim = { cmd, tile: r.tile ?? null };
+    }
     render();
-  }
+  },
+  onRelease: (aim) => perform({ skill: ctx.skill, vec: aim.dir.map((d) => d * aim.mag) }, 'buffer'),
+});
+
+// Tapping a highlighted tile
+$('#board').addEventListener('click', (e) => {
+  if (stick.shouldSwallowClick()) return;
+  const sq = e.target.closest('.sq.target');
+  if (!sq || !ctx.session) return;
+  perform({ skill: ctx.skill, to: [Number(sq.dataset.x), Number(sq.dataset.y)] }, 'premove');
 });
 
 // -------------------------------------------- Floating menu button (FAB) ---
@@ -242,7 +490,7 @@ addEventListener('keydown', (e) => {
 const fab = $('#fab');
 const panel = $('#panel');
 let fabCorner = ['tl', 'tr', 'bl', 'br'].includes(safeStorage('get', 'bd-fab')) ? safeStorage('get', 'bd-fab') : 'br';
-let drag = null;
+let fabDrag = null;
 
 function placeFab() {
   fab.dataset.corner = fabCorner;
@@ -259,39 +507,39 @@ function setPanel(open) {
 }
 
 fab.addEventListener('pointerdown', (e) => {
-  drag = { x: e.clientX, y: e.clientY, moved: false, rect: fab.getBoundingClientRect() };
+  e.stopPropagation(); // don't start a thumbstick drag
+  fabDrag = { x: e.clientX, y: e.clientY, moved: false, rect: fab.getBoundingClientRect() };
   fab.setPointerCapture(e.pointerId);
 });
 fab.addEventListener('pointermove', (e) => {
-  if (!drag) return;
-  const dx = e.clientX - drag.x;
-  const dy = e.clientY - drag.y;
-  if (!drag.moved && Math.hypot(dx, dy) < 6) return;
-  drag.moved = true;
+  if (!fabDrag) return;
+  const dx = e.clientX - fabDrag.x;
+  const dy = e.clientY - fabDrag.y;
+  if (!fabDrag.moved && Math.hypot(dx, dy) < 6) return;
+  fabDrag.moved = true;
   fab.classList.add('dragging');
-  const { rect } = drag;
+  const { rect } = fabDrag;
   fab.style.left = `${clamp(rect.left + dx, 4, innerWidth - rect.width - 4)}px`;
   fab.style.top = `${clamp(rect.top + dy, 4, innerHeight - rect.height - 4)}px`;
 });
-function endDrag(e, cancelled) {
-  if (!drag) return;
-  const { moved } = drag;
-  drag = null;
+function endFabDrag(cancelled) {
+  if (!fabDrag) return;
+  const { moved } = fabDrag;
+  fabDrag = null;
   fab.classList.remove('dragging');
   if (!moved) {
     if (!cancelled) setPanel(panel.hidden);
     return;
   }
   const r = fab.getBoundingClientRect();
-  const cx = r.left + r.width / 2;
-  const cy = r.top + r.height / 2;
-  fabCorner = (cy < innerHeight / 2 ? 't' : 'b') + (cx < innerWidth / 2 ? 'l' : 'r');
+  fabCorner = (r.top + r.height / 2 < innerHeight / 2 ? 't' : 'b') + (r.left + r.width / 2 < innerWidth / 2 ? 'l' : 'r');
   safeStorage('set', 'bd-fab', fabCorner);
   placeFab();
 }
-fab.addEventListener('pointerup', (e) => endDrag(e, false));
-fab.addEventListener('pointercancel', (e) => endDrag(e, true));
+fab.addEventListener('pointerup', () => endFabDrag(false));
+fab.addEventListener('pointercancel', () => endFabDrag(true));
 fab.addEventListener('click', (e) => e.detail === 0 && setPanel(panel.hidden)); // keyboard activation
+panel.addEventListener('pointerdown', (e) => e.stopPropagation());
 
 document.addEventListener('pointerdown', (e) => {
   if (!panel.hidden && !panel.contains(e.target) && !fab.contains(e.target)) setPanel(false);
@@ -317,36 +565,70 @@ function layout() {
 new ResizeObserver(layout).observe(boardWrap);
 addEventListener('resize', layout);
 
-// ------------------------------------------------- Real-time clock loop ---
-// Only the cooldown bar animates every frame; the board re-renders when the
-// cooldown ends (so targets become clickable) or when new state arrives.
+// ----------------------------------------------------------- Clock loop ---
+// Runs every frame while in a game: start countdown, real-time cooldown bar,
+// shield badge. Re-renders only when something actually flips.
 
 let rafId = 0;
-let wasReady = null;
+let lastSig = null;
+let lastCount = null;
 function startClock() {
   stopClock();
   const tick = () => {
     rafId = requestAnimationFrame(tick);
-    const s = ctx.session?.state;
-    if (!s || !isRealtime(s) || s.phase !== Phase.PLAYING) return;
-    const me = playerById(s, ctx.session.myId);
-    const ready = updateCooldownHud(s);
-    const broken = updateShieldButton(s, me, ctx.session.now());
-    const sig = `${ready}|${broken}`;
-    if (wasReady !== null && sig !== wasReady) render();
-    wasReady = sig;
+    const s = S();
+    if (!s || s.phase !== Phase.PLAYING) return;
+    const t = now();
+
+    // Countdown overlay + beeps
+    const left = countdownLeft(s, t);
+    const count = left > 0 ? Math.ceil(left / 1000) : 0;
+    if (count !== lastCount) {
+      const el = $('#countdown');
+      if (count > 0) {
+        el.hidden = false;
+        el.textContent = String(count);
+        el.classList.remove('go');
+        void el.offsetWidth; // restart the CSS pop animation
+        el.classList.add('pop');
+        sfx.countdown();
+      } else if (lastCount > 0) {
+        el.textContent = 'FIGHT!';
+        el.classList.add('go');
+        sfx.go();
+        const me = meOf(s);
+        if (!isRealtime(s) && me && s.turnSeat === me.seat) setTimeout(sfx.yourTurn, 450);
+        setTimeout(() => (el.hidden = true), 700);
+      } else {
+        el.hidden = true;
+      }
+      lastCount = count;
+    }
+
+    const me = meOf(s);
+    const ready = isRealtime(s) ? updateCooldownHud(s) : null;
+    const broken = updateShieldButton(s, me, t);
+    const sig = `${count > 0}|${ready}|${broken}`;
+    if (lastSig !== null && sig !== lastSig) {
+      if (isRealtime(s) && ready && me?.alive && count === 0 && !ctx.premove) sfx.ready();
+      render();
+    }
+    lastSig = sig;
+    tryPremove();
   };
   rafId = requestAnimationFrame(tick);
 }
 function stopClock() {
   cancelAnimationFrame(rafId);
-  wasReady = null;
+  lastSig = null;
+  lastCount = null;
+  $('#countdown').hidden = true;
 }
 
 /** Shield button: "Lower" while raised, a countdown badge while broken. Returns true if broken. */
-function updateShieldButton(s, me, now) {
+function updateShieldButton(s, me, t) {
   const btn = document.querySelector('#skills [data-skill=shield]');
-  const cd = me?.alive ? shieldCooldown(s, me.id, now) : null;
+  const cd = me?.alive ? shieldCooldown(s, me.id, t) : null;
   btn.querySelector('.lbl').textContent = me?.shieldDir ? 'Lower' : 'Shield';
   const badge = btn.querySelector('.badge');
   badge.hidden = !cd;
@@ -355,10 +637,9 @@ function updateShieldButton(s, me, now) {
   return Boolean(cd);
 }
 
-/** Updates the banner for real-time mode. Returns true when the player can act. */
+/** Banner for real-time mode. Returns true when the player can act. */
 function updateCooldownHud(s) {
-  const { session } = ctx;
-  const me = playerById(s, session.myId);
+  const me = meOf(s);
   const banner = $('#turn-banner');
   const fill = $('#cooldown-fill');
   if (!me?.alive) {
@@ -367,7 +648,14 @@ function updateCooldownHud(s) {
     banner.classList.remove('mine');
     return false;
   }
-  const left = cooldownLeft(s, me.id, session.now());
+  const t = now();
+  if (t < s.startsAt) {
+    $('#turn-text').textContent = 'Get ready…';
+    fill.style.transform = 'scaleX(0)';
+    banner.classList.remove('mine');
+    return false;
+  }
+  const left = cooldownLeft(s, me.id, t);
   const total = s.settings.cooldown * 1000 * (me.healing ? RULES.healCooldownFactor : 1);
   const ready = left <= 0;
   banner.classList.toggle('mine', ready);
@@ -376,11 +664,134 @@ function updateCooldownHud(s) {
   return ready;
 }
 
+// ---------------------------------------------------- Action animation ---
+// Turn-based only: each action replays for 1 s (fx.js) before the next player
+// can act. The new state is already applied; tokens involved are hidden until
+// the replay reaches them.
+
+const animLeft = () => (ctx.anim ? Math.max(0, ctx.anim.start + ctx.anim.timing.duration - performance.now()) : 0);
+const animAt = () => (ctx.anim ? performance.now() - ctx.anim.start : Infinity);
+
+function maybeAnimate(prev, next) {
+  const last = next?.lastAction;
+  if (!prev || !last || isRealtime(next) || prev.phase !== Phase.PLAYING) return;
+  if (last.seq === prev.lastAction?.seq) return;
+  ctx.anim?.handle.cancel(); // a newer action arrived: skip to it
+  ensureGrid(boardSize(next));
+  const meId = ctx.session.myId;
+  const seq = last.seq;
+  const handle = playAction({
+    layer: fxLayer(),
+    n: boardSize(next),
+    last,
+    prev,
+    next,
+    sfx,
+    tokenFor: (p) => tokenEl(p, p.id === meId, false),
+    onImpact: () => {
+      playCombatSounds(prev, next);
+      render();
+    },
+    onDone: () => {
+      if (ctx.anim?.seq !== seq) return;
+      ctx.anim = null;
+      render();
+    },
+  });
+  ctx.anim = { seq, start: performance.now(), timing: handle.timing, handle, prev, next };
+  if (handle.timing.duration === 0) ctx.anim = null;
+}
+
+function fxLayer() {
+  const board = $('#board');
+  let layer = board.querySelector('.fx-layer');
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.className = 'fx-layer';
+    board.append(layer);
+  }
+  return layer;
+}
+
+// ------------------------------------------------------- Sound effects ---
+// Derived from the difference between two consecutive states, so every
+// player hears the same events no matter who caused them.
+
+function playStateSounds(prev, next) {
+  if (!prev || !next || !ctx.session) return;
+  const myId = ctx.session.myId;
+  const before = new Map(prev.players.map((p) => [p.id, p]));
+  const after = new Map(next.players.map((p) => [p.id, p]));
+
+  // Players joining / leaving
+  const joined = next.players.some((p) => !before.has(p.id) && p.id !== myId);
+  const left = prev.players.some((p) => !after.has(p.id) && p.id !== myId) ||
+    next.players.some((p) => before.get(p.id)?.connected && !p.connected);
+  if (joined) sfx.playerJoin();
+  if (left) sfx.playerLeave();
+
+  const animating = ctx.anim?.next === next;
+  const delay = animating ? animLeft() : 0; // turn-based: wait for the replay to finish
+
+  if (next.phase === Phase.PLAYING || (next.phase === Phase.OVER && prev.phase === Phase.PLAYING)) {
+    // Hits/blocks/deaths: right away in real-time, at the moment of impact when animating.
+    const combat = animating ? false : playCombatSounds(prev, next);
+    if (prev.phase === Phase.PLAYING) playShieldSounds(prev, next);
+    // Start of my turn (turn mode; the first turn is announced after the countdown)
+    const me = after.get(myId);
+    if (!isRealtime(next) && next.phase === Phase.PLAYING && prev.phase === Phase.PLAYING && me?.alive &&
+        next.turnSeat === me.seat && prev.turnSeat !== me.seat) {
+      setTimeout(sfx.yourTurn, delay || (combat ? 300 : 0));
+    }
+  }
+
+  if (next.phase === Phase.OVER && prev.phase === Phase.PLAYING && after.has(myId)) {
+    setTimeout(next.winnerId === myId ? sfx.victory : sfx.defeat, delay + 450);
+  }
+}
+
+/** Damage / death / shield-block sounds for the change prev → next. Returns true if any played. */
+function playCombatSounds(prev, next) {
+  if (prev.phase !== Phase.PLAYING) return false;
+  const before = new Map(prev.players.map((p) => [p.id, p]));
+  let died = false;
+  let hurt = false;
+  for (const p of next.players) {
+    const b = before.get(p.id);
+    if (!b || !p.connected) continue; // leaving isn't damage
+    if (b.alive && !p.alive) died = true;
+    else if (p.hp < b.hp) hurt = true;
+  }
+  if (died) sfx.death();
+  else if (hurt) sfx.damage();
+  const blocked = next.lastAction?.blocked && next.lastAction.seq !== prev.lastAction?.seq;
+  if (blocked) sfx.block();
+  return died || hurt || Boolean(blocked);
+}
+
+/** Raising / re-aiming / lowering a shield (not when it breaks or the bearer is hit). */
+function playShieldSounds(prev, next) {
+  const before = new Map(prev.players.map((p) => [p.id, p]));
+  const newAction = next.lastAction && next.lastAction.seq !== prev.lastAction?.seq;
+  for (const p of next.players) {
+    const b = before.get(p.id);
+    if (!b || !p.alive || !b.alive || p.hp < b.hp) continue;
+    const was = b.shieldDir;
+    const now_ = p.shieldDir;
+    if (now_ && (!was || was[0] !== now_[0] || was[1] !== now_[1])) {
+      sfx.shieldUp();
+      ctx.shieldPop = { id: p.id, at: performance.now() };
+    } else if (was && !now_ && !(newAction && next.lastAction.victimId === p.id)) {
+      sfx.shieldDown();
+    }
+  }
+}
+
 // ----------------------------------------------------------- Rendering ---
 
 const DIR_ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
 const dirAngle = ([dx, dy]) => (Math.atan2(dx, -dy) * 180) / Math.PI;
-const dirArrow = (d) => DIR_ARROWS[DIRS.findIndex((x) => x[0] === d[0] && x[1] === d[1])];
+const dirArrow = (d) => DIR_ARROWS[DIRS.findIndex((x) => x[0] === d[0] && x[1] === d[1])] ?? '';
 
 // Original gladiator-helmet token. Colored via CSS `color` (currentColor).
 const HELMET_SVG = `
@@ -397,10 +808,11 @@ function showScreen(name) {
 }
 
 function render() {
-  const s = ctx.session?.state;
+  const s = S();
   if (!s) return;
   if (app.state === 'lobby') renderLobby(s);
   if (app.state === 'game') renderGame(s);
+  queueMicrotask(tryPremove);
 }
 
 const hearts = (hp) => '♥'.repeat(Math.max(0, hp)) + '♡'.repeat(Math.max(0, RULES.maxHp - hp));
@@ -475,6 +887,25 @@ function renderLobby(s) {
     ? 'Changing settings resets everyone’s Ready.'
     : 'Only the host can change settings.';
 
+  // Colour picker: taken colours are locked (shown with the owner's initial)
+  const owners = colorOwners(s);
+  $('#colors').replaceChildren(
+    ...COLORS.map((c) => {
+      const b = document.createElement('button');
+      const owner = owners.get(c.id);
+      const mine = owner === session.myId;
+      b.className = 'swatch' + (mine ? ' mine' : '') + (owner && !mine ? ' taken' : '');
+      b.dataset.color = c.id;
+      b.style.setProperty('--c', c.hex);
+      b.disabled = Boolean(owner && !mine);
+      const who = owner ? playerById(s, owner)?.name : null;
+      b.title = mine ? `${c.name} (yours)` : who ? `${c.name} — taken by ${who}` : c.name;
+      b.setAttribute('aria-label', b.title);
+      b.textContent = owner && !mine ? (who?.[0] ?? '').toUpperCase() : mine ? '✓' : '';
+      return b;
+    }),
+  );
+
   // Players
   const list = $('#lobby-players');
   list.replaceChildren(...s.players.map((p) => playerItem(p, { me: session.myId, lobby: true, hostId: s.hostId })));
@@ -502,7 +933,7 @@ function renderLobby(s) {
         : 'Everyone is ready!'
     : me?.ready
       ? 'Waiting for the host to start…'
-      : 'Press Ready when you’re set.';
+      : 'Pick a colour and press Ready.';
 }
 
 // -- Board grid: built once per size, then updated in place (cheap even at 40×40).
@@ -527,7 +958,7 @@ function ensureGrid(n) {
   board.replaceChildren(frag);
 }
 
-/** Tiles to highlight for the selected skill: Map "x,y" -> { hit, selected } */
+/** Tiles to highlight for the selected skill: Map "x,y" -> { hit, blocked, shield, selected } */
 function targetsFor(s, meId, skill) {
   let list = [];
   if (skill === 'move') list = moveTargets(s, meId);
@@ -536,7 +967,10 @@ function targetsFor(s, meId, skill) {
   if (skill === 'bow') {
     for (const dir of DIRS) {
       const { path, victim } = arrowPath(s, meId, dir);
-      for (const [x, y] of path) list.push({ x, y, hit: victim?.pos[0] === x && victim?.pos[1] === y });
+      for (const [x, y] of path) {
+        const hit = victim?.pos[0] === x && victim?.pos[1] === y;
+        list.push({ x, y, hit });
+      }
     }
   }
   if (skill === 'shield') {
@@ -546,7 +980,7 @@ function targetsFor(s, meId, skill) {
       const x = me.pos[0] + d[0];
       const y = me.pos[1] + d[1];
       if (x >= 0 && y >= 0 && x < n && y < n) {
-        list.push({ x, y, shield: true, selected: me.shieldDir?.[0] === d[0] && me.shieldDir?.[1] === d[1] });
+        list.push({ x, y, shield: true, selected: sameXY(me.shieldDir, d) });
       }
     }
   }
@@ -558,35 +992,37 @@ function renderGame(s) {
   const meId = session.myId;
   const me = playerById(s, meId);
   const realtime = isRealtime(s);
-  const now = session.now();
-  const playing = s.phase === Phase.PLAYING && me?.alive;
+  const t = now();
+  const alive = s.phase === Phase.PLAYING && me?.alive;
   const turnP = currentPlayer(s);
-  // "Can I act at all" (turn mode: my turn; real-time: always while alive).
-  const myTurn = playing && (realtime || turnP?.id === meId);
-  const recovering = realtime && myTurn && cooldownLeft(s, meId, now) > 0;
+  const actNow = canActNow(s, { skill: ctx.skill });
+  const view = alive ? asIfReady(s) : s; // targets as if ready, so pre-moves can be aimed
 
-  // Turn mode: a new turn resets the selected skill.
-  if (!myTurn || (!realtime && ctx.skillTurn !== s.turnNumber)) {
+  if (ctx.skill !== 'move' && ctx.skill !== 'shield' && (!alive || skillBlocker(view, meId, ctx.skill, t))) ctx.skill = 'move';
+  if (ctx.skill === 'shield' && (!alive || (!me.shieldDir && !(ctx.premove?.action?.type === 'shield')) && skillBlocker(view, meId, 'shield', t))) {
     ctx.skill = 'move';
-    ctx.skillTurn = s.turnNumber;
   }
-  const blockerFor = (skill) => {
-    const b = myTurn ? skillBlocker(s, meId, skill, now) : 'Not your turn';
-    return b === 'Recovering' ? null : b; // in real-time you can pre-select while recovering
-  };
-  if (ctx.skill !== 'move' && blockerFor(ctx.skill)) ctx.skill = 'move';
+  if (!alive) ctx.premove = null;
 
   // ---- Board ----
   ensureGrid(boardSize(s));
-  const targets = myTurn ? targetsFor(s, meId, ctx.skill) : new Map();
+  const targets = alive ? targetsFor(view, meId, ctx.skill) : new Map();
   const last = s.lastAction;
-  const trail = new Set((last?.path ?? []).map(([x, y]) => `${x},${y}`));
-  const impact = last?.hit ? `${last.hit[0]},${last.hit[1]}` : null;
+  const replaying = Boolean(ctx.anim && ctx.anim.seq === last?.seq);
+  const trail = new Set(replaying ? [] : (last?.path ?? []).map(([x, y]) => `${x},${y}`));
+  const impact = !replaying && last?.hit ? `${last.hit[0]},${last.hit[1]}` : null;
+  const elapsed = animAt();
+  const hiddenIds = new Set();
+  if (replaying) {
+    if (elapsed < ctx.anim.timing.actorHiddenUntil) hiddenIds.add(last.by);
+    if (elapsed < ctx.anim.timing.victimHiddenUntil) hiddenIds.add(last.victimId);
+  }
+  const premoveKey = ctx.premove?.tile ? `${ctx.premove.tile[0]},${ctx.premove.tile[1]}` : null;
+  const aimKey = ctx.aim?.tile ? `${ctx.aim.tile[0]},${ctx.aim.tile[1]}` : null;
   const board = $('#board');
-  board.dataset.skill = myTurn ? ctx.skill : '';
-  const lockBoard = recovering && ctx.skill !== 'shield'; // shield is free even while recovering
-  board.classList.toggle('recovering', lockBoard);
-  board.querySelectorAll('.token').forEach((t) => t.remove());
+  board.dataset.skill = alive ? ctx.skill : '';
+  board.classList.toggle('pending', Boolean(alive && !actNow));
+  board.querySelectorAll('.sq .token').forEach((el) => el.remove());
 
   for (const sq of grid.cells) {
     const x = Number(sq.dataset.x);
@@ -595,20 +1031,26 @@ function renderGame(s) {
     let cls = 'sq' + ((x + y) % 2 ? ' dark' : '');
     if (trail.has(key)) cls += ` trail trail-${last.kind}`;
     if (impact === key) cls += last.blocked ? ' blocked' : ' impact';
-    const t = targets.get(key);
-    if (t) {
+    const tg = targets.get(key);
+    if (tg) {
       cls += ' target';
-      if (t.hit) cls += t.blocked ? ' hit blocked-hit' : ' hit';
-      if (t.shield) cls += t.lower ? ' shield-lower' : ' shield-dir';
-      if (t.selected) cls += ' selected';
+      if (tg.hit) cls += tg.blocked ? ' hit blocked-hit' : ' hit';
+      if (tg.shield) cls += ' shield-dir';
+      if (tg.selected) cls += ' selected';
     }
+    if (premoveKey === key) cls += ' premove';
+    if (aimKey === key) cls += ' aim';
     sq.className = cls;
-    sq.disabled = !t || lockBoard;
+    sq.disabled = !tg;
   }
   for (const p of s.players) {
-    if (!p.alive || !p.pos) continue;
+    if (!p.alive || !p.pos || hiddenIds.has(p.id)) continue;
     const cell = grid.cells[p.pos[1] * grid.n + p.pos[0]];
-    cell.append(tokenEl(p, p.id === meId, !realtime && turnP?.id === p.id));
+    const tok = tokenEl(p, p.id === meId, !realtime && turnP?.id === p.id);
+    // Victim reappearing at the respawn tile right after the impact
+    if (replaying && p.id === last.victimId && !last.blocked) popIn(tok, elapsed - ctx.anim.timing.victimHiddenUntil, 'respawn');
+    if (ctx.shieldPop?.id === p.id) popIn(tok.querySelector('.shield'), performance.now() - ctx.shieldPop.at, 'raise');
+    cell.append(tok);
   }
 
   // ---- HUD ----
@@ -616,29 +1058,32 @@ function renderGame(s) {
   $('#my-hp').textContent = me ? hearts(me.hp) : '';
   $('#my-hp').style.color = me?.color ?? '';
   if (realtime && s.phase === Phase.PLAYING) {
-    wasReady = `${updateCooldownHud(s)}|${Boolean(me?.alive && shieldCooldown(s, meId, now))}`;
+    updateCooldownHud(s);
   } else {
     $('#cooldown-fill').style.transform = 'scaleX(0)';
-    banner.classList.toggle('mine', myTurn);
+    const myTurn = alive && turnP?.id === meId;
+    banner.classList.toggle('mine', Boolean(myTurn && t >= s.startsAt));
     $('#turn-text').textContent =
       s.phase === Phase.OVER ? 'Game over'
         : !me?.alive ? 'Eliminated — spectating'
-          : myTurn ? 'Your turn' : `${turnP?.name ?? '…'}'s turn`;
+          : t < s.startsAt ? 'Get ready…'
+            : myTurn ? 'Your turn' : `${turnP?.name ?? '…'}'s turn`;
   }
 
   // ---- Skill bar ----
   for (const btn of document.querySelectorAll('#skills button')) {
     const skill = btn.dataset.skill;
-    const blocker = blockerFor(skill);
+    let blocker = alive ? skillBlocker(view, meId, skill, t) : 'Not in play';
+    if (skill === 'shield' && me?.shieldDir) blocker = null; // can always lower
     btn.disabled = Boolean(blocker);
-    btn.classList.toggle('selected', myTurn && ctx.skill === skill);
+    btn.classList.toggle('selected', Boolean(alive) && ctx.skill === skill);
     btn.classList.toggle('active-shield', skill === 'shield' && Boolean(me?.shieldDir));
-    btn.title = blocker ? `${btn.title.split(' — ')[0]} — ${blocker}` : btn.title.split(' — ')[0];
+    const base = btn.title.split(' — ')[0];
+    btn.title = blocker ? `${base} — ${blocker}` : base;
   }
-  updateShieldButton(s, me, now);
-  $('#action-hint').textContent = hintFor(s, me, myTurn, recovering);
-  $('#confirm-heal').hidden = !(myTurn && ctx.skill === 'heal');
-  $('#confirm-heal').disabled = recovering;
+  updateShieldButton(s, me, t);
+  $('#action-hint').textContent = hintFor(s, me, alive, actNow);
+  $('#confirm-heal').hidden = !(alive && ctx.skill === 'heal');
 
   // ---- Panel (only when open) ----
   if (!panel.hidden) {
@@ -646,7 +1091,11 @@ function renderGame(s) {
     $('#mode-tag').textContent = realtime ? `Real-time · ${s.settings.cooldown}s` : 'Turn-based';
     $('#game-players').replaceChildren(
       ...s.players.map((p) =>
-        playerItem(p, { me: meId, inGame: true, hostId: s.hostId, broken: p.alive && Boolean(shieldCooldown(s, p.id, now)), turn: !realtime && p.seat === s.turnSeat && s.phase === Phase.PLAYING }),
+        playerItem(p, {
+          me: meId, inGame: true, hostId: s.hostId,
+          broken: p.alive && Boolean(shieldCooldown(s, p.id, t)),
+          turn: !realtime && p.seat === s.turnSeat && s.phase === Phase.PLAYING,
+        }),
       ),
     );
     const log = $('#log');
@@ -661,7 +1110,7 @@ function renderGame(s) {
   }
 
   // ---- Game over ----
-  const over = s.phase === Phase.OVER;
+  const over = s.phase === Phase.OVER && !ctx.anim; // let the final blow play out first
   $('#over').hidden = !over;
   if (over) {
     const winner = playerById(s, s.winnerId);
@@ -671,26 +1120,26 @@ function renderGame(s) {
   }
 }
 
-function hintFor(s, me, myTurn, recovering) {
+function hintFor(s, me, alive, actNow) {
   if (s.phase !== Phase.PLAYING) return '';
   if (!me?.alive) return 'You were eliminated. Watch the fight!';
-  if (!myTurn) return 'Wait for your turn.';
-  const wait = recovering ? ' (when ready)' : '';
+  if (ctx.premove) return `Pre-move queued: ${ctx.premove.label}. Esc to cancel.`;
+  const later = actNow ? '' : ' (queues a pre-move)';
   switch (ctx.skill) {
     case 'move':
-      return me.shieldDir ? `Shield up: move 1 tile${wait}, or pick a skill.` : `Tap a tile to move up to 2${wait}, or pick a skill.`;
+      return `${me.shieldDir ? 'Shield up: move 1' : 'Move up to 2'} — tap, drag or WASD${later}. 1–5 for skills.`;
     case 'shield':
-      return 'Tap a neighbouring tile to raise your shield facing it. Free. It breaks after blocking one hit.';
+      return 'Shield up. Tap/drag/WASD to re-aim, or 1 to lower.';
     case 'bow':
-      return `Tap any highlighted tile to shoot in that direction${wait}.`;
+      return `Pick a direction to shoot${later}. 2 again to cancel.`;
     case 'spear':
-      return `Tap a ringed enemy within ${RULES.spearRange} tiles${wait}.`;
+      return `Pick an enemy within ${RULES.spearRange}${later}. 3 again to cancel.`;
     case 'horse':
-      return `Charge up to ${RULES.horseRange} tiles in a line${wait}. Only the landing tile is hit.`;
+      return `Charge up to ${RULES.horseRange} in a line${later}. 4 again to cancel.`;
     case 'heal':
       return isRealtime(s)
-        ? `+1♥ after ${s.settings.cooldown * RULES.healCooldownFactor}s. Getting hit cancels it.`
-        : 'Uses this turn and your next. Getting hit cancels it.';
+        ? `+1♥ after ${s.settings.cooldown * RULES.healCooldownFactor}s. Enter to confirm, 5 to cancel.`
+        : 'Uses this turn and your next. Enter to confirm, 5 to cancel.';
   }
   return '';
 }
@@ -717,6 +1166,13 @@ function tokenEl(p, isMe, isTurn) {
   return el;
 }
 
+/** CSS pop animation that survives re-renders: resumes `elapsed` ms in, stops after 400 ms. */
+function popIn(el, elapsed, cls) {
+  if (!el || elapsed > 400) return;
+  el.classList.add(cls);
+  el.style.animationDelay = `${-Math.max(0, elapsed)}ms`;
+}
+
 // ------------------------------------------------------------- Helpers ---
 
 function clamp(v, lo, hi) {
@@ -729,7 +1185,7 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
 }
 
 function safeStorage(op, key, value) {
@@ -741,4 +1197,6 @@ function safeStorage(op, key, value) {
 }
 
 // Debugging in the console: bd.app.state, bd.ctx.session.state
-window.bd = { app, ctx };
+window.bd = { app, ctx, perform, resolve, sfx };
+
+document.getElementById('version').textContent = `v${VERSION}`;

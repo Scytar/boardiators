@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createGame, reduce, moveTargets, spearTargets, horseTargets, skillBlocker, farthestTile, cooldownLeft, tickDue,
-  Phase, RULES, Mode,
+  Phase, RULES, Mode, COLORS,
 } from '../src/game.js';
 
 const N = RULES.boardDefault - 1;
@@ -30,7 +30,8 @@ function allReady(s) {
 const started = (n, settings) => {
   let s = lobby(n);
   if (settings) s = ok(s, { type: 'settings', patch: settings }, 'host');
-  return ok(allReady(s), { type: 'start' }, 'host');
+  // Start 3s in the past so the countdown is already over at now=0.
+  return ok(allReady(s), { type: 'start' }, 'host', -RULES.countdownMs);
 };
 /** Test setup helper: teleport players. */
 function place(s, positions) {
@@ -278,4 +279,36 @@ test('real-time heal: double cooldown, finished by host tick, interrupted by dam
   s = ok(s, { type: 'move', to: [5, 5] }, 'b', 3000);
   assert.equal(P(s, 'host').hp, 1);
   assert.equal(tickDue(s, 9999), false);
+});
+
+test('countdown: no actions (not even shield) until it ends; facing points inwards', () => {
+  let s = allReady(lobby(2));
+  s = ok(s, { type: 'start' }, 'host', 1000);
+  assert.equal(s.startsAt, 1000 + RULES.countdownMs);
+  assert.match(err(s, { type: 'move', to: [1, 1] }, 'host', 2000), /ready/);
+  assert.match(err(s, { type: 'shield', dir: [1, 1] }, 'host', 2000), /ready/);
+  assert.match(skillBlocker(s, 'host', 'bow', 2000), /ready/);
+  assert.deepEqual(P(s, 'host').facing, [1, 1]);
+  assert.deepEqual(P(s, 'b').facing, [-1, -1]);
+  s = ok(s, { type: 'move', to: [2, 1] }, 'host', 4000);
+  assert.deepEqual(P(s, 'host').facing, [1, 1]);
+  s = ok(s, { type: 'move', to: [N - 2, N] }, 'b', 4100);
+  assert.deepEqual(P(s, 'b').facing, [-1, 0], 'facing follows the last move');
+});
+
+test('colours: unique, 10 to choose from, freed when the owner switches', () => {
+  let s = lobby(3);
+  assert.equal(COLORS.length, 10);
+  assert.deepEqual(s.players.map((p) => p.colorId), ['red', 'blue', 'yellow']);
+  assert.match(err(s, { type: 'color', colorId: 'blue' }, 'host'), /taken/);
+  assert.match(err(s, { type: 'color', colorId: 'gold' }, 'host'), /Unknown/);
+  s = ok(s, { type: 'color', colorId: 'purple' }, 'b'); // b frees blue
+  assert.equal(P(s, 'b').color, '#9b5de5');
+  s = ok(s, { type: 'color', colorId: 'blue' }, 'host');
+  assert.equal(P(s, 'host').colorId, 'blue');
+  // a newcomer gets their seat colour if free, else the first free one
+  s = ok(s, { type: 'join', name: 'd' }, 'd');
+  assert.equal(P(s, 'd').colorId, 'green');
+  s = ok(allReady(s), { type: 'start' }, 'host');
+  assert.match(err(s, { type: 'color', colorId: 'red' }, 'host'), /lobby/);
 });

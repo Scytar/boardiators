@@ -23,6 +23,7 @@ export const RULES = Object.freeze({
   cooldownDefault: 3,
   cooldownGraceMs: 150, // tolerance for clock offset / latency between peers
   healCooldownFactor: 2, // heal "costs two turns"
+  countdownMs: 3000, // "3, 2, 1, GO" before the first action
   shieldBreakTurns: 2, // after blocking a hit, the shield is down for this many of your turns
   // (real-time: this many cooldowns' worth of seconds)
 });
@@ -34,8 +35,24 @@ export const DIRS = Object.freeze([
   [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1],
 ]);
 
-const COLORS = ['#e4572e', '#2fa4d6', '#f2c14e', '#7bc043'];
-const COLOR_NAMES = ['Red', 'Blue', 'Yellow', 'Green'];
+// 10 colours to pick from in the lobby; each can only belong to one player at a time.
+export const COLORS = Object.freeze([
+  { id: 'red', name: 'Red', hex: '#e4572e' },
+  { id: 'blue', name: 'Blue', hex: '#2fa4d6' },
+  { id: 'yellow', name: 'Yellow', hex: '#f2c14e' },
+  { id: 'green', name: 'Green', hex: '#7bc043' },
+  { id: 'purple', name: 'Purple', hex: '#9b5de5' },
+  { id: 'orange', name: 'Orange', hex: '#f08a24' },
+  { id: 'pink', name: 'Pink', hex: '#f15bb5' },
+  { id: 'teal', name: 'Teal', hex: '#13b5a6' },
+  { id: 'white', name: 'White', hex: '#eeeae2' },
+  { id: 'brown', name: 'Brown', hex: '#9a6440' },
+]);
+const colorById = (id) => COLORS.find((c) => c.id === id);
+/** Who owns each colour right now: Map colourId -> playerId */
+export function colorOwners(s) {
+  return new Map(s.players.map((p) => [p.colorId, p.id]));
+}
 const startSquares = (n) => [[0, 0], [n - 1, n - 1], [n - 1, 0], [0, n - 1]];
 
 // Game phases form their own state machine:
@@ -51,9 +68,10 @@ export function createGame(hostId) {
     // player: { id, name, seat, color, colorName, connected, ready,
     //           pos:[x,y]|null, alive, hp, shieldDir:[dx,dy]|null, healing, healAt, readyAt, turnsTaken }
     turnSeat: null, // turn mode only
+    startsAt: 0, // host time when actions unlock (after the countdown)
     turnNumber: 0,
     winnerId: null,
-    lastAction: null, // { kind, by, path:[[x,y]...], hit:[x,y]|null, blocked } — for UI feedback
+    lastAction: null, // { seq, kind, by, path:[[x,y]...], hit:[x,y]|null, blocked, victimId } — for UI feedback/animation
     log: [],
     version: 0, // increments on every accepted action; clients can drop stale states
   };
@@ -111,10 +129,16 @@ export function shieldCooldown(s, playerId, now) {
   return isRealtime(s) ? { ms: p.shieldReadyAt - now } : { turns: p.shieldTurns };
 }
 
+/** ms left in the start countdown (0 once the fight is on). */
+export function countdownLeft(s, now) {
+  return s.phase === Phase.PLAYING ? Math.max(0, s.startsAt - now) : 0;
+}
+
 /** Validates a turn-ending action's actor: returns the player or an error string. */
 function turnActor(s, sender, now) {
   const p = actor(s, sender);
   if (!p) return isRealtime(s) ? 'You cannot act now' : 'Not your turn';
+  if (now < s.startsAt) return 'Get ready…';
   if (p.healing) return 'Healing';
   if (isRealtime(s) && now + RULES.cooldownGraceMs < p.readyAt) return 'Still recovering';
   return p;
@@ -181,6 +205,7 @@ export function horseTargets(s, playerId) {
 export function skillBlocker(s, playerId, skill, now = Infinity) {
   const p = actor(s, playerId);
   if (!p) return isRealtime(s) ? 'Cannot act' : 'Not your turn';
+  if (now !== Infinity && now < s.startsAt) return 'Get ready';
   if (skill === 'shield') {
     // Free action. Lowering is always allowed; raising needs the shield to be intact.
     if (p.shieldDir) return null;
@@ -253,8 +278,11 @@ const handlers = {
     const taken = new Set(s.players.map((p) => p.seat));
     const seat = [0, 1, 2, 3].find((i) => !taken.has(i));
     const cleanName = String(name ?? '').trim().slice(0, 16) || `Gladiator ${seat + 1}`;
+    // Default colour: the seat's classic colour if free, else the first free one.
+    const owners = colorOwners(s);
+    const c = [COLORS[seat], ...COLORS].find((x) => !owners.has(x.id));
     s.players.push({
-      id: sender, name: cleanName, seat, color: COLORS[seat], colorName: COLOR_NAMES[seat],
+      id: sender, name: cleanName, seat, colorId: c.id, color: c.hex, colorName: c.name,
       connected: true, ready: false, ...freshFighter(),
     });
     s.players.sort((a, b) => a.seat - b.seat);
@@ -297,6 +325,17 @@ const handlers = {
     if (changed) for (const p of s.players) p.ready = false; // everyone re-confirms the new rules
   },
 
+  color(s, { colorId }, sender) {
+    if (s.phase !== Phase.LOBBY) return 'Colours can only be changed in the lobby';
+    const p = playerById(s, sender);
+    if (!p) return 'Not in room';
+    const c = colorById(colorId);
+    if (!c) return 'Unknown colour';
+    const owner = colorOwners(s).get(c.id);
+    if (owner && owner !== sender) return `${c.name} is already taken`;
+    Object.assign(p, { colorId: c.id, color: c.hex, colorName: c.name }); // old colour is freed
+  },
+
   ready(s, { ready }, sender) {
     if (s.phase !== Phase.LOBBY) return 'Not in the lobby';
     const p = playerById(s, sender);
@@ -310,10 +349,17 @@ const handlers = {
     if (s.players.length < RULES.minPlayers) return `Need at least ${RULES.minPlayers} players`;
     const waiting = notReady(s);
     if (waiting.length) return `Waiting for ${waiting.map((p) => p.name).join(', ')} to be ready`;
-    const starts = startSquares(s.settings.boardSize);
-    for (const p of s.players) Object.assign(p, freshFighter(), { pos: [...starts[p.seat]], readyAt: now });
+    const n = s.settings.boardSize;
+    const starts = startSquares(n);
+    const center = [(n - 1) / 2, (n - 1) / 2];
+    const startsAt = now + RULES.countdownMs;
+    for (const p of s.players) {
+      const pos = [...starts[p.seat]];
+      Object.assign(p, freshFighter(), { pos, readyAt: startsAt, facing: dirTowards(pos, center) });
+    }
     Object.assign(s, {
       phase: Phase.PLAYING,
+      startsAt,
       turnSeat: isRealtime(s) ? null : s.players[0].seat,
       turnNumber: 1, winnerId: null, lastAction: null,
     });
@@ -325,7 +371,7 @@ const handlers = {
     if (s.phase !== Phase.OVER) return 'Game is not over';
     s.players = s.players.filter((p) => p.connected);
     for (const p of s.players) Object.assign(p, freshFighter(), { ready: false });
-    Object.assign(s, { phase: Phase.LOBBY, turnSeat: null, turnNumber: 0, winnerId: null, lastAction: null });
+    Object.assign(s, { phase: Phase.LOBBY, turnSeat: null, turnNumber: 0, winnerId: null, lastAction: null, startsAt: 0 });
     log(s, 'Back to the lobby');
   },
 
@@ -343,6 +389,7 @@ const handlers = {
     const p = actor(s, sender);
     if (!p) return 'Not your turn';
     if (dir !== null && !isDir(dir)) return 'Invalid direction';
+    if (now < s.startsAt) return 'Get ready…';
     if (dir && !p.shieldDir && !shieldReady(s, p, now)) return 'Your shield is broken';
     p.shieldDir = dir ? [dir[0], dir[1]] : null;
   },
@@ -359,6 +406,7 @@ const handlers = {
       breakShield(s, victim, p, 'tackle', now); // attacker bounces off and stays put
     } else {
       p.pos = [to[0], to[1]];
+      p.facing = dirTowards(from, p.pos);
       setLast(s, 'move', p, [from, p.pos], victim ? p.pos : null);
       if (victim) damage(s, victim, p, 'tackled');
     }
@@ -378,6 +426,7 @@ const handlers = {
       breakShield(s, victim, p, 'charge', now); // horse is turned away; rider stays put
     } else {
       p.pos = [to[0], to[1]];
+      p.facing = dirTowards(from, p.pos);
       setLast(s, 'horse', p, line(from, p.pos), victim ? p.pos : null);
       if (victim) damage(s, victim, p, 'trampled');
       else log(s, `${p.name} charged on horseback`);
@@ -438,7 +487,7 @@ const handlers = {
 
 function freshFighter() {
   return {
-    pos: null, alive: true, hp: RULES.maxHp, shieldDir: null, shieldTurns: 0, shieldReadyAt: 0,
+    pos: null, alive: true, hp: RULES.maxHp, facing: [1, 1], shieldDir: null, shieldTurns: 0, shieldReadyAt: 0,
     healing: false, healAt: 0, readyAt: 0, turnsTaken: 0,
   };
 }
@@ -548,7 +597,10 @@ function line(from, to) {
 }
 
 function setLast(s, kind, p, path, hit, blocked = false) {
-  s.lastAction = { kind, by: p.id, path, hit, blocked };
+  // Called before damage() moves the victim, so they're still on the hit tile.
+  const victim = hit ? s.players.find((q) => q.alive && q.id !== p.id && q.pos && q.pos[0] === hit[0] && q.pos[1] === hit[1]) : null;
+  const seq = (s.lastAction?.seq ?? 0) + 1; // lets the UI tell a new action from a repeat
+  s.lastAction = { seq, kind, by: p.id, path, hit, blocked, victimId: victim?.id ?? null };
 }
 
 function log(s, text) {

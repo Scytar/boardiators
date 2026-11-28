@@ -31,6 +31,13 @@
           <input type="checkbox" id="local-mode" />
           <span>Offline test mode <small>(tabs in this browser only)</small></span>
         </label>
+
+        <label class="check">
+          <input type="checkbox" class="opt-music" id="menu-music" />
+          <span>Music</span>
+        </label>
+
+        <p class="version" id="version"></p>
       </section>
 
       <!-- CONNECTING -->
@@ -64,6 +71,11 @@
           <p id="settings-note" class="hint small-text"></p>
         </div>
 
+        <div class="color-pick">
+          <span class="setting-label">Your colour</span>
+          <div id="colors" class="colors" role="group" aria-label="Pick your colour"></div>
+        </div>
+
         <ul id="lobby-players" class="player-list"></ul>
         <p id="lobby-hint" class="hint"></p>
         <div class="row">
@@ -89,17 +101,20 @@
               <span id="my-hp" class="my-hp" aria-label="Your health"></span>
             </div>
             <p id="action-hint" class="action-hint"></p>
-            <div id="skills" class="skills" role="toolbar" aria-label="Actions">
-              <button data-skill="move" title="Move up to 2 tiles (1 with shield up)"><span>👣</span>Move</button>
-              <button data-skill="shield" title="Raise your shield (free action). Tap again to lower. Breaks after blocking one hit"><span>🛡️</span><em class="lbl">Shield</em><b class="badge" hidden></b></button>
-              <button data-skill="bow" title="Fire an arrow in a straight line across the board"><span>🏹</span>Bow</button>
-              <button data-skill="spear" title="Hit an enemy up to 3 tiles away in a straight line"><span>🔱</span>Spear</button>
-              <button data-skill="horse" title="Charge in a straight line, jumping over anything"><span>🐎</span>Horse</button>
-              <button data-skill="heal" title="Spend two actions' worth of time to recover 1 health"><span>❤️</span>Heal</button>
+            <div id="skills" class="skills" role="toolbar" aria-label="Skills">
+              <button data-skill="shield" title="Raise your shield (free). Again to lower. Breaks after blocking one hit"><kbd>1</kbd><span>🛡️</span><em class="lbl">Shield</em><b class="badge" hidden></b></button>
+              <button data-skill="bow" title="Fire an arrow in a straight line across the board"><kbd>2</kbd><span>🏹</span><em class="lbl">Bow</em></button>
+              <button data-skill="spear" title="Hit an enemy up to 3 tiles away in a straight line"><kbd>3</kbd><span>🔱</span><em class="lbl">Spear</em></button>
+              <button data-skill="horse" title="Charge in a straight line, jumping over anything"><kbd>4</kbd><span>🐎</span><em class="lbl">Horse</em></button>
+              <button data-skill="heal" title="Spend two actions' worth of time to recover 1 health"><kbd>5</kbd><span>❤️</span><em class="lbl">Heal</em></button>
             </div>
-            <button id="confirm-heal" class="primary small" hidden>Confirm heal</button>
+            <button id="confirm-heal" class="primary small" hidden>Confirm heal <kbd>Enter</kbd></button>
           </div>
         </div>
+
+        <!-- Drag-to-act thumbstick (drawn where the drag starts) -->
+        <div id="stick" class="stick" hidden><i id="stick-knob" class="stick-knob"></i></div>
+        <div id="countdown" class="countdown" hidden aria-live="assertive"></div>
 
         <!-- Floating, draggable menu button + its panel -->
         <button id="fab" class="fab" aria-label="Open menu" aria-expanded="false" aria-controls="panel">
@@ -112,6 +127,21 @@
           </div>
           <ul id="game-players" class="player-list compact"></ul>
           <ol id="log" class="log"></ol>
+          <div class="toggles">
+            <label class="check"><input type="checkbox" id="opt-sound" /> <span>Sound</span></label>
+            <label class="check"><input type="checkbox" class="opt-music" /> <span>Music</span></label>
+            <label class="check"><input type="checkbox" id="opt-stick" /> <span>Drag to act</span></label>
+          </div>
+          <details class="help">
+            <summary>Controls</summary>
+            <ul>
+              <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows: act in a direction. Press two together for diagonals; press twice to move 2.</li>
+              <li><kbd>1</kbd>–<kbd>5</kbd>: Shield, Bow, Spear, Horse, Heal. Same key again: back to moving.</li>
+              <li><kbd>1</kbd> raises the shield where you last moved; <kbd>1</kbd> again lowers it.</li>
+              <li>Drag anywhere on the arena to aim, release to act.</li>
+              <li>Act before your turn to queue a pre-move. <kbd>Esc</kbd> cancels.</li>
+            </ul>
+          </details>
           <div class="row">
             <button id="copy-link-game" class="ghost small">Copy invite</button>
             <button id="leave-game" class="ghost small">Leave game</button>

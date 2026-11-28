@@ -23,7 +23,7 @@ const useHttps = process.argv.includes('--https');
 const port = Number(process.argv.slice(2).find((a) => /^\d+$/.test(a)) ?? (useHttps ? 8443 : 8080));
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
-  '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json',
+  '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.json': 'application/json',
   '.ico': 'image/x-icon',
 };
 
