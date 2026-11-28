@@ -24,7 +24,10 @@ export const RULES = Object.freeze({
   cooldownGraceMs: 150, // tolerance for clock offset / latency between peers
   // After using a skill, it's unavailable for this many of your turns
   // (real-time: available again after (turns + 1) cooldowns, i.e. the same rhythm).
-  skillCooldownTurns: { heal: 5, horse: 1 },
+  skillCooldownTurns: { horse: 1 },
+  // Heal recharges longer each time you use it: the n-th heal costs
+  // healCooldownBase + n(n+1)/2 turns → 5, 7, 10, 14, 19, 25, …
+  healCooldownBase: 4,
   countdownMs: 3000, // "3, 2, 1, GO" before the first action
   shieldBreakTurns: 2, // after blocking a hit, the shield is down for this many of your turns
   // (real-time: this many cooldowns' worth of seconds)
@@ -167,8 +170,11 @@ export function skillCooldown(s, playerId, skill, now) {
 export const healCooldown = (s, id, now) => skillCooldown(s, id, 'heal', now);
 export const horseCooldown = (s, id, now) => skillCooldown(s, id, 'horse', now);
 
+/** Turns of recharge after a player's n-th heal (1-based): 5, 7, 10, 14, 19, … */
+export const healCooldownTurns = (n) => RULES.healCooldownBase + (n * (n + 1)) / 2;
+
 function startSkillCooldown(s, p, skill, now) {
-  const turns = RULES.skillCooldownTurns[skill];
+  const turns = skill === 'heal' ? healCooldownTurns(p.healsUsed) : RULES.skillCooldownTurns[skill];
   if (isRealtime(s)) p.skillReadyAt[skill] = now + s.settings.cooldown * 1000 * (turns + 1);
   else p.skillTurns[skill] = turns;
 }
@@ -587,6 +593,7 @@ const handlers = {
     p.healAt = now + s.settings.cooldown * 1000;
     setLast(s, 'heal', p, [p.pos], null);
     log(s, `${p.name} is tending their wounds`);
+    p.healsUsed = (p.healsUsed ?? 0) + 1;
     endTurn(s, p, now);
     startSkillCooldown(s, p, 'heal', now); // after endTurn: the turn just spent doesn't count
   },
@@ -598,7 +605,7 @@ const handlers = {
 function freshFighter() {
   return {
     pos: null, alive: true, hp: RULES.maxHp, facing: [1, 1], shieldDir: null, shieldTurns: 0, shieldReadyAt: 0,
-    healPending: false, healAt: 0, skillTurns: { heal: 0, horse: 0 }, skillReadyAt: { heal: 0, horse: 0 },
+    healPending: false, healAt: 0, healsUsed: 0, skillTurns: { heal: 0, horse: 0 }, skillReadyAt: { heal: 0, horse: 0 },
     readyAt: 0, turnsTaken: 0,
   };
 }

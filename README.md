@@ -44,7 +44,7 @@ Hitting someone deals 1 damage, and they **respawn on the empty tile farthest fr
 | 🏹 **Bow** | Pick a direction. The arrow flies across the whole board and hits the first gladiator in its path. Not allowed on your first turn. |
 | 🔱 **Spear** | Hit an enemy up to 3 tiles away in a straight or diagonal line. The first piece in a line stops the spear. |
 | 🐎 **Horse** | Charge up to 6 tiles in a straight line, jumping over anything. Only the landing tile is hit. Usable every other turn. |
-| ❤️ **Heal** | Uses this turn only. You get +1 health (max 3) when your next turn starts; getting hit before then cancels it. Then it recharges for 5 turns. |
+| ❤️ **Heal** | Uses this turn only. You get +1 health (max 3) when your next turn starts; getting hit before then cancels it. Then it recharges, longer each time: 5, 7, 10, 14, 19, … turns (the n-th heal costs 4 + n(n+1)/2). |
 
 "From that direction" means the 8-way direction from the defender toward the attacker. A shield facing ↗ blocks anything coming from up-right, at any distance. Attacking into a shield is allowed, and the target shows a dashed steel ring: the hit does no damage, breaks the shield, and the attacker stays where they were (their turn or cooldown is still spent). An arrow that hits a shield stops there.
 
@@ -71,7 +71,7 @@ The other players press **I'm ready**. The host can start once everyone is ready
 - Any action except Shield starts your cooldown. The banner fills up and counts down until you can act again.
 - You can still pick a skill while recovering. The targets show faded and become clickable when you're ready.
 - Shield is free at any time, even while recovering.
-- **Heal** gives +1 health when your normal cooldown ends (getting hit cancels it), then recharges for 6 cooldowns. **Horse** recharges for 2 cooldowns, so it can be every other action.
+- **Heal** gives +1 health when your normal cooldown ends (getting hit cancels it), then recharges for (that many turns + 1) cooldowns, growing the same way. **Horse** recharges for 2 cooldowns, so it can be every other action.
 - **Bow** can't be your very first action.
 - **Timing is decided by the host's clock.** Each action is stamped by the host, so nobody can speed up their own cooldown. Clients estimate the host's clock with ping/pong (NTP-style) so their countdown matches. A 150 ms grace window absorbs small network delays.
 
@@ -120,6 +120,10 @@ There's no Move button: moving is what you do unless a skill is selected.
 
 - The board always fills the largest square that fits the screen. The action bar sits underneath in portrait and on the right in landscape. Number badges on the skill buttons are hidden on touch screens.
 - **☰ button:** opens the menu (room code, players, log, drag-to-act toggle, controls help, invite, leave). Drag it to any corner; it snaps there and remembers your choice.
+
+## Credits
+
+- Gladiator token: "roman helmet" icon from [SVG Repo](https://www.svgrepo.com/), tinted per player.
 
 ## Architecture
 

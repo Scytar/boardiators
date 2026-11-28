@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  healCooldownTurns,
   createGame, reduce, moveTargets, spearTargets, horseTargets, skillBlocker, farthestTile, cooldownLeft, tickDue,
   Phase, RULES, Mode, COLORS,
 } from '../src/game.js';
@@ -375,4 +376,20 @@ test('horse: usable every other turn (real-time: every other cooldown)', () => {
   assert.match(err(r, { type: 'horse', to: [2, 2] }, 'host', 1000), /recharging/);
   r = ok(r, { type: 'move', to: [2, 7] }, 'host', 1000);
   r = ok(r, { type: 'horse', to: [2, 2] }, 'host', 2000);
+});
+
+test('heal cooldown grows with each use: 5, 7, 10, 14, 19, … (base 4 + n(n+1)/2)', () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(healCooldownTurns), [5, 7, 10, 14, 19, 25]);
+  // In play: 2nd heal recharges for 7 turns
+  let s = started(2);
+  const P2 = (id) => s.players.find((p) => p.id === id);
+  P2('host').hp = 1;
+  P2('host').healsUsed = 1; // one heal already used this game
+  s = ok(s, { type: 'heal' }, 'host');
+  assert.equal(s.players.find((p) => p.id === 'host').skillTurns.heal, 7);
+  // Real-time: (turns + 1) cooldowns, like the other skills
+  let r = started(2, { mode: Mode.REALTIME, cooldown: 1 });
+  r.players.find((p) => p.id === 'host').hp = 1;
+  r = ok(r, { type: 'heal' }, 'host', 0);
+  assert.equal(r.players.find((p) => p.id === 'host').skillReadyAt.heal, 6000);
 });
