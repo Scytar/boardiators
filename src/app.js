@@ -472,7 +472,7 @@ function canActNow(s, cmd) {
   if (!isRealtime(s) && s.turnSeat !== me.seat) return false;
   const free = cmd?.action?.type === 'shield' || cmd?.skill === 'shield';
   if (free) return true;
-  if (ctx.anim) return false; // the previous action is still playing out
+  if (ctx.anim && !isRealtime(s)) return false; // turn-based: let the previous action play out
   return cooldownLeft(s, me.id, t) <= 0;
 }
 
@@ -885,16 +885,16 @@ function updateCooldownHud(s) {
 }
 
 // ---------------------------------------------------- Action animation ---
-// Turn-based only: each action replays for 1 s (fx.js) before the next player
-// can act. The new state is already applied; tokens involved are hidden until
-// the replay reaches them.
+// Every action replays for 0.2 s (fx.js). Turn-based: the next player waits
+// for it to finish; real-time: nobody waits. The new state is already applied;
+// tokens involved are hidden until the replay reaches them.
 
 const animLeft = () => (ctx.anim ? Math.max(0, ctx.anim.start + ctx.anim.timing.duration - performance.now()) : 0);
 const animAt = () => (ctx.anim ? performance.now() - ctx.anim.start : Infinity);
 
 function maybeAnimate(prev, next) {
   const last = next?.lastAction;
-  if (!prev || !last || isRealtime(next) || prev.phase !== Phase.PLAYING) return;
+  if (!prev || !last || prev.phase !== Phase.PLAYING) return;
   if (last.seq === prev.lastAction?.seq) return;
   ctx.anim?.handle.cancel(); // a newer action arrived: skip to it
   ensureGrid(boardSize(next));

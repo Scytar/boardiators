@@ -132,12 +132,12 @@ export function rankBotPlans(state, botId, now = Infinity, rand = Math.random) {
 
 /**
  * How long a bot waits after it's allowed to act (ms).
- *   Turn-based: long enough for the previous action's 1 s replay, plus a beat.
+ *   Turn-based: a short human-ish beat (the previous action's replay is 0.2 s).
  *   Real-time:  a share of the cooldown setting by difficulty (normal 100%,
  *               hard 50%), capped at RULES.botReactionMaxMs.
  */
 export function botDelay(s, bot, rand = Math.random) {
-  if (!isRealtime(s)) return 1300 + rand() * 500;
+  if (!isRealtime(s)) return 600 + rand() * 400; // a human-ish beat after the 0.2 s replay
   const share = RULES.botReaction[bot.difficulty] ?? RULES.botReaction.normal;
   return Math.min(RULES.botReactionMaxMs, s.settings.cooldown * 1000 * share);
 }

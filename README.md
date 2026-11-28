@@ -86,7 +86,7 @@ In the lobby, the host can press **🤖 Add bot** to fill empty seats. Each bot 
 - **At 1 health:** it flees out of everyone's reach and heals once nobody can reach it.
 
 **Timing:**
-- **Turn-based:** about 1.3–1.8 s, so the previous action's animation can finish.
+- **Turn-based:** about 0.6–1 s after its turn starts.
 - **Real-time:** after its cooldown ends, a bot waits a share of the room's cooldown setting, capped at **3 s**. Normal waits 100% and Hard waits 50%. With a 2 s cooldown, a Normal bot acts every ~4 s and a Hard bot every ~3 s. Difficulty only changes reaction time, not how smart the bot is.
 
 ## Controls and layout
@@ -106,7 +106,7 @@ There's no Move button: moving is what you do unless a skill is selected.
 
 **0.5 s buffer (real-time and countdown):** releasing the thumbstick or using a 1–5 action in the last 0.5 s before you're ready queues it and fires it as soon as you can act. Any earlier, you get a "Too early" message and nothing happens. In turn-based mode anything you do while waiting is a pre-move.
 
-**Action replays (turn-based):** every action plays a 1-second animation with its own sound. Moves slide (with footsteps), Horse leaps across (gallop), arrows fly, spears thrust and pull back, and Heal glows. Hits flash the victim away at the moment of impact, and the victim pops back in at their respawn tile. The next player can't act until the replay ends; anything they queue fires right after it. Real-time mode stays instant.
+**Action replays:** every action plays a quick 0.2-second animation with its own sound, in both modes. Moves slide (with footsteps), Horse leaps across (gallop), arrows fly, spears thrust and pull back, and Heal glows. Hits flash the victim away at the moment of impact, and the victim pops back in at their respawn tile. Moves also leave a highlight in the mover's colour on the start and landing tiles (and along a horse's jump line), so you can follow what happened. In turn-based mode the next player waits for the replay (0.2 s) and anything they queue fires right after it; in real-time nobody waits.
 
 **Title art:** the menu shows `src/title.png` (the logo) and `src/gladiators.png` (the sprites). They're centred, scale down to fit narrow and short screens, and use pixelated scaling to keep the pixel art crisp.
 

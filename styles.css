@@ -247,6 +247,12 @@ input[type='range']:disabled { opacity: 0.6; }
 .fx { position: absolute; display: grid; place-items: center; will-change: transform; }
 .fx-piece { z-index: 2; }
 .fx-piece .token { width: 92%; height: 92%; }
+.fx-moving .token svg { filter: drop-shadow(0 0 4px var(--glow)) drop-shadow(0 0 8px var(--glow)) drop-shadow(0 1px 1px rgba(0, 0, 0, 0.5)); }
+/* Move highlight: start/landing tiles glow in the mover's colour; passed tiles flicker */
+.fx-highlight, .fx-highlight-pass { z-index: 1; pointer-events: none; }
+.fx-highlight::before, .fx-highlight-pass::before { content: ''; position: absolute; }
+.fx-highlight::before { inset: 4%; border-radius: 18%; border: 3px solid var(--c); background: color-mix(in srgb, var(--c) 35%, transparent); box-shadow: 0 0 10px var(--c); }
+.fx-highlight-pass::before { inset: 30%; border-radius: 50%; background: var(--c); opacity: 0.7; box-shadow: 0 0 8px var(--c); }
 .fx-horse .token svg { filter: drop-shadow(0 6px 4px rgba(0, 0, 0, 0.45)); }
 .fx-arrow { z-index: 3; }
 .fx-arrow svg { width: 45%; height: 95%; }
@@ -254,7 +260,7 @@ input[type='range']:disabled { opacity: 0.6; }
 .fx-spear svg { position: absolute; left: 30%; width: 40%; bottom: 35%; height: 230%; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.5)); }
 .fx-heal { z-index: 3; color: #5fd38a; font-weight: 800; }
 .fx-heal::before { content: ''; position: absolute; inset: 4%; border-radius: 50%; box-shadow: 0 0 12px 4px rgba(95, 211, 138, 0.8), inset 0 0 10px rgba(95, 211, 138, 0.7); }
-.fx-heal i { position: absolute; font-style: normal; font-size: var(--tile-font, 1.1em); text-shadow: 0 1px 2px #000; animation: rise 1s ease-out forwards; }
+.fx-heal i { position: absolute; font-style: normal; font-size: var(--tile-font, 1.1em); text-shadow: 0 1px 2px #000; animation: rise 0.7s ease-out forwards; }
 .fx-heal i:nth-child(1) { left: 15%; animation-delay: 0s; }
 .fx-heal i:nth-child(2) { left: 45%; animation-delay: 0.2s; }
 .fx-heal i:nth-child(3) { left: 72%; animation-delay: 0.1s; }
