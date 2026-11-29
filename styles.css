@@ -371,6 +371,23 @@ kbd {
 .remove-bot { padding: 2px 9px; font-size: 0.8rem; line-height: 1.4; border-radius: 999px; color: var(--muted); }
 .remove-bot:hover { color: var(--danger); border-color: var(--danger); }
 
+/* ---------- Screen effects ---------- */
+/* Red edges fading to the centre over 10% of the smaller screen side */
+.hurt-vignette {
+  position: fixed; inset: 0; z-index: 60; pointer-events: none; opacity: 0;
+  background:
+    linear-gradient(to bottom, rgba(200, 16, 16, 0.85), transparent 10vmin),
+    linear-gradient(to top, rgba(200, 16, 16, 0.85), transparent 10vmin),
+    linear-gradient(to right, rgba(200, 16, 16, 0.85), transparent 10vmin),
+    linear-gradient(to left, rgba(200, 16, 16, 0.85), transparent 10vmin);
+}
+/* Eliminated: everything behind this veil turns 50% grey */
+.eliminated-veil {
+  position: fixed; inset: 0; z-index: 59; pointer-events: none; display: none;
+  -webkit-backdrop-filter: grayscale(0.5); backdrop-filter: grayscale(0.5);
+}
+body.eliminated .eliminated-veil { display: block; }
+
 /* ---------- Chat ---------- */
 .chat { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius, 12px); overflow: hidden; text-align: left; }
 .chat[hidden] { display: none; }

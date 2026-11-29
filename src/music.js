@@ -1,19 +1,35 @@
-// Theme song: src/boardiators.mp3, looped seamlessly.
+// Background music: two synced tracks with a crossfader.
 //
-// Instead of jumping back to the start at the very end, a new copy of the song
-// starts LOOP_OVERLAP seconds before the current one ends, so the old ending
-// rings out over the new beginning ("loops into itself"). Everything is
-// scheduled on the Web Audio clock, so there are no gaps or timer jitter.
+//   src/boardiators.mp3  — main theme
+//   src/dreamiators.mp3  — "ethereal" version (same BPM/structure), optional
 //
-//   import { startMusic, setMusicVolume, setMusicMuted } from './music.js';
-//   startMusic();  // after the first user gesture (browsers block autoplay)
+// Both always play in lockstep; a crossfader decides how much of each you
+// hear. Equal-power curves keep the overall loudness steady while blending.
+//
+// Looping: a new copy of BOTH tracks starts LOOP_OVERLAP seconds before the
+// end of boardiators.mp3, so the old ending rings out over the new beginning.
+// The main track's length rules the loop for both, even if dreamiators.mp3 is
+// a bit longer. Everything is scheduled on the Web Audio clock (no gaps).
+//
+//   startMusic()            after the first user gesture (browsers block autoplay)
+//   musicHardDream()        0.3 s → dream, hold 1 s, 1 s → main  (you got hit)
+//   musicToDream()          2 s → dream and stay                  (you died / match over)
+//   musicToMain()           2 s → main and stay                   (back to title / lobby)
+//   setMusicVolume(v) / setMusicMuted(m)
 
 import { audioContext } from './sfx.js';
 
-const SONG_URL = new URL('./boardiators.mp3', import.meta.url);
-const LOOP_OVERLAP = 3; // seconds before the end where the next loop starts
-const FULL_SCALE = 0.8; // gain at 100% volume, so 50% = 0.4
+const MAIN_URL = new URL('./boardiators.mp3', import.meta.url);
+const DREAM_URL = new URL('./dreamiators.mp3', import.meta.url);
+const LOOP_OVERLAP = 3; // seconds before the end of the MAIN track where the next loop starts
+const FULL_SCALE = 0.8; // gain at 100% volume
 const SCHEDULE_AHEAD = 60; // seconds of loops kept queued (background tabs throttle timers)
+
+// Transitions (seconds)
+const HARD_IN = 0.3;
+const HARD_HOLD = 1;
+const HARD_OUT = 1;
+const SMOOTH = 2;
 
 // Remembered between visits (localStorage); 20% and unmuted the first time.
 const loadSetting = (key, fallback) => {
@@ -34,19 +50,24 @@ const clamp01 = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.2);
 let volume = clamp01(loadSetting('bd-music-volume', 0.2));
 let muted = loadSetting('bd-music-muted', false) === true;
 
-let buffer = null; // decoded song
-let loading = null; // Promise while fetching/decoding
-let missing = false; // file not found / undecodable: stay silent
-let gain = null;
+const tracks = { main: null, dream: null }; // decoded AudioBuffers (dream may stay null)
+let loading = null;
+let gain = null; // master (volume / mute / fade-in)
+let mainMix = null; // crossfader legs
+let dreamMix = null;
 let timer = 0;
 let nextAt = 0; // audio-clock time the next loop starts
-const playing = new Set(); // scheduled/playing sources
+const playing = new Set();
+
+// Crossfader position: 0 = all main, 1 = all dream. Kept as a list of timed
+// segments so we can tell where it is at any moment (to interrupt cleanly).
+let segments = []; // [{ t0, dur, from, to }]
+let restingMix = 0; // value when no segment applies / before music starts
 
 export const musicVolume = () => volume;
 export const isMusicMuted = () => muted;
 const level = () => (muted ? 0 : volume * FULL_SCALE);
 
-/** Volume 0..1. Changes apply immediately (short ramp to avoid clicks). */
 export function setMusicVolume(v) {
   volume = clamp01(v);
   saveSetting('bd-music-volume', volume);
@@ -64,29 +85,102 @@ function applyLevel() {
   gain.gain.setTargetAtTime(level(), ac.currentTime, 0.05);
 }
 
-async function load(ac) {
-  if (buffer || missing) return buffer;
-  loading ??= (async () => {
-    try {
-      const res = await fetch(SONG_URL);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      buffer = await ac.decodeAudioData(await res.arrayBuffer());
-    } catch (err) {
-      missing = true;
-      console.info(`Theme song not loaded (${SONG_URL.pathname}): ${err.message}`);
-    }
-    return buffer;
-  })();
-  return loading;
+// ------------------------------------------------------------ Crossfade ---
+
+const easeInOut = (p) => (p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2);
+// Equal-power: main² + dream² = 1, so the total loudness stays put.
+const mainLevel = (x) => Math.cos((x * Math.PI) / 2);
+const dreamLevel = (x) => Math.sin((x * Math.PI) / 2);
+
+/** Crossfader position at audio time t. */
+function mixAt(t) {
+  let x = restingMix;
+  for (const s of segments) {
+    if (t < s.t0) break;
+    x = t >= s.t0 + s.dur ? s.to : s.from + (s.to - s.from) * easeInOut((t - s.t0) / s.dur);
+  }
+  return x;
 }
 
-/** Starts the theme if music is on. Safe to call repeatedly. */
+/** Replace whatever is scheduled with these segments, starting from where the fader is now. */
+function planFades(steps) {
+  const ac = audioContext();
+  const now = ac?.currentTime ?? 0;
+  let x = mixAt(now);
+  let t = now;
+  segments = [];
+  for (const { to, dur, hold = 0 } of steps) {
+    t += hold;
+    if (to !== x) segments.push({ t0: t, dur, from: x, to });
+    t += dur;
+    x = to;
+  }
+  restingMix = x;
+  applyFades(now);
+}
+
+function applyFades(now) {
+  if (!mainMix || !dreamMix) return;
+  if (!tracks.dream) {
+    // No dream track: never fade the main theme out.
+    mainMix.gain.cancelScheduledValues(now);
+    mainMix.gain.setValueAtTime(1, now);
+    return;
+  }
+  for (const [node, fn] of [[mainMix, mainLevel], [dreamMix, dreamLevel]]) {
+    const p = node.gain;
+    p.cancelScheduledValues(now);
+    p.setValueAtTime(fn(mixAt(now)), now);
+    for (const s of segments) {
+      if (s.t0 + s.dur <= now) continue;
+      const start = Math.max(now + 0.005, s.t0);
+      const end = s.t0 + s.dur;
+      const steps = Math.max(8, Math.round((end - start) * 60));
+      const curve = new Float32Array(steps);
+      for (let i = 0; i < steps; i++) curve[i] = fn(mixAt(start + ((end - start) * i) / (steps - 1)));
+      p.setValueCurveAtTime(curve, start, end - start);
+    }
+  }
+}
+
+/** You got hit: quick dip into the dream version and back. */
+export function musicHardDream() {
+  if (restingMix === 1) return; // already dreaming (dead / match over): stay there
+  planFades([
+    { to: 1, dur: HARD_IN },
+    { to: 0, dur: HARD_OUT, hold: HARD_HOLD },
+  ]);
+}
+/** Drift into the dream version and stay there. */
+export const musicToDream = () => restingMix !== 1 && planFades([{ to: 1, dur: SMOOTH }]);
+/** Drift back to the main theme and stay there. */
+export function musicToMain() {
+  const ac = audioContext();
+  if (restingMix === 0 && mixAt(ac?.currentTime ?? 0) === 0) return;
+  planFades([{ to: 0, dur: SMOOTH }]);
+}
+
+// ------------------------------------------------------------- Playback ---
+
+async function fetchTrack(ac, url, label) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await ac.decodeAudioData(await res.arrayBuffer());
+  } catch (err) {
+    console.info(`${label} not loaded (${url.pathname}): ${err.message}`);
+    return null;
+  }
+}
+
+/** Starts the music. Safe to call repeatedly. */
 export async function startMusic() {
   const ac = audioContext();
   if (!ac || timer) return;
   timer = -1; // "starting" — blocks re-entry while loading
-  const buf = await load(ac);
-  if (!buf) {
+  loading ??= Promise.all([fetchTrack(ac, MAIN_URL, 'Theme song'), fetchTrack(ac, DREAM_URL, 'Dream theme')]);
+  [tracks.main, tracks.dream] = await loading;
+  if (!tracks.main) {
     timer = 0;
     return;
   }
@@ -94,6 +188,11 @@ export async function startMusic() {
   gain.gain.setValueAtTime(0, ac.currentTime);
   gain.gain.linearRampToValueAtTime(level(), ac.currentTime + 1.5); // gentle fade-in
   gain.connect(ac.destination);
+  mainMix = ac.createGain();
+  dreamMix = ac.createGain();
+  mainMix.connect(gain);
+  dreamMix.connect(gain);
+  applyFades(ac.currentTime);
   nextAt = ac.currentTime + 0.05;
   schedule();
   timer = setInterval(schedule, 1000);
@@ -101,15 +200,25 @@ export async function startMusic() {
 
 function schedule() {
   const ac = audioContext();
-  // Very short files can't overlap by 3 s; just loop them back to back.
-  const period = buffer.duration > LOOP_OVERLAP * 2 ? buffer.duration - LOOP_OVERLAP : buffer.duration;
+  const len = tracks.main.duration; // the MAIN track decides when both loop
+  const period = len > LOOP_OVERLAP * 2 ? len - LOOP_OVERLAP : len;
   while (nextAt < ac.currentTime + Math.max(SCHEDULE_AHEAD, period + 1)) {
-    const src = ac.createBufferSource();
-    src.buffer = buffer;
-    src.connect(gain);
-    src.start(nextAt);
-    src.onended = () => playing.delete(src);
-    playing.add(src);
+    for (const [buf, out] of [[tracks.main, mainMix], [tracks.dream, dreamMix]]) {
+      if (!buf) continue;
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      src.connect(out);
+      src.start(nextAt); // same start time → stays in sync
+      src.onended = () => playing.delete(src);
+      playing.add(src);
+    }
     nextAt += period;
   }
+}
+
+/** Debug read-out (console: bd.music()): fader position and the two legs' gains. */
+export function musicDebug() {
+  const ac = audioContext();
+  const t = ac?.currentTime ?? 0;
+  return { mix: +mixAt(t).toFixed(3), main: mainMix?.gain.value, dream: dreamMix?.gain.value, loopEvery: tracks.main ? tracks.main.duration - LOOP_OVERLAP : null, sources: playing.size };
 }

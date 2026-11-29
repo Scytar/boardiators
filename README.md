@@ -112,6 +112,19 @@ There's no Move button: moving is what you do unless a skill is selected.
 
 **Theme song:** put your track at `src/boardiators.mp3`. It starts with your first click or key press (browsers block autoplay) and plays on every screen. Each loop starts 3 seconds before the end of the file, so the ending rings out over the new beginning. To change the overlap, edit `LOOP_OVERLAP` in `src/music.js`. Without the file, the game just runs silently.
 
+**Dream theme:** put the "ethereal" version at `src/dreamiators.mp3` (same BPM and structure). It plays in sync with the main theme all the time, silent until the game crossfades to it. The fade is equal-power, so the overall loudness stays steady while the two blend. Both tracks loop together on the main theme's timing: the next loop starts 3 s before the end of `boardiators.mp3`, even if `dreamiators.mp3` is a bit longer. Without the dream file, the main theme simply never fades.
+
+| When | Transition |
+| --- | --- |
+| You take damage | **Hard**: 0.3 s to dream, hold 1 s, 1 s back to main |
+| You're eliminated | **Smooth**: 2 s to dream, stays there |
+| The match ends | **Smooth**: 2 s to dream, stays there |
+| Back to the title or room screen | **Smooth**: 2 s back to main |
+
+All fades use an ease-in-out curve, and a new one starts from wherever the fader currently is. A hard dip is skipped while you're already in the dream theme (eliminated, or match over).
+
+**Screen effects:** when you take damage, red edges flash in over 0.1 s and fade in from the borders, about 10% of the screen's smaller side. They then settle to a glow that shows your health: none at 3, 35% at 2, 70% at 1. When you die, they flash and clear. While you're eliminated, the whole screen gets a 50% grayscale filter. The effects start at the moment the blow lands in the animation, not before.
+
 **Sounds** play for joining a room, players coming and going, the countdown and the start, your turn, each action (turn-based), raising and lowering a shield, hits, blocks, deaths, and victory or defeat.
 
 **Autoplay:** browsers don't let a page play sound until you click, tap or press a key. The game tries to start the music as soon as the page opens. Chrome sometimes allows that on sites you often play media on. Otherwise a **🔇 Sound off — tap to turn on** pill shows next to ⚙ until your first interaction.
@@ -139,7 +152,7 @@ src/
               sounds from state diffs
   controls.js Raw input: keyboard (diagonal window, hotkeys) and drag thumbstick
   sfx.js      Synthesized Web Audio sound effects (no audio files)
-  music.js    Theme song loop (Web Audio, overlapping loops)
+  music.js    Theme + dream theme: synced loops and crossfades (Web Audio)
   bot.js      Bot AI (plan simulation + scoring) and the host-side driver
   fx.js       1 s action replays (turn-based), Web Animations API on an overlay
   version.js  Version shown on the title screen (kept in sync with package.json)

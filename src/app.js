@@ -13,7 +13,7 @@ import { setupKeyboard, setupStick } from './controls.js';
 import { sfx, unlockAudio, audioUnlocked, onAudioUnlock, setSfxVolume, setSfxMuted, sfxVolume, isSfxMuted } from './sfx.js';
 import { VERSION } from './version.js';
 import { playAction } from './fx.js';
-import { startMusic, setMusicVolume, setMusicMuted, musicVolume, isMusicMuted } from './music.js';
+import { startMusic, setMusicVolume, setMusicMuted, musicVolume, isMusicMuted, musicHardDream, musicToDream, musicToMain, musicDebug } from './music.js';
 import {
   skillCooldown, healCooldownTurns,
   RULES, DIRS, COLORS, Phase, Mode, currentPlayer, playerById, isRealtime, boardSize, notReady,
@@ -61,6 +61,7 @@ const app = new StateMachine({
     menu: {
       enter: () => {
         showScreen('menu');
+        musicToMain();
         if (chatReady) placeChat('none'); // first entry runs before the chat code below is initialised
       },
       on: { CREATE: 'connecting', JOIN: 'connecting' },
@@ -89,6 +90,7 @@ const app = new StateMachine({
     lobby: {
       enter: (c) => {
         showScreen('lobby');
+        musicToMain();
         placeChat('lobby');
         // A client may receive the "playing" snapshot as its very first state.
         if (c.session.state.phase !== Phase.LOBBY) queueMicrotask(() => app.send('GAME_STARTED'));
@@ -110,6 +112,11 @@ const app = new StateMachine({
       exit: (c) => {
         c.anim?.handle.cancel();
         c.anim = null;
+        clearTimeout(hurtTimer);
+        hurtUntil = 0;
+        shownHp = null;
+        document.body.classList.remove('eliminated');
+        vignette.style.opacity = '0';
         document.body.classList.remove('in-game');
         setPanel(false);
         stopClock();
@@ -933,6 +940,55 @@ function fxLayer() {
   return layer;
 }
 
+// ------------------------------------------------------ Screen effects ---
+// Red edges when you're hurt (flash, then a steady glow by remaining health)
+// and a grey veil while you're eliminated.
+
+const HURT_LEVEL = { 3: 0, 2: 0.35, 1: 0.7, 0: 0 };
+const vignette = $('#hurt-vignette');
+let hurtUntil = 0; // while flashing, render() leaves the vignette alone
+let hurtTimer = 0;
+// Health the screen currently shows. A hit lowers it only at the moment of
+// impact (hurtFlash, from the replay), so the red edges / grey veil never
+// appear before the blow lands. Heals and new matches raise it right away.
+let shownHp = null;
+let pendingSince = 0;
+
+function hurtFlash(hp) {
+  shownHp = hp;
+  pendingSince = 0;
+  clearTimeout(hurtTimer);
+  vignette.style.transition = 'opacity 0.1s ease-out';
+  vignette.style.opacity = '1';
+  hurtUntil = performance.now() + 100;
+  hurtTimer = setTimeout(() => {
+    vignette.style.transition = 'opacity 0.8s ease-out';
+    vignette.style.opacity = String(HURT_LEVEL[hp] ?? 0);
+  }, 100);
+}
+
+/** Keep the steady effects in line with the state (called from render). */
+function syncScreenEffects(s) {
+  const me = s && app.state === 'game' ? meOf(s) : null;
+  const inMatch = Boolean(me && s.phase !== Phase.LOBBY);
+  const hp = inMatch ? (me.alive ? me.hp : 0) : null;
+  if (hp === null || shownHp === null || hp > shownHp) {
+    shownHp = hp;
+    pendingSince = 0;
+  } else if (hp < shownHp) {
+    // Damage not shown yet: wait for the impact (safety net after 1 s).
+    pendingSince ||= performance.now();
+    if (performance.now() - pendingSince > 1000) hurtFlash(hp);
+  }
+  document.body.classList.toggle('eliminated', inMatch && shownHp === 0);
+  if (performance.now() < hurtUntil) return;
+  const target = String(shownHp ? HURT_LEVEL[shownHp] ?? 0 : 0);
+  if (vignette.style.opacity !== target) {
+    vignette.style.transition = 'opacity 0.8s ease-out'; // e.g. a heal softens it
+    vignette.style.opacity = target;
+  }
+}
+
 // ------------------------------------------------------- Sound effects ---
 // Derived from the difference between two consecutive states, so every
 // player hears the same events no matter who caused them.
@@ -972,6 +1028,7 @@ function playStateSounds(prev, next) {
 
   if (next.phase === Phase.OVER && prev.phase === Phase.PLAYING && after.has(myId)) {
     setTimeout(next.winnerId === myId ? sfx.victory : sfx.defeat, delay + 450);
+    setTimeout(musicToDream, delay);
   }
 }
 
@@ -989,6 +1046,17 @@ function playCombatSounds(prev, next) {
   }
   if (died) sfx.death();
   else if (hurt) sfx.damage();
+  // Music: dip into the dream theme when *you* get hit, drift into it when you die.
+  const myId = ctx.session?.myId;
+  const meBefore = before.get(myId);
+  const meNow = next.players.find((p) => p.id === myId);
+  if (meBefore?.alive && meNow && !meNow.alive) {
+    musicToDream();
+    hurtFlash(0);
+  } else if (meBefore?.alive && meNow?.alive && meNow.hp < meBefore.hp) {
+    musicHardDream();
+    hurtFlash(meNow.hp);
+  }
   const blocked = next.lastAction?.blocked && next.lastAction.seq !== prev.lastAction?.seq;
   if (blocked) sfx.block();
   return died || hurt || Boolean(blocked);
@@ -1039,6 +1107,7 @@ function render() {
   if (!s) return;
   if (app.state === 'lobby') renderLobby(s);
   if (app.state === 'game') renderGame(s);
+  syncScreenEffects(s);
   queueMicrotask(tryPremove);
 }
 
@@ -1452,6 +1521,6 @@ function safeStorage(op, key, value) {
 }
 
 // Debugging in the console: bd.app.state, bd.ctx.session.state
-window.bd = { app, ctx, perform, resolve, sfx };
+window.bd = { app, ctx, perform, resolve, sfx, music: musicDebug };
 
 document.getElementById('version').textContent = `v${VERSION}`;
