@@ -18,7 +18,7 @@ export const RULES = Object.freeze({
   hpMax: 10,
   hpDefault: 5,
   countdownMs: 3000, // "3, 2, 1, FIGHT!" before anyone can move
-  chatMaxLength: 200, // characters per chat message
+  chatMaxLength: 50, // characters per chat message (they show as balloons in the arena)
   chatMinIntervalMs: 400, // per-player flood guard
   chatHistory: 60, // messages kept in the room (late joiners see these)
 });

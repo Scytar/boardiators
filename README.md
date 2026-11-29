@@ -50,7 +50,7 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
 | Drop through the platform | **S** / **↓** | Flick the stick down |
 | Attack | **J** | **Attack** |
 | Taunt | **K** | **Taunt** |
-| Chat | **T** (Esc closes) | 💬 |
+| Chat | **Enter** or **T** opens it. **Enter** sends; **Enter** on an empty message (or **Esc**) closes it. | 💬 |
 
 - **Dash** works on the ground and once per jump in the air (**jump-dash**); landing gives the air dash back. It has a short cooldown.
 - **Attack** swings a sword in front of you. You can't turn around mid-swing. An attack pressed during a dash or another swing fires right after it.
@@ -73,6 +73,8 @@ idle ⇄ walking ──jump──▶ jumping ──dash──▶ jump-dashing �
 ```
 
 Each state has an `enter` and an `update(f, input, dt)` that returns the next state. All movement and combat numbers (speeds, jump height, dash length, swing timing, knockback…) live in `PHYS` in the same file.
+
+**Chat:** up to 50 characters per message. During a match, each message also pops up in a speech balloon above the sender for a few seconds (longer messages stay longer).
 
 ## Lobby
 
@@ -109,6 +111,12 @@ All fades use an ease-in-out curve, and a new one starts from wherever the fader
 
 **Audio settings (⚙):** the gear button is on every screen (top-right on the menus, next to ☰ in game). It opens a panel with a volume slider and a mute button for **Music** and for **Effects**. They start at 20% the first time and are remembered in this browser, like your name.
 
+## Releasing a new version
+
+Change the version in **three places**: `package.json`, `src/version.js`, and every `?v=` in `index.html`. That last one is the import map plus the stylesheet link, so a find-and-replace of the old number works. `npm test` fails if they don't match, or if a file in `src/` is missing from the import map.
+
+Why: browsers (Brave especially) and GitHub Pages cache files for a while. Without the `?v=` the browser could load the new page with some old scripts, and the game crashes. Players on different versions also can't join each other: the joining player gets a "reload the page" message instead of a broken room.
+
 ## Architecture
 
 ```
@@ -124,6 +132,7 @@ src/
   fsm.js          Small finite state machine (app screens)
   session.js      Protocol: authoritative host ↔ clients (+ the fast arena stream)
   net.js          Transport: PeerJS/WebRTC (p2p) or BroadcastChannel (local)
+  net-config.js   STUN/TURN servers for internet play
   app.js          App state machine, lobby, game loop, HUD, chat, sounds, screen effects
   sfx.js          Synthesized Web Audio sound effects
   music.js        Theme + dream theme: synced loops and crossfades
@@ -148,5 +157,6 @@ The host is the referee: it checks every active sword swing against every body. 
 - Players are trusted with their own movement (a modified client could teleport). That's fine among friends. The host still decides every hit and all health.
 - Hits are judged where the host sees the fighters, so with a high ping a swing that looked close may miss (or the other way round).
 - Browsers slow down background tabs. If the **host's** tab is in the background, the game runs choppily for everyone.
-- About 10–20% of connections on strict networks need a TURN relay (`config.iceServers` in PeerJS).
+- **Playing across different networks:** two browsers first try to connect directly (STUN). Many home routers, mobile networks and offices block that, so the game falls back to a free **TURN relay**, the [Open Relay Project](https://metered.ca/tools/openrelay/) (20 GB/month shared by everyone using it). If joining still says it can't connect, make a free Metered account and paste your credentials URL into `TURN_CREDENTIALS_URL` in `src/net-config.js`. The browser console (`[net] …` lines) shows how the connection is going.
+- **Brave:** with *Fingerprinting protection* on, Brave limits WebRTC to TCP. The relay's TCP ports still work, but connecting can be slower.
 - The free public PeerJS server is fine for prototyping. Run your own (`npx peerjs --port 9000`) for production.

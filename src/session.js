@@ -20,6 +20,7 @@
 
 import { createGame, reduce, RULES } from './game.js';
 import { createHostTransport, createClientTransport } from './net.js';
+import { VERSION } from './version.js';
 
 const HOST_ID = 'host';
 const isBot = (id) => typeof id === 'string' && id.startsWith('bot-');
@@ -64,7 +65,7 @@ export async function hostSession({ code, name, mode }) {
       transport.kick(peerId);
       return;
     }
-    transport.send(peerId, { t: 'welcome', playerId: peerId });
+    transport.send(peerId, { t: 'welcome', playerId: peerId, version: VERSION });
   };
 
   transport.onMessage = (peerId, msg) => {
@@ -134,6 +135,13 @@ export async function joinSession({ code, name, mode }) {
     transport.onMessage = (msg) => {
       switch (msg?.t) {
         case 'welcome':
+          if (msg.version !== VERSION) {
+            // Different game versions can't play together (rules and messages differ).
+            clearTimeout(timer);
+            transport.close();
+            reject(new Error(`The host is on ${msg.version ? `v${msg.version}` : 'an older version'} and you're on v${VERSION}. Both of you: reload the page (Ctrl+F5 / Cmd+Shift+R) to get the latest version.`));
+            return;
+          }
           session.myId = msg.playerId;
           transport.send({ t: 'action', action: { type: 'join', name } });
           ping();

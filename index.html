@@ -5,7 +5,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#16151b" />
     <title>Boardiators</title>
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=0.13.2" />
+    <!-- Cache busting: every file is loaded as "file?v=VERSION", so after an update the
+         browser can never mix new and old files. Keep VERSION in sync with src/version.js
+         (npm test checks it, and that every file in src/ is listed). -->
+    <script type="importmap">
+      {
+        "imports": {
+          "./src/app.js": "./src/app.js?v=0.13.2",
+          "./src/fsm.js": "./src/fsm.js?v=0.13.2",
+          "./src/game.js": "./src/game.js?v=0.13.2",
+          "./src/music.js": "./src/music.js?v=0.13.2",
+          "./src/net.js": "./src/net.js?v=0.13.2",
+          "./src/net-config.js": "./src/net-config.js?v=0.13.2",
+          "./src/session.js": "./src/session.js?v=0.13.2",
+          "./src/sfx.js": "./src/sfx.js?v=0.13.2",
+          "./src/version.js": "./src/version.js?v=0.13.2",
+          "./src/arena/bot.js": "./src/arena/bot.js?v=0.13.2",
+          "./src/arena/input.js": "./src/arena/input.js?v=0.13.2",
+          "./src/arena/match.js": "./src/arena/match.js?v=0.13.2",
+          "./src/arena/render.js": "./src/arena/render.js?v=0.13.2",
+          "./src/arena/sim.js": "./src/arena/sim.js?v=0.13.2"
+        }
+      }
+    </script>
   </head>
   <body>
     <main id="app">
@@ -116,7 +139,7 @@
               <li><kbd>S</kbd> / <kbd>↓</kbd>: drop down through the platform.</li>
               <li><kbd>J</kbd>: attack · <kbd>K</kbd>: taunt · <kbd>L</kbd> / <kbd>Shift</kbd>: dash.</li>
               <li>Touch: drag on the left for the thumbstick (flick up to jump, down to drop, double flick to dash), buttons on the right.</li>
-              <li><kbd>T</kbd>: open the chat. <kbd>Esc</kbd> closes it.</li>
+              <li><kbd>Enter</kbd> or <kbd>T</kbd>: open the chat. <kbd>Enter</kbd> sends; <kbd>Enter</kbd> on an empty message (or <kbd>Esc</kbd>) closes it.</li>
             </ul>
           </details>
           <div class="row">
@@ -160,7 +183,7 @@
       </div>
       <ol id="chat-log" class="chat-log" aria-live="polite"></ol>
       <form id="chat-form" class="chat-form" autocomplete="off">
-        <input id="chat-input" maxlength="200" placeholder="Say something…" aria-label="Chat message" enterkeyhint="send" />
+        <input id="chat-input" maxlength="50" placeholder="Say something…" aria-label="Chat message" enterkeyhint="send" />
         <button class="primary small" aria-label="Send">Send</button>
       </form>
     </section>
@@ -191,6 +214,6 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-    <script type="module" src="src/app.js"></script>
+    <script type="module">import "./src/app.js";</script>
   </body>
 </html>

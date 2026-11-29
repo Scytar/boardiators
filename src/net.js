@@ -11,11 +11,62 @@
 //                     send(id, msg), broadcast(msg), kick(id), close() }
 // Client transport: { onMessage(msg), onClose(reason), send(msg), close() }
 
+import { STUN_URLS, OPEN_RELAY, TURN_CREDENTIALS_URL } from './net-config.js';
+
 const ID_PREFIX = 'boardiators-v1-'; // namespaces our room ids on the shared PeerJS server
 const PEERJS_URL = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
 const noop = () => {};
 
 const randomId = () => Math.random().toString(36).slice(2, 10);
+
+// ------------------------------------------------------ ICE (STUN/TURN) ---
+
+/**
+ * TURN credentials from a shared secret (the "TURN REST API" scheme coturn
+ * uses): username = "<expiry unix time>:<name>", password = base64(HMAC-SHA1(secret, username)).
+ */
+async function staticAuthCredentials({ secret }, name = 'boardiators') {
+  const username = `${Math.floor(Date.now() / 1000) + 24 * 3600}:${name}`;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(username));
+  return { username, credential: btoa(String.fromCharCode(...new Uint8Array(sig))) };
+}
+
+let iceLoading = null;
+/** iceServers for RTCPeerConnection: STUN + a TURN relay for networks that block direct connections. */
+export function iceServers() {
+  iceLoading ??= (async () => {
+    const stun = { urls: STUN_URLS };
+    try {
+      if (TURN_CREDENTIALS_URL) {
+        const res = await fetch(TURN_CREDENTIALS_URL);
+        if (res.ok) return [stun, ...(await res.json())];
+      }
+      const { username, credential } = await staticAuthCredentials(OPEN_RELAY);
+      const h = OPEN_RELAY.host;
+      return [
+        stun,
+        {
+          urls: [`turn:${h}:80`, `turn:${h}:80?transport=tcp`, `turn:${h}:443`, `turns:${h}:443?transport=tcp`],
+          username,
+          credential,
+        },
+      ];
+    } catch (err) {
+      console.warn('[net] TURN relay unavailable, direct connections only:', err);
+      return [stun];
+    }
+  })();
+  return iceLoading;
+}
+
+/** Console diagnostics: how the WebRTC connection is doing (helps with "timed out"). */
+function watchIce(conn, label) {
+  const pc = conn.peerConnection;
+  if (!pc) return;
+  pc.addEventListener('iceconnectionstatechange', () => console.info(`[net] ${label}: ICE ${pc.iceConnectionState}`));
+  pc.addEventListener('icecandidateerror', (e) => console.info(`[net] ${label}: candidate error ${e.errorCode} ${e.errorText} (${e.url})`));
+}
 
 // ---------------------------------------------------------------- PeerJS ---
 
@@ -36,8 +87,8 @@ function loadPeerJs() {
 }
 
 async function hostP2P(code) {
-  const Peer = await loadPeerJs();
-  const peer = new Peer(ID_PREFIX + code);
+  const [Peer, ice] = await Promise.all([loadPeerJs(), iceServers()]);
+  const peer = new Peer(ID_PREFIX + code, { config: { iceServers: ice } });
   const conns = new Map();
   const t = { onPeerJoin: noop, onPeerLeave: noop, onMessage: noop };
 
@@ -49,7 +100,10 @@ async function hostP2P(code) {
   });
 
   peer.on('connection', (conn) => {
+    console.info(`[net] ${conn.peer} is connecting…`);
+    setTimeout(() => watchIce(conn, conn.peer));
     conn.on('open', () => {
+      console.info(`[net] ${conn.peer} connected`);
       conns.set(conn.peer, conn);
       t.onPeerJoin(conn.peer);
     });
@@ -74,19 +128,29 @@ async function hostP2P(code) {
 }
 
 async function joinP2P(code) {
-  const Peer = await loadPeerJs();
-  const peer = new Peer();
+  const [Peer, ice] = await Promise.all([loadPeerJs(), iceServers()]);
+  const peer = new Peer({ config: { iceServers: ice } });
   const t = { onMessage: noop, onClose: noop };
 
   const conn = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Timed out connecting to room')), 15000);
+    let c = null;
+    const timer = setTimeout(() => {
+      const state = c?.peerConnection?.iceConnectionState;
+      console.warn(`[net] timed out; ICE state: ${state ?? 'not started'}`);
+      reject(new Error(state && state !== 'new'
+        ? 'Found the room, but could not connect to the host (a firewall or router is blocking it, and the relay server did not help). Try again, or try another network.'
+        : 'Timed out connecting to room'));
+    }, 20000);
     peer.on('error', (err) => {
       clearTimeout(timer);
       reject(new Error(err.type === 'peer-unavailable' ? 'Room not found' : `Network error: ${err.type}`));
     });
     peer.on('open', () => {
-      const c = peer.connect(ID_PREFIX + code, { reliable: true });
+      c = peer.connect(ID_PREFIX + code, { reliable: true });
+      console.info('[net] room found, connecting to the host…');
+      setTimeout(() => watchIce(c, 'host'));
       c.on('open', () => {
+        console.info('[net] connected to the host');
         clearTimeout(timer);
         resolve(c);
       });

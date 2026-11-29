@@ -296,9 +296,9 @@ function emptyChatLine() {
 $('#chat-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = chatInput.value.trim();
-  if (!text) return;
-  dispatch({ type: 'chat', text });
   chatInput.value = '';
+  if (text) dispatch({ type: 'chat', text });
+  else if (chatWhere === 'game') setChatOpen(false); // Enter on an empty message closes the chat
 });
 chatBtn.addEventListener('click', () => setChatOpen(!ctx.chat.open));
 $('#chat-close').addEventListener('click', () => setChatOpen(false));
@@ -314,7 +314,7 @@ addEventListener('keydown', (e) => {
   if (chatWhere !== 'game' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   const el = document.activeElement;
   if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') || audioDialog.open) return;
-  if (e.key.toLowerCase() === 't') {
+  if (e.key.toLowerCase() === 't' || e.key === 'Enter') {
     e.preventDefault(); // don't type the "t" into the box
     setChatOpen(true);
   }
@@ -578,12 +578,24 @@ function tickArena(draw) {
   for (const v of view) {
     const p = playerById(s, v.id);
     if (!p?.alive) continue;
-    fighters.push({ f: v.f, player: { ...p, maxHp }, me: v.id === myId });
+    fighters.push({ f: v.f, player: { ...p, maxHp }, me: v.id === myId, say: balloonFor(s, p.id) });
     actionSounds(v.id, v.f);
   }
   renderer.draw({ fighters, follow: m.me() });
   updateCountdown(s);
   if (s.phase === Phase.OVER && ctx.overAt && performance.now() - ctx.overAt > 900 && $('#over').hidden) render();
+}
+
+/** Chat balloon: the player's latest message, shown for a few seconds (longer for longer ones). */
+function balloonFor(s, id) {
+  const t = now();
+  for (let i = s.chat.length - 1; i >= 0; i--) {
+    const m = s.chat[i];
+    const age = t - m.at;
+    if (age > 8000) break; // older ones are all gone
+    if (m.by === id) return age < 2500 + m.text.length * 60 ? m.text : null;
+  }
+  return null;
 }
 
 /** A sound when a fighter starts jumping, dashing, swinging or taunting. */

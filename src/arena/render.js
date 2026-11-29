@@ -113,7 +113,53 @@ export function createRenderer(canvas) {
     g.fillText(str, x, y);
   }
 
-  function drawFighter({ f, player, me }, time) {
+  /** Speech balloon whose bottom tip points at (x, bottom). Balloon 40% opaque, text fully opaque. */
+  function drawBalloon(msg, x, bottom) {
+    const size = 15;
+    const pad = 8;
+    const maxW = 220;
+    g.font = `600 ${size}px system-ui, sans-serif`;
+    // Word wrap (long words get cut into pieces)
+    const lines = [];
+    let line = '';
+    for (const word of msg.split(' ')) {
+      let w = word;
+      while (g.measureText(w).width > maxW) {
+        let n = w.length - 1;
+        while (n > 1 && g.measureText(w.slice(0, n)).width > maxW) n--;
+        if (line) lines.push(line);
+        lines.push(w.slice(0, n));
+        line = '';
+        w = w.slice(n);
+      }
+      const test = line ? `${line} ${w}` : w;
+      if (g.measureText(test).width > maxW && line) {
+        lines.push(line);
+        line = w;
+      } else line = test;
+    }
+    if (line) lines.push(line);
+    const lh = size * 1.25;
+    const w = Math.min(maxW, Math.max(...lines.map((l) => g.measureText(l).width))) + pad * 2;
+    const h = lines.length * lh + pad * 2 - (lh - size);
+    const tail = 8;
+    const bx = Math.min(WORLD.width - w - 4, Math.max(4, x - w / 2));
+    const by = bottom - tail - h;
+    g.save();
+    g.globalAlpha = 0.4;
+    g.fillStyle = '#f4efe6';
+    g.beginPath();
+    g.roundRect(bx, by, w, h, 10);
+    const tx = Math.min(bx + w - 14, Math.max(bx + 14, x));
+    g.moveTo(tx - 7, by + h);
+    g.lineTo(tx, by + h + tail);
+    g.lineTo(tx + 7, by + h);
+    g.fill();
+    g.restore();
+    lines.forEach((l, i) => text(l, bx + w / 2, by + pad + size / 2 + i * lh, size, '#fff', 600));
+  }
+
+  function drawFighter({ f, player, me, say }, time) {
     const w = PHYS.width;
     const h = PHYS.height;
     const x = f.x - w / 2;
@@ -166,6 +212,7 @@ export function createRenderer(canvas) {
       g.fillStyle = i < player.hp ? '#e5484d' : 'rgba(255,255,255,0.2)';
       g.fillRect(f.x - total / 2 + i * (pip + gap), y - 16, pip, pip);
     }
+    if (say) drawBalloon(say, f.x, y - (me ? 60 : 44));
     if (me) {
       g.fillStyle = '#fff';
       g.beginPath();
