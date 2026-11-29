@@ -1,0 +1,94 @@
+// Gladiator sprite sheet: one row per animation, 96x64 frames, feet at the
+// bottom centre (48, 63). Frames are wide so the sword thrust fits. Art faces right; the renderer mirrors it for left.
+//
+//   assets/sprites/gladiator.png       the sprites
+//   assets/sprites/gladiator-tint.png  same layout; white-ish where the art takes
+//                                      the player's colour (the helmet plume)
+//
+// Each player's colour gets its own pre-tinted copy of the sheet (made once,
+// cached), so drawing a frame is a single drawImage.
+
+import { PHYS } from './sim.js';
+import { VERSION } from '../version.js';
+
+export const FRAME_W = 96;
+export const FRAME_H = 64;
+export const ANCHOR = { x: 48, y: 63 };
+export const SCALE = 1.4; // world px per sprite px (≈ the 84 px hitbox, helmet to feet)
+
+const A = PHYS.attackTime;
+// row, per-frame durations (s), loop?
+export const ANIMS = {
+  idle: { row: 0, durs: [0.22, 0.22, 0.22, 0.22], loop: true },
+  walking: { row: 1, durs: Array(8).fill(0.085), loop: true },
+  dashing: { row: 2, durs: [0.05, 0.05, 0.06], loop: false },
+  'jump-up': { row: 3, durs: [0.1, 0.1], loop: false },
+  'jump-fall': { row: 4, durs: [0.1, 0.1], loop: true },
+  'jump-dashing': { row: 5, durs: [0.05, 0.05, 0.06], loop: false },
+  // frames 2–3 cover PHYS.attackActive (0.07–0.17 s): the thrust lands while the hit counts
+  attacking: { row: 6, durs: [0.035, 0.035, 0.05, 0.05, 0.07, A - 0.24], loop: false },
+  taunting: { row: 7, durs: [0.12, 0.16, 0.18, 0.18, 0.18, 0.18], loop: false },
+  'hit-recovery': { row: 8, durs: [0.12, 0.14, 0.12], loop: false },
+};
+
+/** Which animation and frame to show for a fighter. */
+export function pickFrame(f, time) {
+  let name = f.state;
+  if (name === 'jumping') name = f.vy < 0 ? 'jump-up' : 'jump-fall';
+  const a = ANIMS[name] ?? ANIMS.idle;
+  const total = a.durs.reduce((s, d) => s + d, 0);
+  // looping animations run on the wall clock so they keep moving; the rest on time-in-state
+  let t = a.loop ? (time / 1000) % total : Math.min(f.t ?? 0, total - 1e-6);
+  if (name === 'jump-fall') t = (time / 1000) % total;
+  let i = 0;
+  while (i < a.durs.length - 1 && t >= a.durs[i]) t -= a.durs[i++];
+  return { row: a.row, col: i };
+}
+
+const load = (src) =>
+  new Promise((ok, fail) => {
+    const img = new Image();
+    img.onload = () => ok(img);
+    img.onerror = fail;
+    img.src = src;
+  });
+
+/** Loads the sheet; resolves to { frameFor(color) → canvas } or null if it can't load. */
+export async function loadSprites(base = './assets/sprites/gladiator') {
+  try {
+    const [sheet, tint] = await Promise.all([load(`${base}.png?v=${VERSION}`), load(`${base}-tint.png?v=${VERSION}`)]);
+    const cache = new Map();
+    return {
+      /** The sheet with the plume in `color` (any CSS colour). */
+      sheetFor(color) {
+        let c = cache.get(color);
+        if (c) return c;
+        const w = sheet.width;
+        const h = sheet.height;
+        // tint layer = mask brightness × colour, clipped to the mask
+        const t = document.createElement('canvas');
+        t.width = w;
+        t.height = h;
+        const tg = t.getContext('2d');
+        tg.drawImage(tint, 0, 0);
+        tg.globalCompositeOperation = 'multiply';
+        tg.fillStyle = color;
+        tg.fillRect(0, 0, w, h);
+        tg.globalCompositeOperation = 'destination-in';
+        tg.drawImage(tint, 0, 0);
+        // sheet + tint layer on top
+        c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const g = c.getContext('2d');
+        g.drawImage(sheet, 0, 0);
+        g.drawImage(t, 0, 0);
+        cache.set(color, c);
+        return c;
+      },
+    };
+  } catch (err) {
+    console.warn('[sprites] could not load, using boxes', err);
+    return null;
+  }
+}

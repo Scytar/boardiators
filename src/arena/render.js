@@ -1,5 +1,6 @@
-// Canvas renderer for the arena. Placeholder art for now: every fighter is a
-// box in its player's colour with its current state written on it.
+// Canvas renderer for the arena. Fighters are drawn with the gladiator sprite
+// sheet (sprites.js), plume in the player's colour. Until the sheet loads, or
+// if it can't, they fall back to boxes with their state written on them.
 //
 //   const r = createRenderer(canvas);
 //   r.draw({ fighters: [{ f, player, me }], time })
@@ -10,6 +11,7 @@
 // world's edges) — nothing else needs to change.
 
 import { WORLD, PLATFORMS, PHYS, attackBox } from './sim.js';
+import { loadSprites, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
 
 export class Camera {
   constructor(mode = 'fit') {
@@ -60,6 +62,8 @@ export function createRenderer(canvas) {
   const camera = new Camera('fit');
   let viewW = 0;
   let viewH = 0;
+  let sprites = null;
+  loadSprites().then((s) => (sprites = s));
 
   function resize() {
     const dpr = Math.min(2, devicePixelRatio || 1);
@@ -172,6 +176,32 @@ export function createRenderer(canvas) {
     g.ellipse(f.x, f.y + 2, w * 0.6, 6, 0, 0, Math.PI * 2);
     g.fill();
 
+    if (sprites) drawSprite(f, player, me, blink, time);
+    else drawBox(f, player, me, blink, x, y, w, h);
+    drawOverhead({ f, player, me, say }, y);
+  }
+
+  function drawSprite(f, player, me, blink, time) {
+    const { row, col } = pickFrame(f, time);
+    const sheet = sprites.sheetFor(player.color);
+    g.save();
+    g.imageSmoothingEnabled = false;
+    g.globalAlpha = blink ? 0.4 : 1;
+    g.translate(Math.round(f.x), Math.round(f.y));
+    g.scale(f.facing < 0 ? -SCALE : SCALE, SCALE);
+    // a white outline marks your own fighter
+    if (me) g.filter = 'drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff)';
+    g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H);
+    if (f.state === 'hit-recovery' && f.t < 0.1) {
+      g.filter = 'none';
+      g.globalCompositeOperation = 'lighter';
+      g.globalAlpha = 0.6;
+      g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H);
+    }
+    g.restore();
+  }
+
+  function drawBox(f, player, me, blink, x, y, w, h) {
     g.save();
     g.globalAlpha = blink ? 0.35 : 1;
     // Squash & stretch hints so states read at a glance
@@ -201,8 +231,11 @@ export function createRenderer(canvas) {
       g.fillRect(sw.x, sw.y, sw.w, sw.h);
     }
 
-    // State label on the box, name + health above
     text(STATE_LABEL[f.state] ?? f.state, f.x, y + h / 2 + 8, 13);
+  }
+
+  // Name, health pips, chat balloon and the "you" marker
+  function drawOverhead({ f, player, me, say }, y) {
     text(player.name, f.x, y - 30, 16, player.color);
     const n = player.maxHp;
     const pip = 9;

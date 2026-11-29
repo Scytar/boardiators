@@ -44,7 +44,7 @@ export const PHYS = Object.freeze({
   dropTime: 0.22, // after pressing down on the platform, ignore it this long
   attackTime: 0.34, // whole swing
   attackActive: [0.07, 0.17], // the window when it can hit
-  attackReach: 84,
+  attackReach: 60,
   attackLunge: 140, // small forward step when swinging on the ground
   tauntTime: 1.0,
   hitRecovery: 0.38, // stunned, no control

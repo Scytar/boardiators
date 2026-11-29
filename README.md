@@ -61,7 +61,7 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
 
 ## Fighter states
 
-Every fighter runs its own state machine (`STATES` in `src/arena/sim.js`). The state's name is shown on the box:
+Every fighter runs its own state machine (`STATES` in `src/arena/sim.js`), and each state has its own animation (see Sprites below):
 
 ```
 idle ⇄ walking ──jump──▶ jumping ──dash──▶ jump-dashing ──▶ jumping
@@ -75,6 +75,26 @@ idle ⇄ walking ──jump──▶ jumping ──dash──▶ jump-dashing �
 Each state has an `enter` and an `update(f, input, dt)` that returns the next state. All movement and combat numbers (speeds, jump height, dash length, swing timing, knockback…) live in `PHYS` in the same file.
 
 **Chat:** up to 50 characters per message. During a match, each message also pops up in a speech balloon above the sender for a few seconds (longer messages stay longer).
+
+## Sprites
+
+Fighters are drawn from `assets/sprites/gladiator.png`. The sheet has one row per animation, and each frame is **96×64 px**. The feet sit at the bottom centre (48, 63) and the art faces right; the game mirrors it for left. In game every sprite pixel is drawn 1.4 world px wide (`SCALE` in `src/arena/sprites.js`), so the gladiator stands about as tall as the 48×84 hitbox.
+
+| Row | Animation | Frames |
+|---|---|---|
+| 0 | idle | 4 |
+| 1 | walking | 8 |
+| 2 | dashing | 3 |
+| 3 | jump-up (rising) | 2 |
+| 4 | jump-fall | 2 |
+| 5 | jump-dashing | 3 |
+| 6 | attacking: wind-up, thrust (frames 2–3 are when the hit counts), recover | 6 |
+| 7 | taunting | 6 |
+| 8 | hit-recovery | 3 |
+
+Frame timings live in `ANIMS` in `src/arena/sprites.js`.
+
+`gladiator-tint.png` has the same layout. Wherever it isn't transparent (the helmet plume), the art is recoloured with the player's colour, and the mask's brightness gives the shading. To replace the art, keep the same grid, or edit `ANIMS` to match yours. If the sheet fails to load, fighters fall back to coloured boxes with their state written on them.
 
 ## Lobby
 
