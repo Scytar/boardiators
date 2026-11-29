@@ -37,11 +37,20 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   mem.x = adx > reach * 0.75 ? dir : 0;
   mem.down = false;
 
-  const plat = PLATFORMS[0];
-  const underPlatform = me.x > plat.x - 20 && me.x < plat.x + plat.w + 20;
-  if (dy < -120 && me.grounded && underPlatform) {
-    out.jump = true; // target is up on the platform
-    mem.hold = 0.35;
+  const step = dy < -120 && me.grounded ? stepUp(me, target) : null;
+  mem.step = dy < -120 ? (step ?? (me.grounded ? null : mem.step)) : null;
+  if (step) {
+    // Target is higher up: get under the right platform, then jump onto it.
+    const under = me.x > step.x + 10 && me.x < step.x + step.w - 10;
+    if (under) {
+      out.jump = true;
+      mem.hold = 0.35;
+      mem.x = 0;
+    } else mem.x = Math.sign(step.x + step.w / 2 - me.x);
+  } else if (mem.step && !me.grounded) {
+    // In the air on the way up: stay over the platform being climbed onto.
+    const p = mem.step;
+    mem.x = me.x < p.x + 30 ? 1 : me.x > p.x + p.w - 30 ? -1 : 0;
   } else if (dy > 120 && me.platform >= 0) {
     mem.down = true; // target is below: drop through
   } else if (dy < -40 && adx < reach && me.grounded && rand() < 0.5) {
@@ -73,6 +82,22 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   }
 
   return { ...out, x: mem.x, down: mem.down, jumpHeld: mem.hold > 0 };
+}
+
+const JUMP_REACH = (PHYS.jumpSpeed ** 2) / (2 * PHYS.gravity) - 20; // how high a full jump gets you
+
+/** The platform to jump onto next to climb towards the target (one within a jump's height above me). */
+function stepUp(me, target) {
+  let best = null;
+  let bestD = Infinity;
+  for (const p of PLATFORMS) {
+    const rise = me.y - p.y;
+    if (rise < 40 || rise > JUMP_REACH) continue;
+    // prefer the one nearest the target, horizontally
+    const d = Math.max(0, p.x - target.x, target.x - (p.x + p.w)) + Math.abs(p.x + p.w / 2 - me.x) * 0.25;
+    if (d < bestD) [best, bestD] = [p, d];
+  }
+  return best;
 }
 
 function nearest(me, others) {

@@ -143,12 +143,16 @@ function applyFades(now) {
   }
 }
 
-/** You got hit: quick dip into the dream version and back. */
-export function musicHardDream() {
-  if (restingMix === 1) return; // already dreaming (dead / match over): stay there
-  planFades([
+/**
+ * You got hit: quick dip into the dream version. It stays there for `hold`
+ * seconds and fades back, or stays for good with hold = Infinity (low health;
+ * musicToMain / musicToDream end it).
+ */
+export function musicHardDream(hold = HARD_HOLD) {
+  if (restingMix === 1) return; // already dreaming (dead / match over / low health): stay there
+  planFades(hold === Infinity ? [{ to: 1, dur: HARD_IN }] : [
     { to: 1, dur: HARD_IN },
-    { to: 0, dur: HARD_OUT, hold: HARD_HOLD },
+    { to: 0, dur: HARD_OUT, hold },
   ]);
 }
 /** Drift into the dream version and stay there. */

@@ -2,7 +2,7 @@
 
 *Board + gladiators.* A peer-to-peer 2D arena fighter for the browser: up to 4 gladiators, side view, platforms, last one standing wins. There is no backend and no build step.
 
-> v0.13 turned the original turn-based board game into a real-time side-scrolling platformer brawler (think Hollow Knight / Grand Chase PvP). The art is placeholder for now: every fighter is a coloured box with its current state written on it. Sprites come later.
+> v0.13 turned the original turn-based board game into a real-time side-scrolling platformer brawler (think Hollow Knight / Grand Chase PvP). v0.14 added the gladiator sprites, and v0.16 the Colosseum map.
 
 ## Run it
 
@@ -35,7 +35,8 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
 
 ## How a match works
 
-- Everyone starts on the arena floor. The room is a flat rectangle with one long platform you can jump up through, stand on, and drop down from.
+- Everyone starts on the sand. The map is a Colosseum archway, walled in by its two pillars, with three one-way platforms: two low ones (left and right) and a high one in the middle. The high one is out of jump reach from the floor, so you climb to it from a low one. You can jump up through any platform, stand on it, and drop down from it.
+- The map lives in `WORLD` / `PLATFORMS` (`src/arena/sim.js`, the physics) and `src/arena/colosseum.js` (the art, painted once into an offscreen canvas; the torches flicker live).
 - Each fighter has **5 health** by default (the host can set 1–10 in the lobby). A sword hit takes 1, knocks you back, stuns you briefly (**hit-recovery**), and then you blink for a moment of mercy during which you can't be hit again.
 - At 0 health you're eliminated and watch the rest of the fight. The last gladiator standing wins.
 - A 3-second countdown runs before anyone can move.
@@ -104,7 +105,7 @@ Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 
 ## Bots
 
-Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They go after the nearest gladiator, jump up to the platform or drop down from it to reach them, swing when in reach, dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
+Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They go after the nearest gladiator, climb platform to platform (low one first, then the high one) or drop down to reach them, swing when in reach, dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
 
 ## Audio and screen effects
 
@@ -116,14 +117,25 @@ Bots run in the host's browser and play through exactly the same physics as ever
 
 | When | Transition |
 | --- | --- |
-| You take damage | **Hard**: 0.3 s to dream, hold 1 s, 1 s back to main |
+| You take damage, health left > 45% | **Hard**: 0.3 s to dream, hold 1 s, 1 s back to main |
+| You take damage, health left ≤ 45% | **Hard**, but holds 3 s |
+| You take damage, health left ≤ 20% | **Hard** in, then stays in the dream theme while you're that low |
 | You're eliminated | **Smooth**: 2 s to dream, stays there |
 | The match ends | **Smooth**: 2 s to dream, stays there |
 | Back to the title or room screen | **Smooth**: 2 s back to main |
 
 All fades use an ease-in-out curve, and a new one starts from wherever the fader currently is. A hard dip is skipped while you're already in the dream theme (eliminated, or match over).
 
-**Screen effects:** when you take damage, red edges flash in over 0.1 s and fade in from the borders, about 10% of the screen's smaller side. They then settle to a glow that shows how low you are: 35% at 2 health, 70% at 1, none otherwise. When you die they flash and clear, and the whole screen gets a 50% grayscale filter while you're eliminated.
+**Screen effects:** these cover only the arena itself, not the rest of the browser window. When you take damage, red edges flash in over 0.1 s, then settle to a glow based on the share of health you have left:
+
+| Health left | Red edges | Hit sound |
+| --- | --- | --- |
+| > 70% | none | normal |
+| ≤ 70% | 30% | a bit heavier |
+| ≤ 45% | 60% | heavier, with a low thump |
+| ≤ 20% | pulsing between 80% and 100% | heaviest, with a heartbeat |
+
+When you die the edges flash and clear, and the arena turns 50% grey while you're eliminated. The tiers are `HURT_TIERS` in `src/app.js`.
 
 **Sounds** play for joining a room, players coming and going, the countdown and the start, jumping, dashing, swinging, taunting, hits, deaths, and victory or defeat. They're all synthesized, so there are no sound files.
 

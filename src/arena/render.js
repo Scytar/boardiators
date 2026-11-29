@@ -11,6 +11,7 @@
 // world's edges) — nothing else needs to change.
 
 import { WORLD, PLATFORMS, PHYS, attackBox } from './sim.js';
+import { paintColosseum } from './colosseum.js';
 import { loadSprites, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
 
 export class Camera {
@@ -79,30 +80,42 @@ export function createRenderer(canvas) {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  function drawWorld() {
-    // Sky / back wall
-    const sky = g.createLinearGradient(0, 0, 0, WORLD.height);
-    sky.addColorStop(0, '#2a2433');
-    sky.addColorStop(1, '#4a3a33');
-    g.fillStyle = sky;
-    g.fillRect(0, 0, WORLD.width, WORLD.height);
-    // Arena wall stripes
-    g.fillStyle = 'rgba(255,255,255,0.03)';
-    for (let x = 0; x < WORLD.width; x += 160) g.fillRect(x, 0, 80, WORLD.floorY);
-    // Floor (sand)
-    g.fillStyle = '#b8935a';
-    g.fillRect(0, WORLD.floorY, WORLD.width, WORLD.height - WORLD.floorY);
-    g.fillStyle = '#d9b87a';
-    g.fillRect(0, WORLD.floorY, WORLD.width, 6);
-    // Platforms (stone)
-    for (const p of PLATFORMS) {
-      g.fillStyle = '#6d6a72';
-      g.fillRect(p.x, p.y, p.w, p.h);
-      g.fillStyle = '#a19da8';
-      g.fillRect(p.x, p.y, p.w, 4);
-      g.fillStyle = 'rgba(0,0,0,0.25)';
-      g.fillRect(p.x, p.y + p.h, p.w, 6);
-    }
+  // The static part of the map is painted once into an offscreen canvas.
+  let worldCache = null;
+  function drawWorld(time) {
+    if (!worldCache) worldCache = paintColosseum(2);
+    g.drawImage(worldCache, 0, 0, WORLD.width, WORLD.height);
+    drawTorch(WORLD.left + 4, 380, time, 1);
+    drawTorch(WORLD.right - 4, 380, time, -1);
+  }
+
+  /** A wall torch on a pillar's inner face, flickering. side: 1 = flame to the right of the wall. */
+  function drawTorch(x, y, time, side) {
+    const t = time / 1000;
+    const flick = 0.85 + 0.15 * Math.sin(t * 13 + side) * Math.sin(t * 7.3 + x);
+    // glow
+    const glow = g.createRadialGradient(x + side * 14, y - 14, 4, x + side * 14, y - 14, 120 * flick);
+    glow.addColorStop(0, 'rgba(255,170,70,0.35)');
+    glow.addColorStop(1, 'rgba(255,140,50,0)');
+    g.fillStyle = glow;
+    g.fillRect(x + side * 14 - 130, y - 144, 260, 260);
+    // bracket + cup
+    g.fillStyle = '#2b2018';
+    g.fillRect(side > 0 ? x : x - 14, y - 2, 14, 5);
+    g.fillRect(x + side * 10 - 6, y - 10, 12, 10);
+    // flame
+    const fx = x + side * 10;
+    const h = 22 * flick;
+    g.fillStyle = '#ff8a2a';
+    g.beginPath();
+    g.moveTo(fx - 6, y - 9);
+    g.quadraticCurveTo(fx - 7, y - 9 - h * 0.6, fx + Math.sin(t * 9) * 2, y - 9 - h);
+    g.quadraticCurveTo(fx + 7, y - 9 - h * 0.6, fx + 6, y - 9);
+    g.fill();
+    g.fillStyle = '#ffe08a';
+    g.beginPath();
+    g.ellipse(fx, y - 13, 3, 6 * flick, 0, 0, Math.PI * 2);
+    g.fill();
   }
 
   function text(str, x, y, size, color = '#fff', weight = 700) {
@@ -258,6 +271,14 @@ export function createRenderer(canvas) {
 
   return {
     camera,
+    /** Where the world is drawn on the canvas (CSS px), clipped to the canvas. */
+    worldRect() {
+      const x0 = Math.max(0, viewW / 2 - camera.cx * camera.zoom);
+      const y0 = Math.max(0, viewH / 2 - camera.cy * camera.zoom);
+      const x1 = Math.min(viewW, viewW / 2 + (WORLD.width - camera.cx) * camera.zoom);
+      const y1 = Math.min(viewH, viewH / 2 + (WORLD.height - camera.cy) * camera.zoom);
+      return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
+    },
     draw({ fighters, time = performance.now(), follow = null }) {
       resize();
       camera.update(viewW, viewH, follow);
@@ -265,7 +286,7 @@ export function createRenderer(canvas) {
       g.fillStyle = '#121016';
       g.fillRect(0, 0, viewW, viewH);
       camera.apply(g, viewW, viewH);
-      drawWorld();
+      drawWorld(time);
       // Me last, so I'm always on top
       const order = [...fighters].sort((a, b) => Number(a.me) - Number(b.me));
       for (const fd of order) drawFighter(fd, time);

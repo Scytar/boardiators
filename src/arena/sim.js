@@ -19,10 +19,17 @@
 export const SIM_HZ = 60;
 export const SIM_DT = 1 / SIM_HZ;
 
-// The map. One flat room for now; view scrolling comes later (see render.js).
-export const WORLD = Object.freeze({ width: 1280, height: 720, floorY: 660 });
-// One long one-way platform: jump up through it, stand on it, press down to drop.
-export const PLATFORMS = Object.freeze([Object.freeze({ x: 180, y: 420, w: 920, h: 18 })]);
+// The map: the Colosseum arch. Two pillars wall the sides (left/right are the
+// inner faces), sand floor, and three one-way platforms: two low ones and one
+// high one in the middle, which can only be reached from a low one. View
+// scrolling comes later (see render.js).
+export const WORLD = Object.freeze({ width: 1280, height: 720, floorY: 675, left: 76, right: 1204 });
+// One-way platforms: jump up through them, stand on them, press down to drop.
+export const PLATFORMS = Object.freeze([
+  Object.freeze({ x: 185, y: 495, w: 349, h: 10 }), // low left
+  Object.freeze({ x: 746, y: 495, w: 369, h: 10 }), // low right
+  Object.freeze({ x: 424, y: 308, w: 438, h: 10 }), // high middle
+]);
 
 // All tunable movement / combat numbers.
 export const PHYS = Object.freeze({
@@ -273,8 +280,8 @@ function integrate(f, dt, gravity) {
   f.y += f.vy * dt;
 
   // Side walls
-  if (f.x < HW) [f.x, f.vx] = [HW, Math.max(0, f.vx)];
-  if (f.x > WORLD.width - HW) [f.x, f.vx] = [WORLD.width - HW, Math.min(0, f.vx)];
+  if (f.x < WORLD.left + HW) [f.x, f.vx] = [WORLD.left + HW, Math.max(0, f.vx)];
+  if (f.x > WORLD.right - HW) [f.x, f.vx] = [WORLD.right - HW, Math.min(0, f.vx)];
 
   f.grounded = false;
   f.platform = -1;

@@ -167,9 +167,12 @@ export const sfx = {
   },
   taunt: () => notes([[392, 0, 0.12], [523, 0.12, 0.12], [392, 0.24, 0.12], [659, 0.36, 0.25]], { type: 'square', vol: 0.12 }),
   // Combat
-  damage: () => {
-    noise({ dur: 0.1, vol: 0.6, freq: 2000 });
-    tone(160, { dur: 0.18, type: 'square', vol: 0.3, slideTo: 70 });
+  /** tier 0 = light hit … 3 = critical (you're at ≤20% health): heavier and lower. */
+  damage: (tier = 0) => {
+    noise({ dur: 0.1 + tier * 0.04, vol: 0.6, freq: 2000 - tier * 400 });
+    tone(160 - tier * 20, { dur: 0.18 + tier * 0.06, type: 'square', vol: 0.3 + tier * 0.04, slideTo: 70 - tier * 10 });
+    if (tier >= 2) tone(55, { at: 0.05, dur: 0.3 + (tier - 2) * 0.2, type: 'sine', vol: 0.5 }); // low thump
+    if (tier >= 3) tone(55, { at: 0.42, dur: 0.25, type: 'sine', vol: 0.4 }); // ...and a heartbeat
   },
   block: () => {
     tone(1800, { dur: 0.12, type: 'triangle', vol: 0.3 });

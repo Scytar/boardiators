@@ -165,9 +165,9 @@ test('findHits: one hit per swing per victim, not through invulnerability', () =
 });
 
 test('walls keep fighters in the room; pack/unpack round-trips', () => {
-  const f = at(30);
+  const f = at(WORLD.left + 30);
   run(f, I({ x: -1 }), 30);
-  assert.equal(f.x, PHYS.width / 2);
+  assert.equal(f.x, WORLD.left + PHYS.width / 2);
   const u = unpack(pack(f));
   assert.equal(u.x, f.x);
   assert.equal(u.state, f.state);

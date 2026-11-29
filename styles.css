@@ -248,18 +248,18 @@ kbd {
 .remove-bot:hover { color: var(--danger); border-color: var(--danger); }
 
 /* ---------- Screen effects ---------- */
-/* Red edges fading to the centre over 10% of the smaller screen side */
+/* Both live in #arena-fx, which app.js keeps exactly over the drawn arena. */
+.arena-fx { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
+/* Red edges fading to the centre over ~12% of the arena's smaller side */
 .hurt-vignette {
-  position: fixed; inset: 0; z-index: 60; pointer-events: none; opacity: 0;
-  background:
-    linear-gradient(to bottom, rgba(200, 16, 16, 0.85), transparent 10vmin),
-    linear-gradient(to top, rgba(200, 16, 16, 0.85), transparent 10vmin),
-    linear-gradient(to right, rgba(200, 16, 16, 0.85), transparent 10vmin),
-    linear-gradient(to left, rgba(200, 16, 16, 0.85), transparent 10vmin);
+  position: absolute; inset: 0; opacity: 0;
+  box-shadow: inset 0 0 min(9vmin, 80px) min(2.5vmin, 22px) rgba(200, 16, 16, 0.85);
 }
-/* Eliminated: everything behind this veil turns 50% grey */
+.hurt-vignette.pulse { animation: hurt-pulse 0.9s ease-in-out infinite alternate; }
+@keyframes hurt-pulse { from { opacity: 0.8; } to { opacity: 1; } }
+/* Eliminated: the arena behind this veil turns 50% grey */
 .eliminated-veil {
-  position: fixed; inset: 0; z-index: 59; pointer-events: none; display: none;
+  position: absolute; inset: 0; display: none;
   -webkit-backdrop-filter: grayscale(0.5); backdrop-filter: grayscale(0.5);
 }
 body.eliminated .eliminated-veil { display: block; }

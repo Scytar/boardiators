@@ -25,14 +25,27 @@ test('swings when in reach and facing; turns around first', () => {
   assert.equal(inp.x, 1);
 });
 
-test('jumps up to the platform and drops down from it', () => {
+test('jumps up to a platform and drops down from it', () => {
   const plat = PLATFORMS[0];
-  const me = Object.assign(spawnFighter('bot', 0), { x: plat.x + 300 });
-  const up = Object.assign(spawnFighter('a', 1), { x: plat.x + 500, y: plat.y, platform: 0 });
+  const me = Object.assign(spawnFighter('bot', 0), { x: plat.x + 150 });
+  const up = Object.assign(spawnFighter('a', 1), { x: plat.x + 250, y: plat.y, platform: 0 });
   assert.equal(think(me, [up]).jump, true);
-  const onPlat = Object.assign(spawnFighter('bot', 0), { x: plat.x + 300, y: plat.y, platform: 0 });
-  const down = Object.assign(spawnFighter('a', 1), { x: plat.x + 500 });
+  const onPlat = Object.assign(spawnFighter('bot', 0), { x: plat.x + 150, y: plat.y, platform: 0 });
+  const down = Object.assign(spawnFighter('a', 1), { x: plat.x + 250 });
   assert.equal(think(onPlat, [down]).down, true);
+});
+
+test('climbs to the high platform through a low one', () => {
+  const [low, , high] = PLATFORMS;
+  const target = Object.assign(spawnFighter('a', 1), { x: high.x + high.w / 2, y: high.y, platform: 2 });
+  // On the floor under the low platform: the high one is out of reach, so jump onto the low one
+  const floor = Object.assign(spawnFighter('bot', 0), { x: low.x + 100 });
+  assert.equal(think(floor, [target]).jump, true);
+  // On the low platform but not under the high one: walk towards it first
+  const onLow = Object.assign(spawnFighter('bot', 0), { x: low.x + 60, y: low.y, platform: 0 });
+  const inp = think(onLow, [target]);
+  assert.equal(inp.jump, false);
+  assert.equal(inp.x, 1);
 });
 
 test('waits between decisions (hard thinks faster)', () => {
@@ -68,5 +81,5 @@ test('a bot fight in pure simulation ends with someone getting hit', async () =>
     }
   }
   assert.ok(hits > 0, 'bots found each other within 20 s');
-  assert.ok(a.x >= 0 && a.x <= WORLD.width);
+  assert.ok(a.x >= WORLD.left && a.x <= WORLD.right);
 });

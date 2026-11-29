@@ -114,6 +114,7 @@ const app = new StateMachine({
         shownHp = null;
         document.body.classList.remove('eliminated');
         vignette.style.opacity = '0';
+        vignette.classList.remove('pulse');
         document.body.classList.remove('in-game');
         setPanel(false);
       },
@@ -582,6 +583,7 @@ function tickArena(draw) {
     actionSounds(v.id, v.f);
   }
   renderer.draw({ fighters, follow: m.me() });
+  placeArenaFx();
   updateCountdown(s);
   if (s.phase === Phase.OVER && ctx.overAt && performance.now() - ctx.overAt > 900 && $('#over').hidden) render();
 }
@@ -633,25 +635,45 @@ function updateCountdown(s) {
 }
 
 // ------------------------------------------------------ Screen effects ---
-// Red edges when you're hurt (flash, then a steady glow by remaining health)
-// and a grey veil while you're eliminated.
+// Red edges when you're hurt (flash, then a glow that gets stronger the less
+// health you have) and a grey veil while you're eliminated. Both cover only
+// the arena itself (#arena-fx is kept on top of the drawn world, see tickArena).
 
-const HURT_LEVEL = { 2: 0.35, 1: 0.7 }; // anything else: no glow
+// By the share of health left: glow strength and how long the music stays in
+// the dream version after a hit (Infinity = for as long as you stay that low).
+const HURT_TIERS = [
+  { upTo: 0.2, glow: 'pulse', hold: Infinity }, // pulses between 80% and 100%
+  { upTo: 0.45, glow: 0.6, hold: 3 },
+  { upTo: 0.7, glow: 0.3, hold: 1 },
+  { upTo: 1, glow: 0, hold: 1 },
+];
+/** 3 = critical (≤20%) … 0 = barely scratched (>70%). */
+const hurtTier = (hp, maxHp) => {
+  const i = HURT_TIERS.findIndex((t) => hp / maxHp <= t.upTo + 1e-9);
+  return i < 0 ? 0 : HURT_TIERS.length - 1 - i;
+};
+const tierInfo = (tier) => HURT_TIERS[HURT_TIERS.length - 1 - tier];
+
 const vignette = $('#hurt-vignette');
 let hurtUntil = 0; // while flashing, render() leaves the vignette alone
 let hurtTimer = 0;
 let shownHp = null; // health the screen currently shows
 
-function hurtFlash(hp) {
+function setGlow(glow, fade) {
+  vignette.style.transition = `opacity ${fade}s ease-out`;
+  vignette.classList.toggle('pulse', glow === 'pulse');
+  const op = glow === 'pulse' ? '0.9' : String(glow);
+  if (vignette.style.opacity !== op) vignette.style.opacity = op;
+}
+
+function hurtFlash(hp, maxHp) {
   shownHp = hp;
   clearTimeout(hurtTimer);
+  vignette.classList.remove('pulse');
   vignette.style.transition = 'opacity 0.1s ease-out';
   vignette.style.opacity = '1';
   hurtUntil = performance.now() + 100;
-  hurtTimer = setTimeout(() => {
-    vignette.style.transition = 'opacity 0.8s ease-out';
-    vignette.style.opacity = String(HURT_LEVEL[hp] ?? 0);
-  }, 100);
+  hurtTimer = setTimeout(() => setGlow(hp > 0 ? tierInfo(hurtTier(hp, maxHp)).glow : 0, 0.8), 100);
 }
 
 /** Keep the steady effects in line with the state (called from render). */
@@ -662,11 +684,22 @@ function syncScreenEffects(s) {
   if (hp === null || shownHp === null || hp > shownHp) shownHp = hp;
   document.body.classList.toggle('eliminated', inMatch && shownHp === 0);
   if (performance.now() < hurtUntil) return;
-  const target = String(shownHp ? HURT_LEVEL[shownHp] ?? 0 : 0);
-  if (vignette.style.opacity !== target) {
-    vignette.style.transition = 'opacity 0.8s ease-out';
-    vignette.style.opacity = target;
-  }
+  setGlow(shownHp ? tierInfo(hurtTier(shownHp, s.settings.maxHp)).glow : 0, 0.8);
+}
+
+/** Keep #arena-fx exactly over the drawn arena (not the letterbox around it). */
+let fxRect = '';
+function placeArenaFx() {
+  const r = renderer.worldRect();
+  const c = $('#arena');
+  const key = `${c.offsetLeft + r.x},${c.offsetTop + r.y},${r.w},${r.h}`;
+  if (key === fxRect) return;
+  fxRect = key;
+  const fx = $('#arena-fx').style;
+  fx.left = `${c.offsetLeft + r.x}px`;
+  fx.top = `${c.offsetTop + r.y}px`;
+  fx.width = `${r.w}px`;
+  fx.height = `${r.h}px`;
 }
 
 // ------------------------------------------------------- Sound effects ---
@@ -705,17 +738,20 @@ function playCombatSounds(prev, next) {
     if (b.alive && !p.alive) died = true;
     else if (p.hp < b.hp) hurt = true;
   }
-  if (died) sfx.death();
-  else if (hurt) sfx.damage();
   const myId = ctx.session?.myId;
+  const maxHp = next.settings.maxHp;
   const meBefore = before.get(myId);
   const meNow = next.players.find((p) => p.id === myId);
+  const meHurt = meBefore?.alive && meNow?.alive && meNow.hp < meBefore.hp;
+  const tier = meHurt ? hurtTier(meNow.hp, maxHp) : 0;
+  if (died) sfx.death();
+  else if (hurt) sfx.damage(tier); // the lower your health, the heavier your hits sound
   if (meBefore?.alive && meNow && !meNow.alive) {
     musicToDream();
-    hurtFlash(0);
-  } else if (meBefore?.alive && meNow?.alive && meNow.hp < meBefore.hp) {
-    musicHardDream();
-    hurtFlash(meNow.hp);
+    hurtFlash(0, maxHp);
+  } else if (meHurt) {
+    musicHardDream(tierInfo(tier).hold);
+    hurtFlash(meNow.hp, maxHp);
   }
 }
 
