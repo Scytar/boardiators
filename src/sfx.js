@@ -158,6 +158,14 @@ export const sfx = {
     tone(1047, { dur: 0.07, type: 'sine', vol: 0.25 });
     tone(1397, { at: 0.07, dur: 0.1, type: 'sine', vol: 0.2 });
   },
+  // Arena moves
+  jump: () => tone(300, { dur: 0.12, type: 'triangle', vol: 0.18, slideTo: 620 }),
+  dash: () => noise({ dur: 0.16, vol: 0.22, freq: 2200 }),
+  swing: () => {
+    noise({ dur: 0.12, vol: 0.28, freq: 3200 }); // swish
+    tone(700, { dur: 0.1, type: 'sawtooth', vol: 0.06, slideTo: 300 });
+  },
+  taunt: () => notes([[392, 0, 0.12], [523, 0.12, 0.12], [392, 0.24, 0.12], [659, 0.36, 0.25]], { type: 'square', vol: 0.12 }),
   // Combat
   damage: () => {
     noise({ dur: 0.1, vol: 0.6, freq: 2000 });

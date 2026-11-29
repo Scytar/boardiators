@@ -1,0 +1,175 @@
+// Arena physics + each fighter's state machine. Run with: npm test
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  spawnFighter, stepFighter, applyHit, findHits, attackBox, pack, unpack,
+  NO_INPUT, PHYS, WORLD, PLATFORMS, STATE_NAMES, SIM_DT,
+} from '../src/arena/sim.js';
+
+const I = (o = {}) => ({ ...NO_INPUT, ...o });
+const run = (f, input, frames = 1) => {
+  for (let i = 0; i < frames; i++) stepFighter(f, typeof input === 'function' ? input(i) : input);
+  return f;
+};
+const secs = (s) => Math.round(s / SIM_DT);
+const at = (x, y = WORLD.floorY) => Object.assign(spawnFighter('a', 0), { x, y });
+
+test('the 8 states exist', () => {
+  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dashing', 'hit-recovery', 'idle', 'jump-dashing', 'jumping', 'taunting', 'walking'].sort());
+});
+
+test('idle ⇄ walking, facing follows the input', () => {
+  const f = at(600);
+  run(f, I({ x: -1 }), 10);
+  assert.equal(f.state, 'walking');
+  assert.equal(f.facing, -1);
+  assert.ok(f.x < 600);
+  run(f, I(), 10);
+  assert.equal(f.state, 'idle');
+  assert.equal(f.vx, 0);
+});
+
+test('jump: up through the platform, land on top; hold for a higher jump', () => {
+  const plat = PLATFORMS[0];
+  const f = at(plat.x + 200);
+  run(f, I({ jump: true, jumpHeld: true }));
+  assert.equal(f.state, 'jumping');
+  run(f, I({ jumpHeld: true }), secs(1.2));
+  assert.equal(f.state, 'idle');
+  assert.equal(f.y, plat.y, 'standing on the platform');
+  assert.equal(f.platform, 0);
+
+  // Tapping (releasing right away) gives a short hop that can't reach it.
+  const g = at(plat.x + 200);
+  run(g, I({ jump: true, jumpHeld: true }));
+  let top = g.y;
+  run(g, (i) => { top = Math.min(top, g.y); return I(); }, secs(1.2));
+  assert.equal(g.y, WORLD.floorY);
+  assert.ok(WORLD.floorY - top < WORLD.floorY - plat.y, 'short hop stays below the platform');
+});
+
+test('down drops through the platform', () => {
+  const plat = PLATFORMS[0];
+  const f = at(plat.x + 200, plat.y);
+  run(f, I(), 2);
+  assert.equal(f.platform, 0);
+  run(f, I({ down: true }));
+  assert.equal(f.state, 'jumping');
+  run(f, I(), secs(1));
+  assert.equal(f.y, WORLD.floorY);
+  // ...but down on the floor does nothing
+  run(f, I({ down: true }), 5);
+  assert.equal(f.state, 'idle');
+});
+
+test('walking off the edge falls; coyote time still allows a jump', () => {
+  const plat = PLATFORMS[0];
+  const f = at(plat.x + 30, plat.y);
+  f.facing = -1;
+  run(f, I({ x: -1 }), 1);
+  while (f.grounded) run(f, I({ x: -1 }));
+  run(f, I({ x: -1 })); // the state machine notices on the next frame
+  assert.equal(f.state, 'jumping');
+  run(f, I({ jump: true, jumpHeld: true }));
+  assert.ok(f.vy < 0, 'jumped in mid-air right after leaving the edge');
+});
+
+test('dash: fast, short, then a cooldown', () => {
+  const f = at(400);
+  run(f, I({ dash: 1 }));
+  assert.equal(f.state, 'dashing');
+  run(f, I(), secs(PHYS.dashTime) + 1);
+  assert.notEqual(f.state, 'dashing');
+  assert.ok(f.x - 400 > 150, `dashed ${f.x - 400}px`);
+  run(f, I({ dash: 1 }));
+  assert.notEqual(f.state, 'dashing', 'still cooling down');
+  run(f, I(), secs(PHYS.dashCooldown));
+  run(f, I({ dash: 'facing' }));
+  assert.equal(f.state, 'dashing');
+});
+
+test('jump-dash: once per jump, floats, landing gives it back', () => {
+  const f = at(400);
+  run(f, I({ jump: true, jumpHeld: true }));
+  run(f, I({ jumpHeld: true }), 5);
+  const y = f.y;
+  run(f, I({ dash: -1, jumpHeld: true }));
+  assert.equal(f.state, 'jump-dashing');
+  assert.equal(f.y, y, 'no gravity while dashing');
+  run(f, I({ jumpHeld: true }), secs(PHYS.dashTime + PHYS.dashCooldown) + 1);
+  run(f, I({ dash: -1 }));
+  assert.notEqual(f.state, 'jump-dashing', 'only one air dash per jump');
+  run(f, I(), secs(1.5));
+  assert.equal(f.airDash, true);
+});
+
+test('attack: a swing with an active window; facing is locked; buffered during a dash', () => {
+  const f = at(400);
+  f.facing = 1;
+  run(f, I({ attack: true }));
+  assert.equal(f.state, 'attacking');
+  assert.equal(f.atkId, 1);
+  assert.equal(attackBox(f), null, 'winding up');
+  run(f, I({ x: -1 }), secs(0.1));
+  assert.ok(attackBox(f), 'active');
+  assert.equal(f.facing, 1);
+  run(f, I(), secs(PHYS.attackTime));
+  assert.equal(f.state, 'idle');
+  assert.equal(attackBox(f), null);
+
+  const g = at(400);
+  run(g, I({ dash: 1 }));
+  run(g, I({ attack: true }), 1); // pressed mid-dash
+  run(g, I(), secs(PHYS.dashTime));
+  assert.equal(g.state, 'attacking');
+});
+
+test('taunt: committed for its whole duration', () => {
+  const f = at(400);
+  run(f, I({ taunt: true }));
+  assert.equal(f.state, 'taunting');
+  run(f, I({ x: 1, jump: true, attack: true }), 5);
+  assert.equal(f.state, 'taunting');
+  run(f, I(), secs(PHYS.tauntTime));
+  assert.equal(f.state, 'idle');
+});
+
+test('hit-recovery: knocked back, no control, then mercy invulnerability', () => {
+  const f = at(400);
+  applyHit(f, -1);
+  assert.equal(f.state, 'hit-recovery');
+  run(f, I({ x: 1, jump: true }), 3);
+  assert.equal(f.state, 'hit-recovery');
+  assert.ok(f.x < 400 && f.vx < 0);
+  assert.equal(f.facing, 1, 'faces the attacker');
+  run(f, I(), secs(PHYS.hitRecovery));
+  assert.notEqual(f.state, 'hit-recovery');
+  assert.ok(f.invuln > 0);
+});
+
+test('findHits: one hit per swing per victim, not through invulnerability', () => {
+  const a = Object.assign(at(400), { id: 'a', facing: 1 });
+  const b = Object.assign(at(400 + PHYS.width + 20), { id: 'b' });
+  const c = Object.assign(at(400 - PHYS.width - 20), { id: 'c' }); // behind
+  run(a, I({ attack: true }));
+  run(a, I(), secs(0.1));
+  const seen = new Set();
+  const all = [{ id: 'a', f: a }, { id: 'b', f: b }, { id: 'c', f: c }];
+  assert.deepEqual(findHits(all, seen), [{ by: 'a', victim: 'b', dir: 1 }]);
+  assert.deepEqual(findHits(all, seen), [], 'same swing does not hit twice');
+  run(a, I(), secs(1));
+  run(a, I({ attack: true }));
+  run(a, I(), secs(0.1));
+  b.invuln = 0.5;
+  assert.deepEqual(findHits(all, seen), []);
+});
+
+test('walls keep fighters in the room; pack/unpack round-trips', () => {
+  const f = at(30);
+  run(f, I({ x: -1 }), 30);
+  assert.equal(f.x, PHYS.width / 2);
+  const u = unpack(pack(f));
+  assert.equal(u.x, f.x);
+  assert.equal(u.state, f.state);
+  assert.equal(unpack({ ...pack(f), s: 'flying' }).state, 'idle', 'unknown states are rejected');
+});

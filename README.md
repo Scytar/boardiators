@@ -1,13 +1,15 @@
 # Boardiators
 
-*Board + gladiators.* A turn-based, peer-to-peer arena game for the browser, with up to 4 players on a 20×20 board. There is no backend and no build step.
+*Board + gladiators.* A peer-to-peer 2D arena fighter for the browser: up to 4 gladiators, side view, platforms, last one standing wins. There is no backend and no build step.
+
+> v0.13 turned the original turn-based board game into a real-time side-scrolling platformer brawler (think Hollow Knight / Grand Chase PvP). The art is placeholder for now: every fighter is a coloured box with its current state written on it. Sprites come later.
 
 ## Run it
 
 ```bash
 npm run dev:https     # https://localhost:8443  (or: node dev-server.mjs --https)
 npm run dev           # http://localhost:8080   (plain HTTP still works)
-npm test              # rules tests
+npm test              # rules, physics and bot tests
 ```
 
 - **Offline / dev:** open `https://localhost:8443/?local` in up to 4 tabs of the same browser. No internet needed.
@@ -31,82 +33,58 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
 
 **For real deployment:** GitHub Pages, Netlify and Cloudflare Pages all give you HTTPS automatically with a trusted certificate. That is the recommended way to share the game. `certs/` is git-ignored and the dev server refuses to serve it.
 
-## Rules
+## How a match works
 
-Each player starts in a corner with **3 health**, and everyone can see everyone's health. On your turn you do **one** of: move, Bow, Spear, Horse or Heal. Raising, lowering or re-aiming the **Shield** is free and doesn't use up your turn.
+- Everyone starts on the arena floor. The room is a flat rectangle with one long platform you can jump up through, stand on, and drop down from.
+- Each fighter has **5 health** by default (the host can set 1–10 in the lobby). A sword hit takes 1, knocks you back, stuns you briefly (**hit-recovery**), and then you blink for a moment of mercy during which you can't be hit again.
+- At 0 health you're eliminated and watch the rest of the fight. The last gladiator standing wins.
+- A 3-second countdown runs before anyone can move.
 
-Hitting someone deals 1 damage, and they **respawn on the empty tile farthest from all other players**. At 0 health they're out. The last gladiator standing wins.
+## Controls
 
-| Action | What it does |
-|---|---|
-| 👣 **Move** (default) | To any tile up to 2 away (you can step over others). Landing on an enemy hits them and you take their tile. |
-| 🛡️ **Shield** | Free action. Raising it faces the way you last moved; tap a neighbouring tile or press a direction to re-aim. Tap the button again to lower it. It blocks **one arrow** (Bow) from that direction, then breaks and can't be raised for your next 2 turns (real-time: 2× the cooldown). While it's up you can only move 1 tile and can't use Horse. |
-| 🏹 **Bow** | Pick a direction. The arrow flies across the whole board and hits the first gladiator in its path. Not allowed on your first turn. |
-| 🔱 **Spear** | Hit an enemy up to 3 tiles away in a straight or diagonal line. The first piece in a line stops the spear. |
-| 🐎 **Horse** | Charge up to 6 tiles in a straight line, jumping over anything. Only the landing tile is hit. Usable every other turn. |
-| ❤️ **Heal** | Uses this turn only. You get +1 health (max 3) when your next turn starts; getting hit before then cancels it. Then it recharges, longer each time: 5, 7, 10, 14, 19, … turns (the n-th heal costs 4 + n(n+1)/2). |
+| | Keyboard | Touch |
+|---|---|---|
+| Walk | **A / D** or **← / →** | Thumbstick left/right |
+| Dash | Double tap **A/D** or **←/→** (also **L** / **Shift**) | Double flick the stick sideways, or **Dash** |
+| Jump | **W**, **↑** or **Space** (hold for a higher jump) | Flick the stick up, or **Jump** (hold for higher) |
+| Drop through the platform | **S** / **↓** | Flick the stick down |
+| Attack | **J** | **Attack** |
+| Taunt | **K** | **Taunt** |
+| Chat | **T** (Esc closes) | 💬 |
 
-"From that direction" means the 8-way direction from the defender toward the shooter. A shield facing ↗ blocks an arrow coming from up-right, at any distance: the arrow stops there and does no damage, and the shield breaks. **Only arrows are blocked.** Tackles, spears and horse charges go straight through and deal damage as usual.
+- **Dash** works on the ground and once per jump in the air (**jump-dash**); landing gives the air dash back. It has a short cooldown.
+- **Attack** swings a sword in front of you. You can't turn around mid-swing. An attack pressed during a dash or another swing fires right after it.
+- **Taunt** is a 1-second show-off you can't cancel, so it's a real risk.
+- Small touches that make it feel good: **coyote time** (you can still jump just after walking off an edge), a **jump buffer** (a jump pressed just before landing still happens) and variable jump height.
+- **Touch controls** turn on automatically on touch screens. The thumbstick appears wherever you put your thumb on the left side, and the buttons sit bottom-right. You can toggle them in the ☰ menu.
+- **☰ button:** room code, players, log, touch toggle, controls help, invite, leave. Drag it to any corner.
 
-All the numbers (ranges, health, size limits, cooldown limits) are in `RULES` at the top of `src/game.js`.
+## Fighter states
 
-## Lobby settings
+Every fighter runs its own state machine (`STATES` in `src/arena/sim.js`). The state's name is shown on the box:
 
-The host sets these before the game. Changing any of them resets everyone's Ready.
+```
+idle ⇄ walking ──jump──▶ jumping ──dash──▶ jump-dashing ──▶ jumping
+  │        │                │                                 
+  │        └──double tap──▶ dashing ──(ends)──▶ idle / walking / jumping
+  ├──attack──▶ attacking ──(ends)──▶ idle / walking / jumping
+  ├──taunt───▶ taunting  ──(ends)──▶ idle
+  └── any state ──(hit)──▶ hit-recovery ──(ends)──▶ idle / jumping
+```
 
-- **Mode:** *Turn-based* (players take turns in order) or *Real-time* (everyone acts at once, each with their own cooldown).
-- **One action every X seconds** (real-time only): 1–30 s, in half-second steps.
-- **Arena size:** 8×8 up to 40×40.
+Each state has an `enter` and an `update(f, input, dt)` that returns the next state. All movement and combat numbers (speeds, jump height, dash length, swing timing, knockback…) live in `PHYS` in the same file.
 
-If someone joins with a name that's already in the room (ignoring upper/lower case), they automatically become e.g. **Ana (1st impostor)**, then **(2nd impostor)**, and so on.
+## Lobby
 
-**Chat:** everyone in the room can chat, in the lobby and during the match. In the lobby the chat sits under the player list. In a match, open it with **💬** (next to ⚙) or the **T** key, and close it with **Esc** or ✕. While it's closed, new messages pop up briefly at the top of the screen, and 💬 shows an unread count. Messages are part of the room state, so late joiners see the last 60. Each message is capped at 200 characters, with a short flood guard.
-
-Each player picks one of **10 colours**. A colour someone already has is locked (it shows their initial) until they switch to another one.
-
-The other players press **I'm ready**. The host can start once everyone is ready, then there's a **3-second countdown** before anyone can act.
-
-### Real-time mode
-
-- Any action except Shield starts your cooldown. The banner fills up and counts down until you can act again.
-- You can still pick a skill while recovering. The targets show faded and become clickable when you're ready.
-- Shield is free at any time, even while recovering.
-- **Heal** gives +1 health when your normal cooldown ends (getting hit cancels it), then recharges for (that many turns + 1) cooldowns, growing the same way. **Horse** recharges for 2 cooldowns, so it can be every other action.
-- **Bow** can't be your very first action.
-- **Timing is decided by the host's clock.** Each action is stamped by the host, so nobody can speed up their own cooldown. Clients estimate the host's clock with ping/pong (NTP-style) so their countdown matches. A 150 ms grace window absorbs small network delays.
+- **Health:** 1–10 per fighter (default 5). Only the host can change it, and changing it resets everyone's Ready.
+- **Colours:** pick one of 10. Each colour belongs to one player at a time.
+- **Bots:** the host can add bots (🤖 Add bot). They're always ready. Tap **Normal/Hard** to switch difficulty and ✕ to remove one.
 
 ## Bots
 
-In the lobby, the host can press **🤖 Add bot** to fill empty seats. Each bot row has a **Normal / Hard** switch and a ✕ to remove it. Bots are always ready. They're played by the host's browser and go through the same rule checks as everyone else, so they can't cheat. If the host leaves, the room closes as usual.
+Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They go after the nearest gladiator, jump up to the platform or drop down from it to reach them, swing when in reach, dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
 
-**How a bot thinks** (`src/bot.js`): it tries every possible plan (optionally raising or lowering its shield, then one action), simulates each with the real rules, and scores the result:
-- **Damage first:** a hit or a kill beats anything else.
-- **Otherwise get in range:** it moves to a spot where it can hit someone next turn, or closes the distance.
-- **Danger:** it checks every enemy's moves, spear, horse and bow shots (shields included) to see who could hit it afterwards.
-- **At 1 health:** it flees out of everyone's reach and heals once nobody can reach it.
-
-**Timing:**
-- **Turn-based:** about 0.6–1 s after its turn starts.
-- **Real-time:** after its cooldown ends, a bot waits a share of the room's cooldown setting, capped at **3 s**. Normal waits 100% and Hard waits 50%. With a 2 s cooldown, a Normal bot acts every ~4 s and a Hard bot every ~3 s. Difficulty only changes reaction time, not how smart the bot is.
-
-## Controls and layout
-
-There's no Move button: moving is what you do unless a skill is selected.
-
-| Input | What it does |
-|---|---|
-| **Tap/click a tile** | Act on that tile with the selected skill (move by default). |
-| **Drag anywhere** (thumbstick) | Aim in one of 8 directions and release to act. A short drag is 1 tile, a long drag is 2 tiles (or the farthest target for Spear/Horse). Turn it off in the ☰ menu under *Drag to act*. |
-| **WASD / arrow keys** | Move or aim. Keys pressed within 0.2 s combine, so W+D is a diagonal and W, W moves 2 up. |
-| **1–5** | 1 Shield, 2 Bow, 3 Spear, 4 Horse, 5 Heal. Press the same number again to go back to moving. Pressing 1 twice raises and then lowers the shield. |
-| **Enter / Space** | Confirm Heal. |
-| **Esc** | Cancel a pre-move, close the menu, or deselect the skill. |
-
-**Pre-moves:** taps and key presses made while you can't act (waiting for your turn, recovering, or during the countdown) are queued. The queued tile is outlined in purple and fires the moment you can act, if it's still legal. Esc cancels it.
-
-**0.5 s buffer (real-time and countdown):** releasing the thumbstick or using a 1–5 action in the last 0.5 s before you're ready queues it and fires it as soon as you can act. Any earlier, you get a "Too early" message and nothing happens. In turn-based mode anything you do while waiting is a pre-move.
-
-**Action replays:** every action plays a quick 0.2-second animation with its own sound, in both modes. Moves slide (with footsteps), Horse leaps across (gallop), arrows fly, spears thrust and pull back, and Heal glows. Hits flash the victim away at the moment of impact, and the victim pops back in at their respawn tile. Moves also leave a highlight in the mover's colour on the start and landing tiles (and along a horse's jump line), so you can follow what happened. In turn-based mode the next player waits for the replay (0.2 s) and anything they queue fires right after it; in real-time nobody waits.
+## Audio and screen effects
 
 **Title art:** the menu shows `src/title.png` (the logo) and `src/gladiators.png` (the sprites). They're centred, scale down to fit narrow and short screens, and use pixelated scaling to keep the pixel art crisp.
 
@@ -123,53 +101,52 @@ There's no Move button: moving is what you do unless a skill is selected.
 
 All fades use an ease-in-out curve, and a new one starts from wherever the fader currently is. A hard dip is skipped while you're already in the dream theme (eliminated, or match over).
 
-**Screen effects:** when you take damage, red edges flash in over 0.1 s and fade in from the borders, about 10% of the screen's smaller side. They then settle to a glow that shows your health: none at 3, 35% at 2, 70% at 1. When you die, they flash and clear. While you're eliminated, the whole screen gets a 50% grayscale filter. The effects start at the moment the blow lands in the animation, not before.
+**Screen effects:** when you take damage, red edges flash in over 0.1 s and fade in from the borders, about 10% of the screen's smaller side. They then settle to a glow that shows how low you are: 35% at 2 health, 70% at 1, none otherwise. When you die they flash and clear, and the whole screen gets a 50% grayscale filter while you're eliminated.
 
-**Sounds** play for joining a room, players coming and going, the countdown and the start, your turn, each action (turn-based), raising and lowering a shield, hits, blocks, deaths, and victory or defeat.
+**Sounds** play for joining a room, players coming and going, the countdown and the start, jumping, dashing, swinging, taunting, hits, deaths, and victory or defeat. They're all synthesized, so there are no sound files.
 
 **Autoplay:** browsers don't let a page play sound until you click, tap or press a key. The game tries to start the music as soon as the page opens. Chrome sometimes allows that on sites you often play media on. Otherwise a **🔇 Sound off — tap to turn on** pill shows next to ⚙ until your first interaction.
 
 **Audio settings (⚙):** the gear button is on every screen (top-right on the menus, next to ☰ in game). It opens a panel with a volume slider and a mute button for **Music** and for **Effects**. They start at 20% the first time and are remembered in this browser, like your name.
 
-- The board always fills the largest square that fits the screen. The action bar sits underneath in portrait and on the right in landscape. Number badges on the skill buttons are hidden on touch screens.
-- **☰ button:** opens the menu (room code, players, log, drag-to-act toggle, controls help, invite, leave). Drag it to any corner; it snaps there and remembers your choice.
-
-## Credits
-
-- Gladiator token: "roman helmet" icon from [SVG Repo](https://www.svgrepo.com/), tinted per player.
-
 ## Architecture
 
 ```
 src/
-  game.js     Pure rules: reduce(state, action, senderId, now) → { state } | { error }
-              (`now` comes from the host's clock, which keeps the rules deterministic)
-              + target helpers (moveTargets, spearTargets, …) used by both UI and validation
-  fsm.js      Small finite state machine (app screens)
-  session.js  Protocol: authoritative host ↔ clients
-  net.js      Transport: PeerJS/WebRTC (p2p) or BroadcastChannel (local)
-  app.js      App state machine, input → commands (pre-moves, buffer), DOM rendering,
-              sounds from state diffs
-  controls.js Raw input: keyboard (diagonal window, hotkeys) and drag thumbstick
-  sfx.js      Synthesized Web Audio sound effects (no audio files)
-  music.js    Theme + dream theme: synced loops and crossfades (Web Audio)
-  bot.js      Bot AI (plan simulation + scoring) and the host-side driver
-  fx.js       1 s action replays (turn-based), Web Animations API on an overlay
-  version.js  Version shown on the title screen (kept in sync with package.json)
+  game.js         Room & match rules: reduce(state, action, senderId, now) → { state } | { error }
+                  players, colours, bots, chat, health, 'hit', eliminations, winner
+  arena/
+    sim.js        Pure physics + every fighter's state machine, hitboxes, findHits()
+    match.js      One match: runs the sim at 60 Hz, syncs fighters, the host referees hits
+    input.js      Keyboard (double tap = dash) and touch (thumbstick + buttons) → input per step
+    render.js     Canvas renderer + Camera (each player has their own point of view)
+    bot.js        Bot brain: outputs the same input a player would
+  fsm.js          Small finite state machine (app screens)
+  session.js      Protocol: authoritative host ↔ clients (+ the fast arena stream)
+  net.js          Transport: PeerJS/WebRTC (p2p) or BroadcastChannel (local)
+  app.js          App state machine, lobby, game loop, HUD, chat, sounds, screen effects
+  sfx.js          Synthesized Web Audio sound effects
+  music.js        Theme + dream theme: synced loops and crossfades
+  version.js      Version shown on the title screen (kept in sync with package.json)
 ```
 
 **App flow:** `menu → connecting → lobby → game → (lobby | menu | error)`
 **Game phase:** `lobby → playing → over → lobby`
 
-**Networking:** the room creator's browser is the server. Clients send *intents* such as `{type:'spear', to:[8,8]}`. The host validates them with `reduce()` and broadcasts the new state. The UI highlights tiles using the same target functions the host uses to validate, so it can never offer a move the host would reject.
+**Networking**, two layers:
+
+1. **The game state** (players, health, chat, winner) is reliable and host-authoritative, as before. Clients send intents, the host runs `reduce()`, and everyone gets the new state.
+2. **The arena** is a fast stream. Every browser simulates *its own* fighter from its own input, so movement feels instant whatever the ping. The host also simulates the bots. Clients send their fighter to the host 30 times a second, and the host relays everyone's fighters 30 times a second. Other fighters are drawn 100 ms in the past, smoothly interpolated between snapshots.
+
+The host is the referee: it checks every active sword swing against every body. A swing that connects becomes a `hit` action on the game state, which takes the health and decides eliminations. When that state arrives, the victim's own browser applies the knockback.
+
+**Camera / point of view:** each browser draws the world through its own `Camera` (`src/arena/render.js`). Today the whole room fits on screen (`'fit'`). For bigger, scrolling maps, set the mode to `'follow'` and it tracks your fighter, clamped to the world's edges.
 
 ### Known limitations
 
-- The room ends when the host leaves. Host migration is possible later, since every client already has the full state.
-- The host could cheat. That's fine among friends.
+- The room ends when the host leaves.
+- Players are trusted with their own movement (a modified client could teleport). That's fine among friends. The host still decides every hit and all health.
+- Hits are judged where the host sees the fighters, so with a high ping a swing that looked close may miss (or the other way round).
+- Browsers slow down background tabs. If the **host's** tab is in the background, the game runs choppily for everyone.
 - About 10–20% of connections on strict networks need a TURN relay (`config.iceServers` in PeerJS).
 - The free public PeerJS server is fine for prototyping. Run your own (`npx peerjs --port 9000`) for production.
-
-## Turn-based now, real-time later
-
-Keep `reduce()` pure and deterministic, with no `Math.random()` or `Date.now()` inside. That keeps every option open: simultaneous turns ("WeGo"), a fixed-tick real-time loop that broadcasts snapshots, or Doom-style lockstep.

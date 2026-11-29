@@ -53,20 +53,9 @@
         <button id="copy-link" class="ghost small">Copy invite link</button>
 
         <div class="settings" id="settings">
-          <div class="setting">
-            <span class="setting-label">Mode</span>
-            <div class="seg" role="radiogroup" aria-label="Game mode">
-              <button data-mode="turn" role="radio">Turn-based</button>
-              <button data-mode="realtime" role="radio">Real-time</button>
-            </div>
-          </div>
-          <label class="setting" id="cooldown-setting">
-            <span class="setting-label">One action every <b id="cooldown-val"></b></span>
-            <input type="range" id="cooldown-input" step="0.5" />
-          </label>
           <label class="setting">
-            <span class="setting-label">Arena <b id="board-val"></b></span>
-            <input type="range" id="board-input" step="1" />
+            <span class="setting-label">Health <b id="hp-val"></b></span>
+            <input type="range" id="hp-input" step="1" />
           </label>
           <p id="settings-note" class="hint small-text"></p>
         </div>
@@ -89,33 +78,20 @@
 
       <!-- GAME -->
       <section class="screen" data-screen="game">
-        <div class="game-shell">
-          <div id="board-wrap" class="board-wrap">
-            <div id="board" class="board" role="grid" aria-label="Arena"></div>
-          </div>
-
-          <div id="side" class="side">
-            <div class="hud">
-              <div id="turn-banner" class="turn-banner">
-                <span id="turn-text"></span>
-                <i id="cooldown-fill" class="cooldown-fill"></i>
-              </div>
-              <span id="my-hp" class="my-hp" aria-label="Your health"></span>
-            </div>
-            <p id="action-hint" class="action-hint"></p>
-            <div id="skills" class="skills" role="toolbar" aria-label="Skills">
-              <button data-skill="shield" title="Raise your shield (free). Again to lower. Breaks after blocking one hit"><kbd>1</kbd><span>🛡️</span><em class="lbl">Shield</em><b class="badge" hidden></b></button>
-              <button data-skill="bow" title="Fire an arrow in a straight line across the board"><kbd>2</kbd><span>🏹</span><em class="lbl">Bow</em></button>
-              <button data-skill="spear" title="Hit an enemy up to 3 tiles away in a straight line"><kbd>3</kbd><span>🔱</span><em class="lbl">Spear</em></button>
-              <button data-skill="horse" title="Charge in a straight line, jumping over anything. Usable every other turn"><kbd>4</kbd><span>🐎</span><em class="lbl">Horse</em><b class="badge" hidden></b></button>
-              <button data-skill="heal" title="Recover 1 health when your next turn starts. Then recharges for 5 turns"><kbd>5</kbd><span>❤️</span><em class="lbl">Heal</em><b class="badge" hidden></b></button>
-            </div>
-            <button id="confirm-heal" class="primary small" hidden>Confirm heal <kbd>Enter</kbd></button>
-          </div>
+        <div id="arena-wrap" class="arena-wrap">
+          <canvas id="arena" class="arena" aria-label="Arena"></canvas>
+          <div id="hud" class="hud-top"></div>
+          <p id="spectate" class="spectate" hidden>Eliminated — watching the fight</p>
         </div>
 
-        <!-- Drag-to-act thumbstick (drawn where the drag starts) -->
+        <!-- Touch controls: thumbstick on the left (drawn where you touch), buttons on the right -->
         <div id="stick" class="stick" hidden><i id="stick-knob" class="stick-knob"></i></div>
+        <div id="touch-buttons" class="touch-buttons" aria-label="Touch controls">
+          <button type="button" data-act="taunt" class="tb tb-taunt">Taunt</button>
+          <button type="button" data-act="dash" class="tb tb-dash">Dash</button>
+          <button type="button" data-act="attack" class="tb tb-attack">Attack</button>
+          <button type="button" data-act="jump" class="tb tb-jump">Jump</button>
+        </div>
         <div id="countdown" class="countdown" hidden aria-live="assertive"></div>
 
         <!-- Floating, draggable menu button + its panel -->
@@ -125,21 +101,21 @@
         <div id="panel" class="panel" hidden>
           <div class="panel-head">
             <span>Room <span id="game-code" class="code"></span></span>
-            <span id="mode-tag" class="mode-tag"></span>
+            <span id="mode-tag" class="mode-tag">Arena</span>
           </div>
           <ul id="game-players" class="player-list compact"></ul>
           <ol id="log" class="log"></ol>
           <div class="toggles">
-            <label class="check"><input type="checkbox" id="opt-stick" /> <span>Drag to act</span></label>
+            <label class="check"><input type="checkbox" id="opt-touch" /> <span>Touch controls</span></label>
           </div>
           <details class="help">
             <summary>Controls</summary>
             <ul>
-              <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows: act in a direction. Press two together for diagonals; press twice to move 2.</li>
-              <li><kbd>1</kbd>–<kbd>5</kbd>: Shield, Bow, Spear, Horse, Heal. Same key again: back to moving.</li>
-              <li><kbd>1</kbd> raises the shield where you last moved; <kbd>1</kbd> again lowers it.</li>
-              <li>Drag anywhere on the arena to aim, release to act.</li>
-              <li>Act before your turn to queue a pre-move. <kbd>Esc</kbd> cancels.</li>
+              <li><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd>: walk. Double tap: dash (also in the air).</li>
+              <li><kbd>W</kbd> / <kbd>↑</kbd> / <kbd>Space</kbd>: jump (hold for a higher jump).</li>
+              <li><kbd>S</kbd> / <kbd>↓</kbd>: drop down through the platform.</li>
+              <li><kbd>J</kbd>: attack · <kbd>K</kbd>: taunt · <kbd>L</kbd> / <kbd>Shift</kbd>: dash.</li>
+              <li>Touch: drag on the left for the thumbstick (flick up to jump, down to drop, double flick to dash), buttons on the right.</li>
               <li><kbd>T</kbd>: open the chat. <kbd>Esc</kbd> closes it.</li>
             </ul>
           </details>

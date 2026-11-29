@@ -1,0 +1,195 @@
+// Canvas renderer for the arena. Placeholder art for now: every fighter is a
+// box in its player's colour with its current state written on it.
+//
+//   const r = createRenderer(canvas);
+//   r.draw({ fighters: [{ f, player, me }], time })
+//
+// Each browser has its own Camera — its own point of view. Today the room fits
+// on screen, so the camera just frames the whole world ('fit'). When maps get
+// bigger, switch it to 'follow' and it will track your fighter (clamped to the
+// world's edges) — nothing else needs to change.
+
+import { WORLD, PLATFORMS, PHYS, attackBox } from './sim.js';
+
+export class Camera {
+  constructor(mode = 'fit') {
+    this.mode = mode; // 'fit' | 'follow'
+    this.cx = WORLD.width / 2; // world point at the centre of the view
+    this.cy = WORLD.height / 2;
+    this.zoom = 1; // screen px per world px
+    this.followZoom = 1.4;
+  }
+  /** Call every frame with the canvas size (CSS px) and the fighter to follow. */
+  update(viewW, viewH, target) {
+    if (this.mode === 'follow' && target) {
+      this.zoom = Math.max(this.followZoom * Math.min(viewW / WORLD.width, viewH / WORLD.height), Math.max(viewW / WORLD.width, viewH / WORLD.height));
+      const halfW = viewW / this.zoom / 2;
+      const halfH = viewH / this.zoom / 2;
+      const tx = Math.min(WORLD.width - halfW, Math.max(halfW, target.x));
+      const ty = Math.min(WORLD.height - halfH, Math.max(halfH, target.y - PHYS.height));
+      this.cx += (tx - this.cx) * 0.15; // ease, so it doesn't jerk
+      this.cy += (ty - this.cy) * 0.15;
+    } else {
+      this.zoom = Math.min(viewW / WORLD.width, viewH / WORLD.height);
+      this.cx = WORLD.width / 2;
+      this.cy = WORLD.height / 2;
+    }
+  }
+  /** Apply world → screen transform to a 2D context. */
+  apply(g, viewW, viewH) {
+    g.translate(viewW / 2, viewH / 2);
+    g.scale(this.zoom, this.zoom);
+    g.translate(-this.cx, -this.cy);
+  }
+}
+
+// The state names, as shown on the boxes (sprites will replace these later).
+export const STATE_LABEL = {
+  idle: 'IDLE',
+  walking: 'WALKING',
+  dashing: 'DASHING',
+  jumping: 'JUMPING',
+  'jump-dashing': 'JUMP-DASHING',
+  'hit-recovery': 'HIT-RECOVERY',
+  attacking: 'ATTACKING',
+  taunting: 'TAUNTING',
+};
+
+export function createRenderer(canvas) {
+  const g = canvas.getContext('2d');
+  const camera = new Camera('fit');
+  let viewW = 0;
+  let viewH = 0;
+
+  function resize() {
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    const r = canvas.getBoundingClientRect();
+    viewW = Math.max(1, r.width);
+    viewH = Math.max(1, r.height);
+    const w = Math.round(viewW * dpr);
+    const h = Math.round(viewH * dpr);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function drawWorld() {
+    // Sky / back wall
+    const sky = g.createLinearGradient(0, 0, 0, WORLD.height);
+    sky.addColorStop(0, '#2a2433');
+    sky.addColorStop(1, '#4a3a33');
+    g.fillStyle = sky;
+    g.fillRect(0, 0, WORLD.width, WORLD.height);
+    // Arena wall stripes
+    g.fillStyle = 'rgba(255,255,255,0.03)';
+    for (let x = 0; x < WORLD.width; x += 160) g.fillRect(x, 0, 80, WORLD.floorY);
+    // Floor (sand)
+    g.fillStyle = '#b8935a';
+    g.fillRect(0, WORLD.floorY, WORLD.width, WORLD.height - WORLD.floorY);
+    g.fillStyle = '#d9b87a';
+    g.fillRect(0, WORLD.floorY, WORLD.width, 6);
+    // Platforms (stone)
+    for (const p of PLATFORMS) {
+      g.fillStyle = '#6d6a72';
+      g.fillRect(p.x, p.y, p.w, p.h);
+      g.fillStyle = '#a19da8';
+      g.fillRect(p.x, p.y, p.w, 4);
+      g.fillStyle = 'rgba(0,0,0,0.25)';
+      g.fillRect(p.x, p.y + p.h, p.w, 6);
+    }
+  }
+
+  function text(str, x, y, size, color = '#fff', weight = 700) {
+    g.font = `${weight} ${size}px system-ui, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineWidth = Math.max(2, size / 4);
+    g.lineJoin = 'round';
+    g.strokeStyle = 'rgba(10,8,12,0.85)';
+    g.strokeText(str, x, y);
+    g.fillStyle = color;
+    g.fillText(str, x, y);
+  }
+
+  function drawFighter({ f, player, me }, time) {
+    const w = PHYS.width;
+    const h = PHYS.height;
+    const x = f.x - w / 2;
+    const y = f.y - h;
+    const blink = f.invuln > 0 && Math.floor(time / 70) % 2 === 0;
+
+    // Shadow
+    g.fillStyle = 'rgba(0,0,0,0.25)';
+    g.beginPath();
+    g.ellipse(f.x, f.y + 2, w * 0.6, 6, 0, 0, Math.PI * 2);
+    g.fill();
+
+    g.save();
+    g.globalAlpha = blink ? 0.35 : 1;
+    // Squash & stretch hints so states read at a glance
+    let sx = 1;
+    let sy = 1;
+    if (f.state === 'dashing' || f.state === 'jump-dashing') [sx, sy] = [1.3, 0.8];
+    else if (f.state === 'jumping') [sx, sy] = f.vy < 0 ? [0.88, 1.1] : [0.95, 1.04];
+    g.translate(f.x, f.y);
+    g.scale(sx, sy);
+    g.translate(-f.x, -f.y);
+
+    g.fillStyle = f.state === 'hit-recovery' ? '#ffffff' : player.color;
+    g.fillRect(x, y, w, h);
+    g.lineWidth = me ? 4 : 2.5;
+    g.strokeStyle = me ? '#fff' : 'rgba(10,8,12,0.9)';
+    g.strokeRect(x, y, w, h);
+    // Facing: an "eye" on the side it looks at
+    g.fillStyle = 'rgba(10,8,12,0.9)';
+    g.fillRect(f.facing > 0 ? x + w - 14 : x + 6, y + 16, 8, 8);
+    g.restore();
+
+    // Sword: faint while winding up, bright while it can hit
+    if (f.state === 'attacking') {
+      const box = attackBox(f);
+      const sw = box ?? { x: f.facing > 0 ? f.x + w / 2 - 8 : f.x - w / 2 + 8 - PHYS.attackReach * 0.5, y: f.y - h * 0.8, w: PHYS.attackReach * 0.5, h: h * 0.45 };
+      g.fillStyle = box ? 'rgba(255,255,240,0.85)' : 'rgba(255,255,240,0.25)';
+      g.fillRect(sw.x, sw.y, sw.w, sw.h);
+    }
+
+    // State label on the box, name + health above
+    text(STATE_LABEL[f.state] ?? f.state, f.x, y + h / 2 + 8, 13);
+    text(player.name, f.x, y - 30, 16, player.color);
+    const n = player.maxHp;
+    const pip = 9;
+    const gap = 3;
+    const total = n * pip + (n - 1) * gap;
+    for (let i = 0; i < n; i++) {
+      g.fillStyle = i < player.hp ? '#e5484d' : 'rgba(255,255,255,0.2)';
+      g.fillRect(f.x - total / 2 + i * (pip + gap), y - 16, pip, pip);
+    }
+    if (me) {
+      g.fillStyle = '#fff';
+      g.beginPath();
+      g.moveTo(f.x - 7, y - 50);
+      g.lineTo(f.x + 7, y - 50);
+      g.lineTo(f.x, y - 42);
+      g.fill();
+    }
+  }
+
+  return {
+    camera,
+    draw({ fighters, time = performance.now(), follow = null }) {
+      resize();
+      camera.update(viewW, viewH, follow);
+      g.save();
+      g.fillStyle = '#121016';
+      g.fillRect(0, 0, viewW, viewH);
+      camera.apply(g, viewW, viewH);
+      drawWorld();
+      // Me last, so I'm always on top
+      const order = [...fighters].sort((a, b) => Number(a.me) - Number(b.me));
+      for (const fd of order) drawFighter(fd, time);
+      g.restore();
+    },
+  };
+}
