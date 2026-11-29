@@ -40,13 +40,13 @@ Hitting someone deals 1 damage, and they **respawn on the empty tile farthest fr
 | Action | What it does |
 |---|---|
 | 👣 **Move** (default) | To any tile up to 2 away (you can step over others). Landing on an enemy hits them and you take their tile. |
-| 🛡️ **Shield** | Free action. Raising it faces the way you last moved; tap a neighbouring tile or press a direction to re-aim. Tap the button again to lower it. It blocks **one** hit from that direction, then breaks and can't be raised for your next 2 turns (real-time: 2× the cooldown). While it's up you can only move 1 tile and can't use Horse. |
+| 🛡️ **Shield** | Free action. Raising it faces the way you last moved; tap a neighbouring tile or press a direction to re-aim. Tap the button again to lower it. It blocks **one arrow** (Bow) from that direction, then breaks and can't be raised for your next 2 turns (real-time: 2× the cooldown). While it's up you can only move 1 tile and can't use Horse. |
 | 🏹 **Bow** | Pick a direction. The arrow flies across the whole board and hits the first gladiator in its path. Not allowed on your first turn. |
 | 🔱 **Spear** | Hit an enemy up to 3 tiles away in a straight or diagonal line. The first piece in a line stops the spear. |
 | 🐎 **Horse** | Charge up to 6 tiles in a straight line, jumping over anything. Only the landing tile is hit. Usable every other turn. |
 | ❤️ **Heal** | Uses this turn only. You get +1 health (max 3) when your next turn starts; getting hit before then cancels it. Then it recharges, longer each time: 5, 7, 10, 14, 19, … turns (the n-th heal costs 4 + n(n+1)/2). |
 
-"From that direction" means the 8-way direction from the defender toward the attacker. A shield facing ↗ blocks anything coming from up-right, at any distance. Attacking into a shield is allowed, and the target shows a dashed steel ring: the hit does no damage, breaks the shield, and the attacker stays where they were (their turn or cooldown is still spent). An arrow that hits a shield stops there.
+"From that direction" means the 8-way direction from the defender toward the shooter. A shield facing ↗ blocks an arrow coming from up-right, at any distance: the arrow stops there and does no damage, and the shield breaks. **Only arrows are blocked.** Tackles, spears and horse charges go straight through and deal damage as usual.
 
 All the numbers (ranges, health, size limits, cooldown limits) are in `RULES` at the top of `src/game.js`.
 

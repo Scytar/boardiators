@@ -131,7 +131,10 @@ const isDir = (d) => Array.isArray(d) && DIRS.some((x) => sameDir(x, d));
 const dirTowards = (from, to) => [Math.sign(to[0] - from[0]), Math.sign(to[1] - from[1])];
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-/** Does `defender`'s shield stop an attack coming from `sourcePos`? */
+/**
+ * Does `defender`'s shield stop an ARROW coming from `sourcePos`?
+ * The shield only blocks the bow; tackles, horse charges and spears go through.
+ */
 export function shieldBlocks(defender, sourcePos) {
   return sameDir(defender.shieldDir, dirTowards(defender.pos, sourcePos));
 }
@@ -222,7 +225,7 @@ export function moveTargets(s, playerId) {
       const y = p.pos[1] + dy;
       if ((!dx && !dy) || !inBounds(s, x, y)) continue;
       const other = pieceAt(s, x, y);
-      out.push({ x, y, hit: Boolean(other), blocked: Boolean(other && shieldBlocks(other, p.pos)) });
+      out.push({ x, y, hit: Boolean(other), blocked: false });
     }
   }
   return out;
@@ -239,7 +242,7 @@ export function spearTargets(s, playerId) {
       if (!inBounds(s, x, y)) break;
       const other = pieceAt(s, x, y);
       if (other) {
-        out.push({ x, y, hit: true, blocked: shieldBlocks(other, p.pos) });
+        out.push({ x, y, hit: true, blocked: false });
         break; // like a queen: the first piece in the line stops the spear
       }
     }
@@ -257,7 +260,7 @@ export function horseTargets(s, playerId) {
       const y = p.pos[1] + dy * k;
       if (!inBounds(s, x, y)) break;
       const other = pieceAt(s, x, y); // pieces in between are jumped over
-      out.push({ x, y, hit: Boolean(other), blocked: Boolean(other && shieldBlocks(other, p.pos)) });
+      out.push({ x, y, hit: Boolean(other), blocked: false });
     }
   }
   return out;
@@ -514,15 +517,10 @@ const handlers = {
     if (!containsTile(moveTargets(s, sender), to)) return 'Illegal move';
     const from = p.pos;
     const victim = pieceAt(s, to[0], to[1]);
-    if (victim && shieldBlocks(victim, from)) {
-      setLast(s, 'move', p, [from, victim.pos], victim.pos, true);
-      breakShield(s, victim, p, 'tackle', now); // attacker bounces off and stays put
-    } else {
-      p.pos = [to[0], to[1]];
-      p.facing = dirTowards(from, p.pos);
-      setLast(s, 'move', p, [from, p.pos], victim ? p.pos : null);
-      if (victim) damage(s, victim, p, 'tackled');
-    }
+    p.pos = [to[0], to[1]];
+    p.facing = dirTowards(from, p.pos);
+    setLast(s, 'move', p, [from, p.pos], victim ? p.pos : null);
+    if (victim) damage(s, victim, p, 'tackled'); // the shield doesn't stop tackles
     endTurn(s, p, now);
   },
 
@@ -534,16 +532,11 @@ const handlers = {
     if (!containsTile(horseTargets(s, sender), to)) return 'Illegal charge';
     const from = p.pos;
     const victim = pieceAt(s, to[0], to[1]);
-    if (victim && shieldBlocks(victim, from)) {
-      setLast(s, 'horse', p, line(from, victim.pos), victim.pos, true);
-      breakShield(s, victim, p, 'charge', now); // horse is turned away; rider stays put
-    } else {
-      p.pos = [to[0], to[1]];
-      p.facing = dirTowards(from, p.pos);
-      setLast(s, 'horse', p, line(from, p.pos), victim ? p.pos : null);
-      if (victim) damage(s, victim, p, 'trampled');
-      else log(s, `${p.name} charged on horseback`);
-    }
+    p.pos = [to[0], to[1]];
+    p.facing = dirTowards(from, p.pos);
+    setLast(s, 'horse', p, line(from, p.pos), victim ? p.pos : null);
+    if (victim) damage(s, victim, p, 'trampled'); // the shield doesn't stop charges
+    else log(s, `${p.name} charged on horseback`);
     endTurn(s, p, now);
     startSkillCooldown(s, p, 'horse', now); // usable every other turn
   },
@@ -555,10 +548,8 @@ const handlers = {
     if (err) return err;
     if (!containsTile(spearTargets(s, sender), to)) return 'Out of reach';
     const victim = pieceAt(s, to[0], to[1]);
-    const blocked = shieldBlocks(victim, p.pos);
-    setLast(s, 'spear', p, line(p.pos, to).slice(1), [to[0], to[1]], blocked);
-    if (blocked) breakShield(s, victim, p, 'spear', now);
-    else damage(s, victim, p, 'speared');
+    setLast(s, 'spear', p, line(p.pos, to).slice(1), [to[0], to[1]]);
+    damage(s, victim, p, 'speared'); // the shield doesn't stop spears
     endTurn(s, p, now);
   },
 
