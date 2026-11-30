@@ -7,11 +7,12 @@
 // its decision in between, so it reacts like a person rather than instantly:
 //   • go after the nearest opponent: climb platform to platform, drop down,
 //     jump walls and leap over pits (never walk or dash into one),
-//   • swing when they're within sword reach,
+//   • swing when they're within sword reach (in the air that's the overhead
+//     jump attack), and sometimes dash in with a dash attack,
 //   • dash in when far away, (hard) dodge an incoming swing,
 //   • and now and then, taunt from a safe distance.
 
-import { NO_INPUT, PHYS, MAP, groundAt, platformY } from './sim.js';
+import { NO_INPUT, PHYS, MAP, ATTACKS, groundAt, platformY } from './sim.js';
 import { lineY } from './maps.js';
 
 const HW = PHYS.width / 2;
@@ -24,6 +25,10 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   if (mem.wait > 0) {
     // Between decisions: keep doing the same, but react to the terrain every frame.
     const out = { ...NO_INPUT };
+    if (mem.attackNext && (me.state === 'dashing' || me.state === 'jump-dashing')) {
+      out.attack = true; // the second half of a dash attack
+      mem.attackNext = false;
+    }
     terrain(me, mem, out);
     return { ...out, x: mem.x ?? 0, down: Boolean(mem.down), jumpHeld: mem.hold > 0 };
   }
@@ -69,18 +74,24 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   terrain(me, mem, out);
 
   const closeEnough = adx < reach && Math.abs(dy) < PHYS.height * 0.8;
-  const busy = me.state === 'attacking' || me.state === 'dashing' || me.state === 'jump-dashing' || me.state === 'taunting';
+  const busy = me.state in ATTACKS || me.state === 'dashing' || me.state === 'jump-dashing' || me.state === 'taunting';
   if (closeEnough && !busy) {
     if (me.facing !== dir) mem.x = dir; // turn first, swing on the next decision
     else out.attack = true;
   }
 
   // Hard bots dodge a swing that's coming at them.
-  if (difficulty === 'hard' && target.state === 'attacking' && adx < reach * 1.4 && !out.attack && rand() < 0.6) {
+  mem.attackNext = false;
+  if (difficulty === 'hard' && target.state in ATTACKS && adx < reach * 1.4 && !out.attack && rand() < 0.6) {
     if (me.grounded && rand() < 0.5) {
       out.jump = true;
       mem.hold = 0.3;
     } else if (clearPath(me, -dir)) out.dash = -dir;
+  } else if (!busy && !out.attack && me.dashCd <= 0 && adx > reach && adx < 230 && Math.abs(dy) < PHYS.height && clearPath(me, dir) && rand() < (difficulty === 'hard' ? 0.35 : 0.15)) {
+    out.dash = dir; // dash attack: dash in now, swing on the next frame
+    mem.x = dir;
+    mem.attackNext = true;
+    mem.wait = Math.min(mem.wait, 0.1);
   } else if (adx > 480 && me.dashCd <= 0 && !busy && clearPath(me, dir) && rand() < (difficulty === 'hard' ? 0.45 : 0.25)) {
     out.dash = dir; // close the distance quickly
   }

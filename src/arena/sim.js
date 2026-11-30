@@ -10,6 +10,8 @@
 //     │        │                │  ▲                              │
 //     │        └──double tap──▶ dashing ──(ends)──▶ idle / walking / jumping
 //     ├──attack──▶ attacking ──(ends)──▶ idle / walking / jumping
+//     │   jumping ──attack──▶ jump-attacking (overhead, top → bottom, wide)
+//     │   dashing / jump-dashing ──attack──▶ dash-attacking (huge rising swing, long recovery)
 //     ├──taunt───▶ taunting  ──(ends)──▶ idle
 //     ├── any state ──(hit)──▶ hit-recovery ──(ends)──▶ idle / jumping
 //     └── any state ──(fell into a pit)──▶ fallen ──respawnFighter()──▶ idle
@@ -52,6 +54,11 @@ export const PHYS = Object.freeze({
   attackActive: [0.07, 0.17], // the window when it can hit
   attackReach: 60,
   attackLunge: 140, // small forward step when swinging on the ground
+  jumpAttackTime: 0.38, // jump attack: an overhead swing from top to bottom
+  jumpAttackActive: [0.08, 0.21],
+  dashAttackTime: 0.8, // dash attack: a huge swing from bottom to top...
+  dashAttackActive: [0.07, 0.25], // ...then a long, punishable recovery
+  dashAttackSpeed: 900, // keeps the dash's momentum, sliding to a stop
   tauntTime: 1.0,
   hitRecovery: 0.38, // stunned, no control
   knockback: [560, 460], // [sideways, upwards] px/s
@@ -209,7 +216,7 @@ export const STATES = {
         doJump(f); // late jump right after leaving an edge
         return null;
       }
-      if (f.atkBuf > 0) return 'attacking';
+      if (f.atkBuf > 0) return 'jump-attacking';
       if (canDash(f, inp) && f.airDash) return 'jump-dashing';
       if (f.grounded && f.vy >= 0) return groundChoices(f, inp);
       return null;
@@ -227,6 +234,7 @@ export const STATES = {
     },
     update(f, inp) {
       f.vx = f.dashDir * PHYS.dashSpeed;
+      if (f.atkBuf > 0) return 'dash-attacking';
       if (f.jumpBuf > 0 && (f.grounded || f.coyote > 0)) {
         doJump(f); // dash-jump keeps the momentum
         return 'jumping';
@@ -247,10 +255,45 @@ export const STATES = {
     },
     update(f, inp) {
       f.vx = f.dashDir * PHYS.dashSpeed;
+      if (f.atkBuf > 0) return 'dash-attacking';
       if (f.t >= PHYS.dashTime) {
         f.vx = f.dashDir * PHYS.walkSpeed;
         return settle(f, inp);
       }
+      return null;
+    },
+  },
+
+  'jump-attacking': {
+    // In the air: the sword comes down over your head in front of you.
+    enter(f) {
+      f.atkId++;
+      f.atkBuf = 0;
+    },
+    update(f, inp, dt) {
+      if (f.grounded) f.vx = approach(f.vx, 0, PHYS.groundAccel * 0.5 * dt);
+      else f.vx = approach(f.vx, Math.sign(inp.x) * PHYS.walkSpeed * 0.7, PHYS.airAccel * dt);
+      if (!f.jumpHeld && f.vy < 0 && !f.cut) {
+        f.vy *= PHYS.jumpCut;
+        f.cut = true;
+      }
+      if (f.t >= PHYS.jumpAttackTime) return settle(f, inp);
+      return null;
+    },
+  },
+
+  'dash-attacking': {
+    // Out of a dash: a huge rising swing, then a long recovery you can't cancel.
+    enter(f) {
+      f.atkId++;
+      f.atkBuf = 0;
+      f.facing = f.dashDir;
+      f.vx = f.dashDir * PHYS.dashAttackSpeed;
+    },
+    update(f, inp, dt) {
+      const decel = f.grounded ? PHYS.groundAccel * 0.3 : PHYS.airAccel * 0.15;
+      f.vx = approach(f.vx, 0, decel * dt);
+      if (f.t >= PHYS.dashAttackTime) return settle(f, inp);
       return null;
     },
   },
@@ -411,12 +454,23 @@ function integrate(f, dt, gravity) {
 
 export const hurtbox = (f) => ({ x: f.x - HW, y: f.y - PHYS.height, w: PHYS.width, h: PHYS.height });
 
-/** The sword's hitbox while the swing is active, else null. */
+// Every attack: how long it lasts, when it can hit, and its hitbox while it can,
+// relative to the fighter (fwd: from the body's centre towards where it faces;
+// up/down: from the feet, in multiples of the body height).
+export const ATTACKS = Object.freeze({
+  attacking: { time: PHYS.attackTime, active: PHYS.attackActive, fwd: [HW - 8, HW - 8 + PHYS.attackReach], up: 0.88, down: -0.26 }, // thrust
+  'jump-attacking': { time: PHYS.jumpAttackTime, active: PHYS.jumpAttackActive, fwd: [-14, 92], up: 1.3, down: 0.2 }, // wide, overhead to below the feet
+  'dash-attacking': { time: PHYS.dashAttackTime, active: PHYS.dashAttackActive, fwd: [-20, 128], up: 1.75, down: 0.05 }, // huge
+});
+
+/** The sword's hitbox while a swing is active, else null. */
 export function attackBox(f) {
-  if (f.state !== 'attacking' || f.t < PHYS.attackActive[0] || f.t > PHYS.attackActive[1]) return null;
-  const w = PHYS.attackReach;
-  const x = f.facing > 0 ? f.x + HW - 8 : f.x - HW + 8 - w;
-  return { x, y: f.y - PHYS.height * 0.88, w, h: PHYS.height * 0.62 };
+  const a = ATTACKS[f.state];
+  if (!a || f.t < a.active[0] || f.t > a.active[1]) return null;
+  const [n, far] = a.fwd;
+  const x = f.facing > 0 ? f.x + n : f.x - far;
+  const top = f.y - PHYS.height * a.up;
+  return { x, y: top, w: far - n, h: f.y + PHYS.height * a.down - top };
 }
 
 export const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;

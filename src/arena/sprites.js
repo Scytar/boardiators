@@ -1,5 +1,5 @@
-// Gladiator sprite sheet: one row per animation, 96x64 frames, feet at the
-// bottom centre (48, 63). Frames are wide so the sword thrust fits. Art faces right; the renderer mirrors it for left.
+// Gladiator sprite sheet: one row per animation, 128x96 frames, feet at the
+// bottom centre (64, 95). Frames are big so the thrust and the overhead swings fit. Art faces right; the renderer mirrors it for left.
 //
 //   assets/sprites/gladiator.png       the sprites
 //   assets/sprites/gladiator-tint.png  same layout; white-ish where the art takes
@@ -11,9 +11,9 @@
 import { PHYS } from './sim.js';
 import { VERSION } from '../version.js';
 
-export const FRAME_W = 96;
-export const FRAME_H = 64;
-export const ANCHOR = { x: 48, y: 63 };
+export const FRAME_W = 128;
+export const FRAME_H = 96;
+export const ANCHOR = { x: 64, y: 95 };
 export const SCALE = 1.4; // world px per sprite px (≈ the 84 px hitbox, helmet to feet)
 
 const A = PHYS.attackTime;
@@ -28,7 +28,11 @@ export const ANIMS = {
   // frames 2–3 cover PHYS.attackActive (0.07–0.17 s): the thrust lands while the hit counts
   attacking: { row: 6, durs: [0.035, 0.035, 0.05, 0.05, 0.07, A - 0.24], loop: false },
   taunting: { row: 7, durs: [0.12, 0.16, 0.18, 0.18, 0.18, 0.18], loop: false },
-  'hit-recovery': { row: 8, durs: [0.12, 0.14, 0.12], loop: false },
+  // frames 2–3 cover PHYS.jumpAttackActive (0.08–0.21 s)
+  'jump-attacking': { row: 8, durs: [0.05, 0.03, 0.06, 0.07, PHYS.jumpAttackTime - 0.21], loop: false },
+  // frames 1–3 cover PHYS.dashAttackActive (0.07–0.25 s), then a long recovery
+  'dash-attacking': { row: 9, durs: [0.07, 0.06, 0.06, 0.06, 0.3, PHYS.dashAttackTime - 0.55], loop: false },
+  'hit-recovery': { row: 10, durs: [0.12, 0.14, 0.12], loop: false },
 };
 
 /** Which animation and frame to show for a fighter. */

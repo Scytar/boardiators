@@ -10,7 +10,7 @@
 // bigger, switch it to 'follow' and it will track your fighter (clamped to the
 // world's edges) — nothing else needs to change.
 
-import { MAP, PHYS, attackBox } from './sim.js';
+import { MAP, PHYS, ATTACKS, attackBox } from './sim.js';
 import { paintColosseum } from './colosseum.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
 import { loadSprites, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
@@ -56,6 +56,8 @@ export const STATE_LABEL = {
   'jump-dashing': 'JUMP-DASHING',
   'hit-recovery': 'HIT-RECOVERY',
   attacking: 'ATTACKING',
+  'jump-attacking': 'JUMP-ATTACK',
+  'dash-attacking': 'DASH-ATTACK',
   taunting: 'TAUNTING',
 };
 
@@ -206,6 +208,7 @@ export function createRenderer(canvas) {
 
     if (sprites) drawSprite(f, player, me, blink, time);
     else drawBox(f, player, me, blink, x, y, w, h);
+    drawSlash(f, player.color);
     drawOverhead({ f, player, me, say }, y);
   }
 
@@ -225,6 +228,50 @@ export function createRenderer(canvas) {
       g.globalCompositeOperation = 'lighter';
       g.globalAlpha = 0.6;
       g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H);
+    }
+    g.restore();
+  }
+
+  // Slash trails for the big swings, sweeping along with the active window.
+  // Angles are for a fighter facing right: 0 = forward, positive = down.
+  const SLASHES = {
+    'jump-attacking': { from: -110, to: 75, r: 78, fwd: 8, up: 0.55 }, // top → bottom
+    'dash-attacking': { from: 40, to: -120, r: 100, fwd: 22, up: 0.75 }, // bottom → top, huge
+  };
+  function drawSlash(f, color) {
+    const sl = SLASHES[f.state];
+    if (!sl) return;
+    const [a0, a1] = ATTACKS[f.state].active;
+    const fade = 0.14; // the trail lingers a little after the hit window
+    if (f.t < a0 || f.t > a1 + fade) return;
+    const p = Math.min(1, (f.t - a0) / (a1 - a0));
+    const alpha = f.t > a1 ? 1 - (f.t - a1) / fade : 1;
+    const cx = f.x + f.facing * sl.fwd;
+    const cy = f.y - PHYS.height * sl.up;
+    const end = sl.from + (sl.to - sl.from) * p;
+    const start = sl.from + (end - sl.from) * Math.max(0, 1 - 0.75 / Math.max(p, 0.01)); // trail length ≈ 75% of the sweep
+    const pts = [];
+    const n = 36;
+    for (let i = 0; i <= n; i++) {
+      const a = ((start + ((end - start) * i) / n) * Math.PI) / 180;
+      pts.push([cx + f.facing * Math.cos(a) * sl.r, cy + Math.sin(a) * sl.r]);
+    }
+    g.save();
+    g.lineCap = 'butt';
+    // tapered: thin at the old end, thick at the sword
+    for (let i = 1; i < pts.length; i++) {
+      const k = i / (pts.length - 1);
+      g.globalAlpha = alpha * (0.15 + 0.6 * k);
+      g.strokeStyle = color;
+      g.lineWidth = 4 + 16 * k;
+      g.beginPath();
+      g.moveTo(...pts[i - 1]);
+      g.lineTo(...pts[i]);
+      g.stroke();
+      g.globalAlpha = alpha * (0.3 + 0.7 * k);
+      g.strokeStyle = '#fffaf0';
+      g.lineWidth = 2 + 5 * k;
+      g.stroke();
     }
     g.restore();
   }
@@ -252,7 +299,7 @@ export function createRenderer(canvas) {
     g.restore();
 
     // Sword: faint while winding up, bright while it can hit
-    if (f.state === 'attacking') {
+    if (f.state in ATTACKS) {
       const box = attackBox(f);
       const sw = box ?? { x: f.facing > 0 ? f.x + w / 2 - 8 : f.x - w / 2 + 8 - PHYS.attackReach * 0.5, y: f.y - h * 0.8, w: PHYS.attackReach * 0.5, h: h * 0.45 };
       g.fillStyle = box ? 'rgba(255,255,240,0.85)' : 'rgba(255,255,240,0.25)';

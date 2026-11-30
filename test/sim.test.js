@@ -18,7 +18,7 @@ const secs = (s) => Math.round(s / SIM_DT);
 const at = (x, y = WORLD.floorY) => Object.assign(spawnFighter('a', 0), { x, y });
 
 test('the 8 states exist (+ fallen, for pits)', () => {
-  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-dashing', 'jumping', 'taunting', 'walking'].sort());
+  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-attacking', 'jump-dashing', 'jumping', 'taunting', 'walking'].sort());
 });
 
 test('idle ⇄ walking, facing follows the input', () => {
@@ -106,7 +106,7 @@ test('jump-dash: once per jump, floats, landing gives it back', () => {
   assert.equal(f.airDash, true);
 });
 
-test('attack: a swing with an active window; facing is locked; buffered during a dash', () => {
+test('attack: a swing with an active window; facing is locked', () => {
   const f = at(400);
   f.facing = 1;
   run(f, I({ attack: true }));
@@ -120,11 +120,46 @@ test('attack: a swing with an active window; facing is locked; buffered during a
   assert.equal(f.state, 'idle');
   assert.equal(attackBox(f), null);
 
+});
+
+test('jump attack: overhead swing in the air with a wide hitbox', () => {
+  const f = at(400);
+  f.facing = 1;
+  run(f, I({ jump: true, jumpHeld: true }), 5);
+  run(f, I({ attack: true, jumpHeld: true }));
+  assert.equal(f.state, 'jump-attacking');
+  run(f, I({ jumpHeld: true }), secs(0.12));
+  const box = attackBox(f);
+  assert.ok(box, 'active');
+  const thrust = { w: PHYS.attackReach, h: PHYS.height * 0.62 };
+  assert.ok(box.w > thrust.w && box.h > PHYS.height, 'wider and taller than the thrust');
+  assert.ok(box.y < f.y - PHYS.height && box.y + box.h > f.y, 'from above the head to below the feet');
+  run(f, I(), secs(PHYS.jumpAttackTime));
+  assert.notEqual(f.state, 'jump-attacking');
+});
+
+test('dash attack: from a dash, huge rising swing, long recovery', () => {
   const g = at(400);
   run(g, I({ dash: 1 }));
-  run(g, I({ attack: true }), 1); // pressed mid-dash
-  run(g, I(), secs(PHYS.dashTime));
-  assert.equal(g.state, 'attacking');
+  run(g, I({ attack: true })); // pressed mid-dash
+  assert.equal(g.state, 'dash-attacking');
+  assert.ok(g.vx > PHYS.walkSpeed, 'keeps the dash momentum');
+  run(g, I(), secs(0.15));
+  const box = attackBox(g);
+  assert.ok(box && box.w > 120 && box.h > PHYS.height * 1.4, 'huge');
+  // Recovery: still committed long after the swing is over
+  run(g, I({ x: -1, jump: true, attack: true }), secs(PHYS.dashAttackActive[1] + 0.3 - 0.15));
+  assert.equal(g.state, 'dash-attacking');
+  assert.equal(attackBox(g), null, 'recovering: no hitbox');
+  run(g, I(), secs(PHYS.dashAttackTime));
+  assert.equal(g.state, 'idle');
+  // the same from an air dash
+  const h = at(400);
+  run(h, I({ jump: true, jumpHeld: true }), 5);
+  run(h, I({ dash: 1 }));
+  assert.equal(h.state, 'jump-dashing');
+  run(h, I({ attack: true }));
+  assert.equal(h.state, 'dash-attacking');
 });
 
 test('taunt: committed for its whole duration', () => {

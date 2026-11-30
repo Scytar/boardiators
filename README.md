@@ -57,7 +57,12 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
 | Chat | **Enter** or **T** opens it. **Enter** sends; **Enter** on an empty message (or **Esc**) closes it. | 💬 |
 
 - **Dash** works on the ground and once per jump in the air (**jump-dash**); landing gives the air dash back. It has a short cooldown.
-- **Attack** swings a sword in front of you. You can't turn around mid-swing. An attack pressed during a dash or another swing fires right after it.
+- **Attack** depends on what you're doing:
+  - **On the ground:** a quick thrust in front of you.
+  - **In the air (jump attack):** an overhead swing from top to bottom. Its hitbox is wide, from above your head to below your feet.
+  - **During a dash (dash attack, on the ground or in the air):** a huge swing from bottom to top that keeps the dash's momentum. Then comes a long recovery (0.8 s in all) you can't cancel, so a miss leaves you open.
+
+  You can't turn around mid-swing. An attack pressed during another swing fires right after it. Timings and hitboxes are `ATTACKS` / `PHYS` in `src/arena/sim.js`.
 - **Taunt** is a 1-second show-off you can't cancel, so it's a real risk.
 - Small touches that make it feel good: **coyote time** (you can still jump just after walking off an edge), a **jump buffer** (a jump pressed just before landing still happens) and variable jump height.
 - **Touch controls** turn on automatically on touch screens. The thumbstick appears wherever you put your thumb on the left side, and the buttons sit bottom-right. You can toggle them in the ☰ menu.
@@ -72,6 +77,7 @@ idle ⇄ walking ──jump──▶ jumping ──dash──▶ jump-dashing �
   │        │                │                                 
   │        └──double tap──▶ dashing ──(ends)──▶ idle / walking / jumping
   ├──attack──▶ attacking ──(ends)──▶ idle / walking / jumping
+  │   jumping ──attack──▶ jump-attacking · dashing / jump-dashing ──attack──▶ dash-attacking
   ├──taunt───▶ taunting  ──(ends)──▶ idle
   └── any state ──(hit)──▶ hit-recovery ──(ends)──▶ idle / jumping
 ```
@@ -82,7 +88,7 @@ Each state has an `enter` and an `update(f, input, dt)` that returns the next st
 
 ## Sprites
 
-Fighters are drawn from `assets/sprites/gladiator.png`. The sheet has one row per animation, and each frame is **96×64 px**. The feet sit at the bottom centre (48, 63) and the art faces right; the game mirrors it for left. In game every sprite pixel is drawn 1.4 world px wide (`SCALE` in `src/arena/sprites.js`), so the gladiator stands about as tall as the 48×84 hitbox.
+Fighters are drawn from `assets/sprites/gladiator.png`. The sheet has one row per animation, and each frame is **128×96 px**. The feet sit at the bottom centre (64, 95) and the art faces right; the game mirrors it for left. In game every sprite pixel is drawn 1.4 world px wide (`SCALE` in `src/arena/sprites.js`), so the gladiator stands about as tall as the 48×84 hitbox.
 
 | Row | Animation | Frames |
 |---|---|---|
@@ -94,7 +100,9 @@ Fighters are drawn from `assets/sprites/gladiator.png`. The sheet has one row pe
 | 5 | jump-dashing | 3 |
 | 6 | attacking: wind-up, thrust (frames 2–3 are when the hit counts), recover | 6 |
 | 7 | taunting | 6 |
-| 8 | hit-recovery | 3 |
+| 8 | jump-attacking: wind-up, overhead, down (frames 2–3 hit), follow-through | 5 |
+| 9 | dash-attacking: low wind-up, rising swing (frames 1–3 hit), long recovery | 6 |
+| 10 | hit-recovery | 3 |
 
 Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 
@@ -109,7 +117,7 @@ Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 
 ## Bots
 
-Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They go after the nearest gladiator: they climb platform to platform, drop down, jump walls and leap over pits to reach them (they check the ground ahead every frame and never dash towards a pit), swing when in reach, dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
+Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They dash attack from medium range now and then, and their swings in the air are jump attacks. They go after the nearest gladiator: they climb platform to platform, drop down, jump walls and leap over pits to reach them (they check the ground ahead every frame and never dash towards a pit), swing when in reach, dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
 
 ## Audio and screen effects
 

@@ -161,9 +161,18 @@ export const sfx = {
   // Arena moves
   jump: () => tone(300, { dur: 0.12, type: 'triangle', vol: 0.18, slideTo: 620 }),
   dash: () => noise({ dur: 0.16, vol: 0.22, freq: 2200 }),
-  swing: () => {
-    noise({ dur: 0.12, vol: 0.28, freq: 3200 }); // swish
-    tone(700, { dur: 0.1, type: 'sawtooth', vol: 0.06, slideTo: 300 });
+  /** kind 0 = thrust, 1 = jump attack (downward whoosh), 2 = dash attack (big rising whoosh) */
+  swing: (kind = 0) => {
+    if (kind === 0) {
+      noise({ dur: 0.12, vol: 0.28, freq: 3200 }); // swish
+      tone(700, { dur: 0.1, type: 'sawtooth', vol: 0.06, slideTo: 300 });
+    } else if (kind === 1) {
+      noise({ at: 0.06, dur: 0.16, vol: 0.32, freq: 2400 });
+      tone(900, { at: 0.06, dur: 0.16, type: 'sawtooth', vol: 0.07, slideTo: 200 });
+    } else {
+      noise({ at: 0.05, dur: 0.26, vol: 0.4, freq: 1800 });
+      tone(180, { at: 0.05, dur: 0.24, type: 'sawtooth', vol: 0.09, slideTo: 900 });
+    }
   },
   taunt: () => notes([[392, 0, 0.12], [523, 0.12, 0.12], [392, 0.24, 0.12], [659, 0.36, 0.25]], { type: 'square', vol: 0.12 }),
   // Combat

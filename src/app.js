@@ -612,6 +612,8 @@ function actionSounds(id, f) {
   if (f.state === 'jumping' && f.vy < -200 && was !== 'hit-recovery') sfx.jump();
   else if (f.state === 'dashing' || f.state === 'jump-dashing') sfx.dash();
   else if (f.state === 'attacking') sfx.swing();
+  else if (f.state === 'jump-attacking') sfx.swing(1);
+  else if (f.state === 'dash-attacking') sfx.swing(2);
   else if (f.state === 'taunting') sfx.taunt();
 }
 
