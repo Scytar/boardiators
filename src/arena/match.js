@@ -25,7 +25,7 @@
 //   m.onState(state)      call for every new game state
 //   m.stop()
 
-import { SIM_DT, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, applyHit, findHits, pack, unpack, PHYS } from './sim.js';
+import { SIM_DT, TIME_SCALE, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, applyHit, findHits, pack, unpack, PHYS } from './sim.js';
 import { botInput } from './bot.js';
 
 const SEND_EVERY = 2; // simulation steps per network update (60 Hz / 2 = 30 Hz)
@@ -79,7 +79,7 @@ export function startMatch({ session, input }) {
       if (!alive(id)) continue;
       const inp = L.bot ? (frozen ? null : botInput(L.f, fightersFor(id), L.mem, L.difficulty, SIM_DT)) : myInput;
       stepFighter(L.f, inp, SIM_DT, frozen);
-      if (L.f.state === 'fallen' && L.f.t >= PHYS.respawnTime) {
+      if (L.f.state === 'fallen' && L.f.t >= PHYS.respawnTime * TIME_SCALE) { // f.t is game time; respawnTime is real seconds
         respawnFighter(L.f, farthestSpot(fightersFor(id).filter((f) => f.state !== 'fallen').map((f) => f.x)));
       }
     }
@@ -91,8 +91,8 @@ export function startMatch({ session, input }) {
     const bodies = session.state.players.filter((p) => p.alive).map((p) => ({ id: p.id, f: latestOf(p.id) })).filter((b) => b.f);
     for (const hit of findHits(bodies, seenSwings)) {
       if ((mercyUntil.get(hit.victim) ?? 0) > now) continue;
-      mercyUntil.set(hit.victim, now + PHYS.invulnerable * 1000);
-      session.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir });
+      mercyUntil.set(hit.victim, now + (PHYS.invulnerable * 1000) / TIME_SCALE);
+      session.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg: hit.dmg });
     }
     if (seenSwings.size > 500) seenSwings.clear(); // old swings are long over
     for (const b of bodies) {

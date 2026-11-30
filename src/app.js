@@ -17,6 +17,7 @@ import { MAPS, MAP_IDS } from './arena/maps.js';
 import { startMatch } from './arena/match.js';
 import { createInput } from './arena/input.js';
 import { createRenderer } from './arena/render.js';
+import { MP } from './arena/sim.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -588,8 +589,33 @@ function tickArena(draw) {
   }
   renderer.draw({ fighters, follow: m.me() });
   placeArenaFx();
+  updateMpBar(m.me(), playerById(s, myId));
   updateCountdown(s);
   if (s.phase === Phase.OVER && ctx.overAt && performance.now() - ctx.overAt > 900 && $('#over').hidden) render();
+}
+
+/** Your MP bar: dark blue = MP, lighter blue = the part being charged. Only you see it. */
+let mpShown = '';
+let lastChargeLv = 0;
+function updateMpBar(f, me) {
+  const show = Boolean(f && me?.alive && f.state !== 'fallen');
+  const el = $('#mp');
+  if (el.hidden === show) el.hidden = !show;
+  if (!show) return;
+  const mp = f.mp;
+  const ch = f.charging ? f.charge : 0;
+  const key = `${mp.toFixed(1)}|${ch.toFixed(1)}`;
+  if (key !== mpShown) {
+    mpShown = key;
+    $('#mp-fill').style.width = `${mp}%`;
+    const c = $('#mp-charge').style;
+    c.left = `${mp - ch}%`;
+    c.width = `${ch}%`;
+  }
+  // a ping each time another section is fully charged
+  const lv = f.charging ? Math.floor(ch / MP.section + 1e-6) : 0;
+  if (lv > lastChargeLv) sfx.charged(lv);
+  lastChargeLv = lv;
 }
 
 /** Chat balloon: the player's latest message, shown for a few seconds (longer for longer ones). */
@@ -614,6 +640,8 @@ function actionSounds(id, f) {
   else if (f.state === 'attacking') sfx.swing();
   else if (f.state === 'jump-attacking') sfx.swing(1);
   else if (f.state === 'dash-attacking') sfx.swing(2);
+  else if (f.state === 'special') sfx.spin();
+  else if (f.state === 'hit-recovery' && f.heavy) sfx.mpBreak();
   else if (f.state === 'taunting') sfx.taunt();
 }
 

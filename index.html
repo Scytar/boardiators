@@ -5,31 +5,31 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#16151b" />
     <title>Boardiators</title>
-    <link rel="stylesheet" href="styles.css?v=0.18.0" />
+    <link rel="stylesheet" href="styles.css?v=0.19.0" />
     <!-- Cache busting: every file is loaded as "file?v=VERSION", so after an update the
          browser can never mix new and old files. Keep VERSION in sync with src/version.js
          (npm test checks it, and that every file in src/ is listed). -->
     <script type="importmap">
       {
         "imports": {
-          "./src/app.js": "./src/app.js?v=0.18.0",
-          "./src/fsm.js": "./src/fsm.js?v=0.18.0",
-          "./src/game.js": "./src/game.js?v=0.18.0",
-          "./src/music.js": "./src/music.js?v=0.18.0",
-          "./src/net.js": "./src/net.js?v=0.18.0",
-          "./src/net-config.js": "./src/net-config.js?v=0.18.0",
-          "./src/session.js": "./src/session.js?v=0.18.0",
-          "./src/sfx.js": "./src/sfx.js?v=0.18.0",
-          "./src/version.js": "./src/version.js?v=0.18.0",
-          "./src/arena/bot.js": "./src/arena/bot.js?v=0.18.0",
-          "./src/arena/input.js": "./src/arena/input.js?v=0.18.0",
-          "./src/arena/match.js": "./src/arena/match.js?v=0.18.0",
-          "./src/arena/render.js": "./src/arena/render.js?v=0.18.0",
-          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.18.0",
-          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.18.0",
-          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.18.0",
-          "./src/arena/maps.js": "./src/arena/maps.js?v=0.18.0",
-          "./src/arena/sim.js": "./src/arena/sim.js?v=0.18.0"
+          "./src/app.js": "./src/app.js?v=0.19.0",
+          "./src/fsm.js": "./src/fsm.js?v=0.19.0",
+          "./src/game.js": "./src/game.js?v=0.19.0",
+          "./src/music.js": "./src/music.js?v=0.19.0",
+          "./src/net.js": "./src/net.js?v=0.19.0",
+          "./src/net-config.js": "./src/net-config.js?v=0.19.0",
+          "./src/session.js": "./src/session.js?v=0.19.0",
+          "./src/sfx.js": "./src/sfx.js?v=0.19.0",
+          "./src/version.js": "./src/version.js?v=0.19.0",
+          "./src/arena/bot.js": "./src/arena/bot.js?v=0.19.0",
+          "./src/arena/input.js": "./src/arena/input.js?v=0.19.0",
+          "./src/arena/match.js": "./src/arena/match.js?v=0.19.0",
+          "./src/arena/render.js": "./src/arena/render.js?v=0.19.0",
+          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.19.0",
+          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.19.0",
+          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.19.0",
+          "./src/arena/maps.js": "./src/arena/maps.js?v=0.19.0",
+          "./src/arena/sim.js": "./src/arena/sim.js?v=0.19.0"
         }
       }
     </script>
@@ -117,6 +117,16 @@
             <div id="hurt-vignette" class="hurt-vignette"></div>
           </div>
           <div id="hud" class="hud-top"></div>
+          <!-- Your MP (only you see it): 3 sections; the lighter part is what you're charging -->
+          <div id="mp" class="mp" hidden aria-label="MP">
+            <span class="mp-label">MP</span>
+            <div class="mp-track">
+              <i id="mp-fill" class="mp-fill"></i>
+              <i id="mp-charge" class="mp-charge"></i>
+              <b class="mp-div" style="left: 33.333%"></b>
+              <b class="mp-div" style="left: 66.667%"></b>
+            </div>
+          </div>
           <p id="spectate" class="spectate" hidden>Eliminated — watching the fight</p>
         </div>
 
@@ -150,7 +160,8 @@
               <li><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd>: walk. Double tap: dash (also in the air).</li>
               <li><kbd>W</kbd> / <kbd>↑</kbd> / <kbd>Space</kbd>: jump (hold for a higher jump).</li>
               <li><kbd>S</kbd> / <kbd>↓</kbd>: drop down through the platform.</li>
-              <li><kbd>J</kbd>: attack · <kbd>K</kbd>: taunt · <kbd>L</kbd> / <kbd>Shift</kbd>: dash.</li>
+              <li><kbd>J</kbd>: attack (in the air: overhead swing; during a dash: dash attack) · <kbd>K</kbd>: taunt · <kbd>L</kbd> / <kbd>Shift</kbd>: dash.</li>
+              <li>Hold <kbd>J</kbd> to charge your MP bar, release on the ground to spin (needs at least one full section).</li>
               <li>Touch: drag on the left for the thumbstick (flick up to jump, down to drop, double flick to dash), buttons on the right.</li>
               <li><kbd>Enter</kbd> or <kbd>T</kbd>: open the chat. <kbd>Enter</kbd> sends; <kbd>Enter</kbd> on an empty message (or <kbd>Esc</kbd>) closes it.</li>
             </ul>

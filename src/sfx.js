@@ -174,6 +174,20 @@ export const sfx = {
       tone(180, { at: 0.05, dur: 0.24, type: 'sawtooth', vol: 0.09, slideTo: 900 });
     }
   },
+  /** The special: two whooshing turns. */
+  spin: () => {
+    for (const at of [0, 0.42]) {
+      noise({ at, dur: 0.36, vol: 0.32, freq: 1500 });
+      tone(240, { at, dur: 0.36, type: 'sawtooth', vol: 0.07, slideTo: 620 });
+    }
+  },
+  /** Another MP section fully charged (1–3): rising pings. */
+  charged: (lv = 1) => tone(520 * 1.26 ** (lv - 1), { dur: 0.12, type: 'triangle', vol: 0.25 }),
+  /** Hit while charging: the charge shatters. */
+  mpBreak: () => {
+    noise({ dur: 0.3, vol: 0.45, freq: 6000 });
+    tone(1400, { dur: 0.3, type: 'square', vol: 0.12, slideTo: 200 });
+  },
   taunt: () => notes([[392, 0, 0.12], [523, 0.12, 0.12], [392, 0.24, 0.12], [659, 0.36, 0.25]], { type: 'square', vol: 0.12 }),
   // Combat
   /** tier 0 = light hit … 3 = critical (you're at ≤20% health): heavier and lower. */

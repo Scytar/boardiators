@@ -10,7 +10,7 @@
 // bigger, switch it to 'follow' and it will track your fighter (clamped to the
 // world's edges) — nothing else needs to change.
 
-import { MAP, PHYS, ATTACKS, attackBox } from './sim.js';
+import { MAP, PHYS, MP, TIME_SCALE, ATTACKS, attackBox } from './sim.js';
 import { paintColosseum } from './colosseum.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
 import { loadSprites, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
@@ -58,6 +58,8 @@ export const STATE_LABEL = {
   attacking: 'ATTACKING',
   'jump-attacking': 'JUMP-ATTACK',
   'dash-attacking': 'DASH-ATTACK',
+  special: 'SPECIAL',
+  fallen: 'FALLEN',
   taunting: 'TAUNTING',
 };
 
@@ -189,7 +191,7 @@ export function createRenderer(canvas) {
   function drawFighter({ f, player, me, say }, time) {
     if (f.state === 'fallen') {
       if (me) {
-        const left = Math.max(1, Math.ceil(PHYS.respawnTime - f.t));
+        const left = Math.max(1, Math.ceil(PHYS.respawnTime - f.t / TIME_SCALE)); // f.t is game time
         text(`Fell into the abyss — back in ${left}…`, MAP.width / 2, MAP.height / 2, 30, '#fff');
       }
       return;
@@ -206,9 +208,12 @@ export function createRenderer(canvas) {
     g.ellipse(f.x, f.y + 2, w * 0.6, 6, 0, 0, Math.PI * 2);
     g.fill();
 
+    drawCharge(f, time);
+    if (f.state === 'special') drawSpin(f, player.color, true);
     if (sprites) drawSprite(f, player, me, blink, time);
     else drawBox(f, player, me, blink, x, y, w, h);
     drawSlash(f, player.color);
+    if (f.state === 'special') drawSpin(f, player.color, false);
     drawOverhead({ f, player, me, say }, y);
   }
 
@@ -228,6 +233,58 @@ export function createRenderer(canvas) {
       g.globalCompositeOperation = 'lighter';
       g.globalAlpha = 0.6;
       g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H);
+    }
+    g.restore();
+  }
+
+  /** Charging MP: a blue glow at the feet, brighter per section charged (everyone sees it). */
+  function drawCharge(f, time) {
+    const lv = f.charging !== undefined ? (f.charging ? 1 + Math.floor(f.charge / MP.section) : 0) : f.chargeLv;
+    if (!lv) return;
+    const pulse = 0.75 + 0.25 * Math.sin(time / 90);
+    const r = 34 + 10 * Math.min(lv, 4);
+    g.save();
+    const glow = g.createRadialGradient(f.x, f.y - PHYS.height * 0.45, 6, f.x, f.y - PHYS.height * 0.45, r * 1.6);
+    glow.addColorStop(0, `rgba(120,170,255,${0.25 * pulse * Math.min(lv, 3)})`);
+    glow.addColorStop(1, 'rgba(80,130,255,0)');
+    g.fillStyle = glow;
+    g.fillRect(f.x - r * 1.6, f.y - PHYS.height * 0.45 - r * 1.6, r * 3.2, r * 3.2);
+    g.strokeStyle = `rgba(150,195,255,${0.8 * pulse})`;
+    g.lineWidth = 3;
+    g.beginPath();
+    g.ellipse(f.x, f.y + 2, r * 0.9, 8, 0, 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+  }
+
+  /** The special's spin: a flat ring around the body, with the blade's bright arc sweeping it twice. */
+  function drawSpin(f, color, back) {
+    const [a0, a1] = ATTACKS.special.active;
+    if (f.t < a0 || f.t > a1 + 0.08) return;
+    const cx = f.x;
+    const cy = f.y - PHYS.height * 0.42;
+    const rx = 104;
+    const ry = 20;
+    const p = Math.min(1, (f.t - a0) / (a1 - a0));
+    const head = p * Math.PI * 4 * f.facing; // two full turns
+    const fade = f.t > a1 ? 1 - (f.t - a1) / 0.08 : 1;
+    g.save();
+    g.lineCap = 'butt';
+    // the back half of the ring is drawn behind the fighter, the front half in front
+    const n = 28;
+    for (let i = 0; i < n; i++) {
+      const a = head - f.facing * (i / n) * Math.PI * 1.2; // trail behind the blade
+      const b = head - f.facing * ((i + 1) / n) * Math.PI * 1.2;
+      const inFront = Math.sin((a + b) / 2) > 0;
+      if (inFront === back) continue;
+      const k = 1 - i / n;
+      g.globalAlpha = fade * (0.15 + 0.75 * k);
+      g.strokeStyle = i < 3 ? '#fffaf0' : color;
+      g.lineWidth = 3 + 9 * k;
+      g.beginPath();
+      g.moveTo(cx + Math.cos(a) * rx, cy + Math.sin(a) * ry);
+      g.lineTo(cx + Math.cos(b) * rx, cy + Math.sin(b) * ry);
+      g.stroke();
     }
     g.restore();
   }

@@ -173,3 +173,27 @@ test('chat: lobby and match, trimmed, flood-guarded, capped history', async () =
   assert.equal(s.chat[s.chat.length - 1].text, `m${RULES.chatHistory + 4}`);
 });
 
+
+test("'hit' with dmg: the special deals 1–3 (clamped)", async () => {
+  const { createGame, reduce, RULES } = await import('../src/game.js');
+  let s = createGame('h');
+  const ok = (a, by = 'h', now = 0) => {
+    const r = reduce(s, a, by, now);
+    assert.ok(!r.error, r.error);
+    s = r.state;
+  };
+  ok({ type: 'join', name: 'Hal' }, 'h');
+  ok({ type: 'join', name: 'Bea' }, 'b');
+  ok({ type: 'settings', patch: { maxHp: 10 } });
+  ok({ type: 'ready', ready: true }, 'b');
+  ok({ type: 'ready', ready: true }, 'h');
+  ok({ type: 'start' });
+  const t = s.startsAt + 1;
+  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 2 }, 'h', t);
+  assert.equal(s.players.find((p) => p.id === 'b').hp, 8);
+  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 99 }, 'h', t);
+  assert.equal(s.players.find((p) => p.id === 'b').hp, 5, 'at most 3');
+  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1 }, 'h', t);
+  assert.equal(s.players.find((p) => p.id === 'b').hp, 4, 'default 1');
+  assert.ok(RULES);
+});

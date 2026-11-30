@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   spawnFighter, stepFighter, applyHit, findHits, attackBox, pack, unpack,
-  NO_INPUT, PHYS, STATE_NAMES, SIM_DT,
+  NO_INPUT, PHYS, MP, STATE_NAMES, SIM_DT, TIME_SCALE,
 } from '../src/arena/sim.js';
 import { colosseum } from './helpers.js';
 
@@ -14,11 +14,11 @@ const run = (f, input, frames = 1) => {
   for (let i = 0; i < frames; i++) stepFighter(f, typeof input === 'function' ? input(i) : input);
   return f;
 };
-const secs = (s) => Math.round(s / SIM_DT);
+const secs = (s) => Math.round(s / (SIM_DT * TIME_SCALE)); // game seconds → frames
 const at = (x, y = WORLD.floorY) => Object.assign(spawnFighter('a', 0), { x, y });
 
 test('the 8 states exist (+ fallen, for pits)', () => {
-  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-attacking', 'jump-dashing', 'jumping', 'taunting', 'walking'].sort());
+  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking'].sort());
 });
 
 test('idle ⇄ walking, facing follows the input', () => {
@@ -193,7 +193,7 @@ test('findHits: one hit per swing per victim, not through invulnerability', () =
   run(a, I(), secs(0.1));
   const seen = new Set();
   const all = [{ id: 'a', f: a }, { id: 'b', f: b }, { id: 'c', f: c }];
-  assert.deepEqual(findHits(all, seen), [{ by: 'a', victim: 'b', dir: 1 }]);
+  assert.deepEqual(findHits(all, seen), [{ by: 'a', victim: 'b', dir: 1, dmg: 1 }]);
   assert.deepEqual(findHits(all, seen), [], 'same swing does not hit twice');
   run(a, I(), secs(1));
   run(a, I({ attack: true }));
@@ -210,4 +210,107 @@ test('walls keep fighters in the room; pack/unpack round-trips', () => {
   assert.equal(u.x, f.x);
   assert.equal(u.state, f.state);
   assert.equal(unpack({ ...pack(f), s: 'flying' }).state, 'idle', 'unknown states are rejected');
+});
+
+// ---------------------------------------------------------------- MP ---
+
+test('game pace: everything runs at TIME_SCALE of real time', () => {
+  const f = at(400);
+  run(f, I({ attack: true }));
+  run(f, I(), Math.round(PHYS.attackTime / SIM_DT) - 2); // the swing's length in REAL frames...
+  assert.equal(f.state, 'attacking', '...is not enough: it is slowed down');
+  run(f, I(), secs(PHYS.attackTime));
+  assert.equal(f.state, 'idle');
+});
+
+test('MP: starts at 10%, regenerates 2%/s in half-second ticks', () => {
+  const f = at(400);
+  assert.equal(f.mp, MP.start);
+  const realFrames = (s) => Math.round(s / SIM_DT);
+  run(f, I(), realFrames(0.4));
+  assert.equal(f.mp, 10, 'no tick yet');
+  run(f, I(), realFrames(0.2));
+  assert.equal(f.mp, 11, 'one tick: +1');
+  run(f, I(), realFrames(10));
+  assert.ok(Math.abs(f.mp - 31) < 1.01, `≈ +2 per second (${f.mp})`);
+  f.mp = 99.5;
+  run(f, I(), realFrames(2));
+  assert.equal(f.mp, MP.max, 'capped');
+});
+
+test('MP: hold attack to charge (33%/s, up to your MP); release on the ground to spin', () => {
+  const realFrames = (s) => Math.round(s / SIM_DT);
+  const f = Object.assign(at(400), { mp: 80 });
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.5));
+  assert.equal(f.charging, true);
+  assert.ok(f.charge > 14 && f.charge < 18, `half a second ≈ 16.7 (${f.charge})`);
+  run(f, I({ attackHeld: true }), realFrames(5));
+  assert.ok(Math.abs(f.charge - f.mp) < 1.5, 'never more than you have');
+  // Released with less than a section: nothing happens, nothing spent
+  const g = Object.assign(at(400), { mp: 80 });
+  run(g, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.5));
+  run(g, I());
+  assert.equal(g.state, 'idle');
+  assert.ok(g.mp >= 80);
+  // A full section: the special, which costs that section
+  const h = Object.assign(at(400), { mp: 50 });
+  run(h, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.1));
+  const before = h.mp; // (it also regenerated a little while charging)
+  run(h, I());
+  assert.equal(h.state, 'special');
+  assert.equal(h.specialLv, 1);
+  assert.ok(Math.abs(h.mp - (before - MP.section)) < 1.01, `paid one section (${h.mp})`);
+  // standing still, hitting on both sides, untargetable
+  run(h, I({ x: 1 }), secs(0.2));
+  assert.equal(h.vx, 0);
+  const box = attackBox(h);
+  assert.ok(box.x < h.x - 90 && box.x + box.w > h.x + 90, 'hits across the x axis');
+  const foe = Object.assign(at(400 + 60), { id: 'foe', state: 'attacking', t: PHYS.attackActive[0] + 0.01, atkId: 1, facing: -1 });
+  const hits = findHits([{ id: 'h', f: h }, { id: 'foe', f: foe }], new Set());
+  assert.deepEqual(hits.map((x) => x.victim), ['foe'], 'the foe gets hit, the spinner does not');
+  run(h, I(), secs(PHYS.specialTime));
+  assert.equal(h.state, 'idle');
+});
+
+test('MP: no special in the air; 2 sections = 2 damage', () => {
+  const realFrames = (s) => Math.round(s / SIM_DT);
+  const f = Object.assign(at(400), { mp: 100 });
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 2.2));
+  const foe = Object.assign(at(450), { id: 'foe' });
+  run(f, I());
+  assert.equal(f.specialLv, 2);
+  run(f, I(), secs(0.1));
+  assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], new Set())[0].dmg, 2);
+  // charged, then jumped: releasing in the air does nothing and costs nothing
+  const g = Object.assign(at(400), { mp: 100 });
+  run(g, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.2));
+  run(g, I({ attackHeld: true, jump: true, jumpHeld: true }), 5);
+  run(g, I({ jumpHeld: true }));
+  assert.notEqual(g.state, 'special');
+  assert.ok(g.mp > 95);
+});
+
+test('MP: hit while charging past the first section → charge lost, heavy hit recovery, longer mercy', () => {
+  const realFrames = (s) => Math.round(s / SIM_DT);
+  const f = Object.assign(at(400), { mp: 90 });
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.5)); // ≈ 50 charged
+  const charged = f.charge;
+  const before = f.mp;
+  assert.ok(charged > MP.section);
+  applyHit(f, 1);
+  assert.equal(f.heavy, true);
+  assert.ok(Math.abs(f.mp - (before - charged)) < 0.01, 'lost what was charged');
+  assert.equal(f.charging, false);
+  run(f, I({ attackHeld: true }), secs(PHYS.hitRecovery + 0.05));
+  assert.equal(f.state, 'hit-recovery', 'still stunned (longer than a normal hit)');
+  run(f, I({ attackHeld: true }), secs(PHYS.heavyHitRecovery - PHYS.hitRecovery));
+  assert.notEqual(f.state, 'hit-recovery');
+  assert.ok(f.invuln > PHYS.heavyInvulnerable * 0.9, 'still invulnerable well after regaining control');
+  assert.equal(f.charging, false, 'holding the key from before does not restart the charge');
+  // Below the first section: a normal hit, MP kept
+  const g = Object.assign(at(400), { mp: 90 });
+  run(g, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.5));
+  applyHit(g, 1);
+  assert.equal(g.heavy, false);
+  assert.ok(g.mp >= 90);
 });

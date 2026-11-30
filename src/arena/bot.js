@@ -10,9 +10,11 @@
 //   • swing when they're within sword reach (in the air that's the overhead
 //     jump attack), and sometimes dash in with a dash attack,
 //   • dash in when far away, (hard) dodge an incoming swing,
+//   • with a full MP section or more, sometimes stand and charge (hold attack)
+//     and release the spinning special when someone is close,
 //   • and now and then, taunt from a safe distance.
 
-import { NO_INPUT, PHYS, MAP, ATTACKS, groundAt, platformY } from './sim.js';
+import { NO_INPUT, PHYS, MP, MAP, ATTACKS, groundAt, platformY } from './sim.js';
 import { lineY } from './maps.js';
 
 const HW = PHYS.width / 2;
@@ -22,6 +24,19 @@ export const BOT_REACT = Object.freeze({ normal: 0.32, hard: 0.14 }); // seconds
 export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, rand = Math.random) {
   mem.wait = (mem.wait ?? 0) - dt;
   mem.hold = (mem.hold ?? 0) - dt;
+  // Charging the special: hold attack, standing, until enough is charged (or interrupted).
+  if (mem.charge) {
+    const target = nearest(me, others);
+    const close = target && Math.abs(target.x - me.x) < 150 && Math.abs(target.y - me.y) < PHYS.height;
+    const enough = me.charge >= mem.charge;
+    if (me.state === 'hit-recovery' || (!me.charging && mem.chargeT > 0.6) || (enough && (close || me.charge >= me.mp - 0.5))) {
+      mem.charge = 0; // release (spins if it got far enough)
+      mem.wait = 0.3;
+      return { ...NO_INPUT };
+    }
+    mem.chargeT = (mem.chargeT ?? 0) + dt;
+    return { ...NO_INPUT, attackHeld: true };
+  }
   if (mem.wait > 0) {
     // Between decisions: keep doing the same, but react to the terrain every frame.
     const out = { ...NO_INPUT };
@@ -94,6 +109,15 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
     mem.wait = Math.min(mem.wait, 0.1);
   } else if (adx > 480 && me.dashCd <= 0 && !busy && clearPath(me, dir) && rand() < (difficulty === 'hard' ? 0.45 : 0.25)) {
     out.dash = dir; // close the distance quickly
+  }
+
+  // The special: when an opponent is near and there's at least one MP section.
+  const sections = Math.floor((me.mp ?? 0) / MP.section);
+  if (sections >= 1 && me.grounded && !busy && !out.attack && adx < 260 && Math.abs(dy) < PHYS.height && rand() < (difficulty === 'hard' ? 0.3 : 0.15)) {
+    mem.charge = Math.min(sections, difficulty === 'hard' ? 2 : 1) * MP.section + 1; // how much to charge
+    mem.chargeT = 0;
+    mem.x = 0;
+    return { ...NO_INPUT, attackHeld: true };
   }
 
   // Showing off.

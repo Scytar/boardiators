@@ -1,10 +1,10 @@
 // Player input → one plain object per simulation step (see sim.js NO_INPUT):
-//   { x: -1|0|1, down, jumpHeld, jump, dash: -1|0|1|'facing', attack, taunt }
+//   { x: -1|0|1, down, jumpHeld, jump, dash: -1|0|1|'facing', attack, attackHeld, taunt }
 // "Held" fields follow the keys; one-shot events (jump, dash, attack, taunt)
 // are queued until the next sample(), so a quick tap is never lost.
 //
 // Keyboard:  A/D or ←/→ move · double tap = dash · W/↑/Space jump
-//            S/↓ drop through the platform · J attack · K taunt · L/Shift dash
+//            S/↓ drop through the platform · J attack (hold: charge MP) · K taunt · L/Shift dash
 // Touch:     a thumbstick anywhere on the left side (flick up = jump,
 //            down = drop, double flick sideways = dash) + Jump/Dash/Attack/Taunt buttons.
 
@@ -31,11 +31,11 @@ const FLICK = 0.6; // past this it counts as a flick (jump / drop / dash taps)
  * @param {HTMLElement} o.buttons     container of [data-act="jump|dash|attack|taunt"] buttons
  */
 export function createInput({ enabled = () => true, stickZone, stick, knob, buttons }) {
-  const held = { left: false, right: false, up: false, down: false };
+  const held = { left: false, right: false, up: false, down: false, attack: false };
   let lastHorizontal = 0; // most recent of left/right, wins when both are held
   const lastTap = { left: -1e9, right: -1e9 };
   let queued = { jump: false, dash: 0, attack: false, taunt: false };
-  const touch = { x: 0, up: false, down: false, jumpBtn: false };
+  const touch = { x: 0, up: false, down: false, jumpBtn: false, attackBtn: false };
 
   const fire = (what, dir) => {
     if (what === 'dash') queued.dash = dir ?? 'facing';
@@ -68,7 +68,7 @@ export function createInput({ enabled = () => true, stickZone, stick, knob, butt
   };
   const clear = () => {
     for (const k in held) held[k] = false;
-    Object.assign(touch, { x: 0, up: false, down: false, jumpBtn: false });
+    Object.assign(touch, { x: 0, up: false, down: false, jumpBtn: false, attackBtn: false });
     hideStick();
   };
   addEventListener('keydown', onKeyDown);
@@ -146,10 +146,12 @@ export function createInput({ enabled = () => true, stickZone, stick, knob, butt
       btn.classList.add('down');
       fire(act);
       if (act === 'jump') touch.jumpBtn = true;
+      if (act === 'attack') touch.attackBtn = true;
     });
     const release = () => {
       btn.classList.remove('down');
       if (act === 'jump') touch.jumpBtn = false;
+      if (act === 'attack') touch.attackBtn = false;
     };
     btn.addEventListener('pointerup', release);
     btn.addEventListener('pointercancel', release);
@@ -164,6 +166,7 @@ export function createInput({ enabled = () => true, stickZone, stick, knob, butt
         x: kx || touch.x,
         down: held.down || touch.down,
         jumpHeld: held.up || touch.up || touch.jumpBtn,
+        attackHeld: held.attack || touch.attackBtn,
         ...queued,
       };
       queued = { jump: false, dash: 0, attack: false, taunt: false };

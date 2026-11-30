@@ -257,21 +257,22 @@ const handlers = {
   },
 
   // ---- match: the host's arena reports a sword hit (host only) ----
-  hit(s, { by, victim, dir }, sender, now) {
+  hit(s, { by, victim, dir, dmg = 1 }, sender, now) {
     if (sender !== s.hostId) return 'Only the host referees hits';
     if (s.phase !== Phase.PLAYING) return 'Not playing';
     if (now < s.startsAt) return 'Not started';
     const a = playerById(s, by);
     const v = playerById(s, victim);
     if (!a?.alive || !v?.alive || a.id === v.id) return 'Invalid hit';
-    v.hp -= 1;
+    const damage = Math.max(1, Math.min(3, Math.round(Number(dmg)) || 1)); // the special: 1 per MP section
+    v.hp = Math.max(0, v.hp - damage);
     const seq = (s.lastHit?.seq ?? 0) + 1;
     s.lastHit = { seq, by: a.id, victim: v.id, dir: dir < 0 ? -1 : 1, hp: v.hp };
     if (v.hp <= 0) {
       log(s, `${a.name} slew ${v.name}!`);
       eliminate(s, v);
     } else {
-      log(s, `${a.name} hit ${v.name} (${v.hp}♥ left)`);
+      log(s, damage > 1 ? `${a.name}'s spin hit ${v.name} for ${damage} (${v.hp}♥ left)` : `${a.name} hit ${v.name} (${v.hp}♥ left)`);
     }
   },
 

@@ -8,7 +8,7 @@
 // Each player's colour gets its own pre-tinted copy of the sheet (made once,
 // cached), so drawing a frame is a single drawImage.
 
-import { PHYS } from './sim.js';
+import { PHYS, TIME_SCALE } from './sim.js';
 import { VERSION } from '../version.js';
 
 export const FRAME_W = 128;
@@ -33,20 +33,26 @@ export const ANIMS = {
   // frames 1–3 cover PHYS.dashAttackActive (0.07–0.25 s), then a long recovery
   'dash-attacking': { row: 9, durs: [0.07, 0.06, 0.06, 0.06, 0.3, PHYS.dashAttackTime - 0.55], loop: false },
   'hit-recovery': { row: 10, durs: [0.12, 0.14, 0.12], loop: false },
+  // hit while charging: same frames, held much longer (PHYS.heavyHitRecovery)
+  'hit-recovery-heavy': { row: 10, durs: [0.2, 0.4, PHYS.heavyHitRecovery - 0.6], loop: false },
+  // the special: one spin is 8 frames, played twice
+  special: { row: 11, durs: Array(16).fill(PHYS.specialTime / 16), cols: [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7], loop: false },
 };
 
 /** Which animation and frame to show for a fighter. */
 export function pickFrame(f, time) {
   let name = f.state;
   if (name === 'jumping') name = f.vy < 0 ? 'jump-up' : 'jump-fall';
+  if (name === 'hit-recovery' && f.heavy) name = 'hit-recovery-heavy';
   const a = ANIMS[name] ?? ANIMS.idle;
   const total = a.durs.reduce((s, d) => s + d, 0);
-  // looping animations run on the wall clock so they keep moving; the rest on time-in-state
-  let t = a.loop ? (time / 1000) % total : Math.min(f.t ?? 0, total - 1e-6);
-  if (name === 'jump-fall') t = (time / 1000) % total;
+  // Looping animations run on the wall clock (slowed to the game's pace) so
+  // they keep moving; the rest on time-in-state (already game time).
+  const clock = ((time / 1000) * TIME_SCALE) % total;
+  let t = a.loop || name === 'jump-fall' ? clock : Math.min(f.t ?? 0, total - 1e-6);
   let i = 0;
   while (i < a.durs.length - 1 && t >= a.durs[i]) t -= a.durs[i++];
-  return { row: a.row, col: i };
+  return { row: a.row, col: a.cols ? a.cols[i] : i };
 }
 
 const load = (src) =>

@@ -41,6 +41,7 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
 - On any platform you can jump up through it, stand on it, and drop down from it (**S** / **↓**).
 - Maps are data in `src/arena/maps.js`: solid `ground` polylines, one-way `platforms`, `pitY`, side walls and spawn spots. The physics read them in `src/arena/sim.js`. The art is in `src/arena/colosseum.js` and `src/arena/mountains.js`, painted once into an offscreen canvas; the torches and clouds animate live.
 - Each fighter has **5 health** by default (the host can set 1–10 in the lobby). A sword hit takes 1, knocks you back, stuns you briefly (**hit-recovery**), and then you blink for a moment of mercy during which you can't be hit again.
+- **Pace:** the whole game runs at ⅔ speed (`TIME_SCALE` in `src/arena/sim.js`): movement, gravity, dashes, swings, stuns and animations are all 1.5× slower in real time. Jump heights and dash distances are unchanged.
 - At 0 health you're eliminated and watch the rest of the fight. The last gladiator standing wins.
 - A 3-second countdown runs before anyone can move.
 
@@ -63,6 +64,10 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
   - **During a dash (dash attack, on the ground or in the air):** a huge swing from bottom to top that keeps the dash's momentum. Then comes a long recovery (0.8 s in all) you can't cancel, so a miss leaves you open.
 
   You can't turn around mid-swing. An attack pressed during another swing fires right after it. Timings and hitboxes are `ATTACKS` / `PHYS` in `src/arena/sim.js`.
+- **MP and the special:** a dark blue **MP bar** under the arena, visible only to you. It starts at 10% and refills 2% per second, added in steps every 0.5 s. It is split into 3 sections.
+  - **Hold Attack** (after 0.2 s; a tap still swings) to charge: the charged part turns light blue at 33% per second, up to the MP you have. You walk at half speed while charging. Other players see a blue glow on you, but not your bar.
+  - **Release** with at least one full section charged, on the ground and not stunned, to unleash the **special**: you stand still and spin your sword twice across both sides. You can't be hit during the spin. It costs the sections charged and deals 1 damage per section (1–3). Releasing in the air or under one section costs nothing.
+  - **Hit while charging past the first section:** the charged MP is lost, you're knocked back further and stunned longer (heavy hit-recovery), then get a longer stretch of mercy invulnerability. Let go of Attack before you can charge again.
 - **Taunt** is a 1-second show-off you can't cancel, so it's a real risk.
 - Small touches that make it feel good: **coyote time** (you can still jump just after walking off an edge), a **jump buffer** (a jump pressed just before landing still happens) and variable jump height.
 - **Touch controls** turn on automatically on touch screens. The thumbstick appears wherever you put your thumb on the left side, and the buttons sit bottom-right. You can toggle them in the ☰ menu.
@@ -78,6 +83,7 @@ idle ⇄ walking ──jump──▶ jumping ──dash──▶ jump-dashing �
   │        └──double tap──▶ dashing ──(ends)──▶ idle / walking / jumping
   ├──attack──▶ attacking ──(ends)──▶ idle / walking / jumping
   │   jumping ──attack──▶ jump-attacking · dashing / jump-dashing ──attack──▶ dash-attacking
+  ├──hold attack, release (≥1 MP section, grounded)──▶ special ──(ends)──▶ idle
   ├──taunt───▶ taunting  ──(ends)──▶ idle
   └── any state ──(hit)──▶ hit-recovery ──(ends)──▶ idle / jumping
 ```
@@ -102,7 +108,8 @@ Fighters are drawn from `assets/sprites/gladiator.png`. The sheet has one row pe
 | 7 | taunting | 6 |
 | 8 | jump-attacking: wind-up, overhead, down (frames 2–3 hit), follow-through | 5 |
 | 9 | dash-attacking: low wind-up, rising swing (frames 1–3 hit), long recovery | 6 |
-| 10 | hit-recovery | 3 |
+| 10 | hit-recovery (also the heavy one, held longer) | 3 |
+| 11 | special: one full sword spin, played twice | 8 |
 
 Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 
@@ -117,7 +124,7 @@ Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 
 ## Bots
 
-Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They dash attack from medium range now and then, and their swings in the air are jump attacks. They go after the nearest gladiator: they climb platform to platform, drop down, jump walls and leap over pits to reach them (they check the ground ahead every frame and never dash towards a pit), swing when in reach, dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
+Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They dash attack from medium range now and then, and their swings in the air are jump attacks. They go after the nearest gladiator: they climb platform to platform, drop down, jump walls and leap over pits to reach them (they check the ground ahead every frame and never dash towards a pit), swing when in reach, charge and release the special spin when close (more often on Hard), dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
 
 ## Audio and screen effects
 

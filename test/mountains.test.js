@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, groundAt, safeSpots,
-  NO_INPUT, PHYS, SIM_DT,
+  NO_INPUT, PHYS, SIM_DT, TIME_SCALE,
 } from '../src/arena/sim.js';
 import { botInput } from '../src/arena/bot.js';
 import { createGame, reduce } from '../src/game.js';
@@ -14,7 +14,7 @@ const run = (f, input, frames = 1) => {
   for (let i = 0; i < frames; i++) stepFighter(f, typeof input === 'function' ? input(i) : input);
   return f;
 };
-const secs = (s) => Math.round(s / SIM_DT);
+const secs = (s) => Math.round(s / (SIM_DT * TIME_SCALE)); // game seconds → frames
 const at = (x) => Object.assign(spawnFighter('a', 0), { x, y: groundAt(x).y });
 
 test('spawns stand on solid ground', () => {
@@ -71,7 +71,7 @@ test('falling into a pit: fallen state, then respawn on the safe spot farthest f
   assert.ok(x > 1100, `farthest from x=150 is on the right (got ${x})`);
   respawnFighter(f, x);
   assert.equal(f.state, 'idle');
-  assert.equal(f.invuln, PHYS.respawnInvulnerable);
+  assert.equal(f.invuln, PHYS.respawnInvulnerable * TIME_SCALE); // = 1 real second
   run(f, I(), 3);
   assert.equal(f.grounded, true);
   // safe spots are never over a pit or a steep slope

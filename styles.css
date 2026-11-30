@@ -249,6 +249,22 @@ kbd {
 .remove-bot { padding: 2px 9px; font-size: 0.8rem; line-height: 1.4; border-radius: 999px; color: var(--muted); }
 .remove-bot:hover { color: var(--danger); border-color: var(--danger); }
 
+/* ---------- MP bar (only you see yours) ---------- */
+.mp {
+  position: absolute; top: calc(max(8px, env(safe-area-inset-top)) + 36px); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 8px; pointer-events: none;
+}
+.mp[hidden] { display: none; }
+.mp-label { font-size: 0.75rem; font-weight: 800; color: #9cc0ff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); letter-spacing: 0.05em; }
+.mp-track {
+  position: relative; width: min(260px, 52vw); height: 12px; border-radius: 4px; overflow: hidden;
+  background: rgba(10, 14, 30, 0.75); border: 1px solid rgba(160, 190, 255, 0.45); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.mp-fill, .mp-charge { position: absolute; top: 0; bottom: 0; left: 0; width: 0; }
+.mp-fill { background: linear-gradient(#2a4fb0, #16307a); transition: width 0.15s ease-out; } /* dark blue */
+.mp-charge { background: linear-gradient(#a9cbff, #6fa3ff); box-shadow: 0 0 8px rgba(140, 180, 255, 0.9); } /* what you're charging */
+.mp-div { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: rgba(5, 8, 20, 0.85); }
+
 /* ---------- Screen effects ---------- */
 /* Both live in #arena-fx, which app.js keeps exactly over the drawn arena. */
 .arena-fx { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
