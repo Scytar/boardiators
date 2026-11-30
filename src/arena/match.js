@@ -25,7 +25,7 @@
 //   m.onState(state)      call for every new game state
 //   m.stop()
 
-import { SIM_DT, TIME_SCALE, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, timeFreeze, applyHit, findHits, pack, unpack, PHYS } from './sim.js';
+import { SIM_DT, TIME_SCALE, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, timeFreeze, applyHit, knockDown, pin, findHits, pack, unpack, PHYS } from './sim.js';
 import { botInput } from './bot.js';
 
 const SEND_EVERY = 2; // simulation steps per network update (60 Hz / 2 = 30 Hz)
@@ -106,8 +106,10 @@ export function startMatch({ session, input }) {
     const bodies = session.state.players.filter((p) => p.alive).map((p) => ({ id: p.id, f: latestOf(p.id) })).filter((b) => b.f);
     for (const hit of findHits(bodies, seenSwings)) {
       if ((mercyUntil.get(hit.victim) ?? 0) > now) continue;
-      mercyUntil.set(hit.victim, now + (PHYS.invulnerable * 1000) / TIME_SCALE);
-      session.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg: hit.dmg });
+      // a sweep gives no mercy (the plunge has to land); the pin's lasts while they lie there
+      const mercy = hit.kind === 'sweep' ? 0 : hit.kind === 'pin' ? PHYS.invulnerable + PHYS.knockedDownTime - PHYS.pinnedAt : PHYS.invulnerable;
+      if (mercy) mercyUntil.set(hit.victim, now + (mercy * 1000) / TIME_SCALE);
+      session.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg: hit.dmg, kind: hit.kind });
     }
     if (seenSwings.size > 500) seenSwings.clear(); // old swings are long over
     for (const b of bodies) {
@@ -182,7 +184,7 @@ export function startMatch({ session, input }) {
       if (h && h.seq > lastHitSeq) {
         lastHitSeq = h.seq;
         const L = locals.get(h.victim);
-        if (L && !h.fall) applyHit(L.f, h.dir);
+        if (L && !h.fall) (h.kind === 'sweep' ? knockDown : h.kind === 'pin' ? pin : applyHit)(L.f, h.dir);
       }
     },
     /** My own fighter (null when spectating). */

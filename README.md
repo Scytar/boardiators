@@ -64,10 +64,16 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
   - **During a dash (dash attack, on the ground or in the air):** a huge swing from bottom to top that keeps the dash's momentum. Then comes a long recovery (0.8 s in all) you can't cancel, so a miss leaves you open.
 
   You can't turn around mid-swing. An attack pressed during another swing fires right after it. Timings and hitboxes are `ATTACKS` / `PHYS` in `src/arena/sim.js`.
-- **MP and the special:** a dark blue **MP bar** under the arena, visible only to you. It starts at 10% and refills 2% per second, added in steps every 0.5 s. It is split into 3 sections.
-  - **Hold Attack** (after 0.2 s; a tap still swings) to charge: the charged part turns light blue at 33% per second, up to the MP you have. You move at full speed while charging, and only you can tell you're charging: you get a blue glow at your feet, and other players see nothing.
-  - **Release** with at least one full section charged, on the ground and not stunned, to unleash the **special**: you stand still and spin your sword twice across both sides. You can't be hit during the spin. It costs the sections charged and deals 1 damage per section (1–3). Releasing in the air or under one section costs nothing.
-  - **Time freeze:** the moment the special starts, time stops around the caster. Everyone within **200 px** (the caster included) freezes for **2 s**, everyone within **400 px** for **0.8 s**; then the spin plays. Frozen fighters turn grey and stop completely: no moving, no swinging, no MP regen. A shockwave shows both zones. It's a dramatic pause before the hit, and the people at the edge get a head start to escape or close in. Being hit breaks a freeze. Numbers are `FREEZE` in `src/arena/sim.js`; distances are measured between body centres, and the durations are in real seconds.
+- **MP and the specials:** a dark blue **MP bar** under the arena, visible only to you. It starts at 10% and refills 2% per second, added in steps every 0.5 s. It is split into 3 sections.
+  - **Hold Attack** (after 0.2 s; a tap still swings) to charge: the bar fills light blue from its left end, one section every 0.6 s, up to the MP you have. Walking, jumping and dashing don't interrupt it. You move at full speed while charging, and only you can tell you're charging: you get a blue glow at your feet, and other players see nothing.
+  - **Release standing still** with at least one full section charged, on the ground and not stunned, to unleash the **spin**: you stand still and spin your sword twice across both sides. You can't be hit during the spin. It costs the sections charged and deals 1 damage per section (1–3). Releasing in the air or under one section costs nothing.
+  - **Release while holding left or right** with at least two sections charged (on the ground, not stunned) for the **sweep strike**, which costs 2 sections:
+    1. You're untargetable from the start. You crouch and sweep your leg along the ground in front of you. Anyone it catches is **knocked down**: they lie on the ground with no control for 1 s (1.5 s real) and take no damage.
+    2. A small jump forward, raising the sword point down.
+    3. At the top of the jump, the **time freeze** hits (below), and you hang there.
+    4. You drop like a stone and drive the sword into the ground. Anyone it catches takes **2 damage** and stays pinned a little longer.
+    5. Pulling the sword out takes 0.5 s, and **you can be hit again** from the moment it's in the ground.
+  - **Time freeze:** the moment the spin starts (or at the top of the sweep strike's jump), time stops around the caster. Everyone within **200 px** (the caster included) freezes for **1.2 s**, everyone within **400 px** for **0.5 s**; then the move carries on. Frozen fighters turn grey and stop completely: no moving, no swinging, no MP regen. The range itself is invisible: there's just a flash at the caster, so nobody can see exactly where the edge is. It's a dramatic pause before the hit, and the people at the edge get a head start to escape or close in. Being hit breaks a freeze. Numbers are `FREEZE` in `src/arena/sim.js`; distances are measured between body centres, and the durations are in real seconds.
   - **Hit while charging with at least one full section:** the charged MP is lost, you're knocked back further and stunned longer (heavy hit-recovery), then get a longer stretch of mercy invulnerability. Let go of Attack before you can charge again.
 - **Taunt** is a 1-second show-off you can't cancel, so it's a real risk.
 - Small touches that make it feel good: **coyote time** (you can still jump just after walking off an edge), a **jump buffer** (a jump pressed just before landing still happens) and variable jump height.
@@ -85,6 +91,8 @@ idle ⇄ walking ──jump──▶ jumping ──dash──▶ jump-dashing �
   ├──attack──▶ attacking ──(ends)──▶ idle / walking / jumping
   │   jumping ──attack──▶ jump-attacking · dashing / jump-dashing ──attack──▶ dash-attacking
   ├──hold attack, release (≥1 MP section, grounded)──▶ special ──(ends)──▶ idle
+  ├──hold attack, release + direction (≥2 sections)──▶ sweeping ─▶ leaping ─▶ plunging ─▶ stuck ─▶ idle
+  │                       (swept: any state ──▶ knocked-down ──(ends)──▶ idle)
   ├──taunt───▶ taunting  ──(ends)──▶ idle
   └── any state ──(hit)──▶ hit-recovery ──(ends)──▶ idle / jumping
 ```
@@ -111,6 +119,11 @@ Fighters are drawn from `assets/sprites/gladiator.png`. The sheet has one row pe
 | 9 | dash-attacking: low wind-up, rising swing (frames 1–3 hit), long recovery | 6 |
 | 10 | hit-recovery (also the heavy one, held longer) | 3 |
 | 11 | special: one full sword spin, played twice | 8 |
+| 12 | sweeping: crouch, leg sweep (frames 1–3 knock down), gather | 5 |
+| 13 | leaping: rising, sword raised | 3 |
+| 14 | plunging: point down at the top (held through the freeze), the dive | 2 |
+| 15 | stuck: sword in the ground, pulling it out | 4 |
+| 16 | knocked-down: falling back, lying (held), pushing up, on one knee | 5 |
 
 Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 
@@ -125,7 +138,7 @@ Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 
 ## Bots
 
-Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They dash attack from medium range now and then, and their swings in the air are jump attacks. They go after the nearest gladiator: they climb platform to platform, drop down, jump walls and leap over pits to reach them (they check the ground ahead every frame and never dash towards a pit), swing when in reach, charge and release the special spin when close (more often on Hard), dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
+Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They dash attack from medium range now and then, and their swings in the air are jump attacks. They go after the nearest gladiator: they climb platform to platform, drop down, jump walls and leap over pits to reach them (they check the ground ahead every frame and never dash towards a pit), swing when in reach, charge and release the spin or the sweep strike when close (more often on Hard), dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
 
 ## Audio and screen effects
 

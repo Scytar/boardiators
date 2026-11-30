@@ -28,15 +28,16 @@ export const SIM_DT = 1 / SIM_HZ;
 // MP (below) runs on real seconds.
 export const TIME_SCALE = 2 / 3;
 
-// MP: 0–100, in 3 sections. Hold attack to charge it, release on the ground to
-// spin (the special move). Real-time rates.
+// MP: 0–100, in 3 sections. Hold attack to charge it, release on the ground:
+// standing still → the spin (special, 1–3 sections); holding a direction with
+// 2+ sections → the sweep strike (2 sections). Real-time rates.
 export const MP = Object.freeze({
   max: 100,
   start: 10,
   section: 100 / 3,
   regenTick: 0.5, // regen comes in ticks every half second...
   regenPerSec: 2, // ...adding up to 2% per second
-  chargePerSec: 100 / 3, // holding attack charges a section per second
+  chargePerSec: 100 / 3 / 0.6, // holding attack charges a section every 0.6 s
   chargeDelay: 0.2, // hold attack this long before charging begins
 });
 
@@ -83,6 +84,17 @@ export const PHYS = Object.freeze({
   heavyInvulnerable: 1.0, // ...and this much extra mercy once you can move again
   specialTime: 0.62, // the special: two full spins of the sword
   specialActive: [0.04, 0.58],
+  // The sweep strike (2 MP sections): leg sweep → small leap → (time freeze at
+  // the top) → plunge the sword down → pull it out of the ground.
+  sweepTime: 0.3,
+  sweepActive: [0.08, 0.2], // knocks down, no damage
+  leapSpeed: [300, 900], // [forward, up] px/s: apex ≈ 145 px up, ≈ 95 px ahead
+  plungeSpeed: 1700, // straight down
+  plungeMax: 1, // safety: give up plunging after this long
+  stuckTime: 0.5 * TIME_SCALE, // pulling the sword out of the ground: 0.5 real seconds, vulnerable
+  knockedDownTime: 1.0, // swept: lying on the ground, no control (the last 0.25 s is getting up)
+  pinnedAt: 0.45, // pinned by the plunge: lie there from this point of knockedDownTime
+  pinDamage: 2,
   knockback: [560, 460], // [sideways, upwards] px/s
   invulnerable: 0.9, // seconds of mercy after being hit (blinks)
   respawnTime: 3, // after falling into a pit
@@ -337,6 +349,72 @@ export const STATES = {
     },
   },
 
+  sweeping: {
+    // Sweep strike, part 1: a low leg sweep. Untargetable from here until 'stuck'.
+    enter(f) {
+      f.atkId++;
+      f.atkBuf = 0;
+      f.vx = 0;
+    },
+    update(f, inp, dt) {
+      f.vx = approach(f.vx, 0, PHYS.groundAccel * dt);
+      if (f.t >= PHYS.sweepTime) return 'leaping';
+      return null;
+    },
+  },
+
+  leaping: {
+    // Part 2: a small jump forward. At the top, the plunge (and the time freeze) begins.
+    enter(f) {
+      f.vx = f.facing * PHYS.leapSpeed[0];
+      f.vy = -PHYS.leapSpeed[1];
+      f.grounded = false;
+      f.platform = -1;
+    },
+    update(f) {
+      if (f.t > 0.02 && f.vy >= 0) return 'plunging';
+      if (f.t > 0.02 && f.grounded) return 'plunging'; // bumped a ceiling and came back down
+      return null;
+    },
+  },
+
+  plunging: {
+    // Part 3: hangs at the top through the time freeze, then drives the sword straight down.
+    gravity: false,
+    enter(f) {
+      f.atkId++;
+      f.vx = 0;
+      f.vy = 0;
+      f.spId = (f.spId ?? 0) + 1; // the time freeze starts here, mid-air
+    },
+    update(f) {
+      if (f.t > 0) f.vy = PHYS.plungeSpeed; // (not on the frame it starts: that one is the top)
+      if ((f.grounded && f.t > 0) || f.t >= PHYS.plungeMax) return 'stuck';
+      return null;
+    },
+  },
+
+  stuck: {
+    // Part 4: the sword is in the ground. Vulnerable again.
+    enter(f) {
+      f.vx = 0;
+    },
+    update(f, inp, dt) {
+      f.vx = approach(f.vx, 0, PHYS.groundAccel * dt);
+      if (f.t >= PHYS.stuckTime) return settle(f, inp);
+      return null;
+    },
+  },
+
+  'knocked-down': {
+    // Swept off your feet: lying on the ground, no control. Entered through knockDown().
+    update(f, inp, dt) {
+      f.vx = approach(f.vx, 0, PHYS.groundAccel * 0.5 * dt);
+      if (f.t >= PHYS.knockedDownTime) return settle(f, inp);
+      return null;
+    },
+  },
+
   attacking: {
     enter(f) {
       f.atkId++;
@@ -438,7 +516,7 @@ export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
  * centre is within `near` px of the caster's body centre (the caster too) is
  * frozen for `nearTime` real seconds; within `far` px, for `farTime`.
  */
-export const FREEZE = { near: 200, far: 400, nearTime: 2, farTime: 0.8 };
+export const FREEZE = { near: 200, far: 400, nearTime: 1.2, farTime: 0.5 };
 
 /** Freezes fighter f if it's within reach of a special cast at (x, y) (feet). Returns the seconds applied (0 = out of reach). */
 export function timeFreeze(x, y, f) {
@@ -449,7 +527,8 @@ export function timeFreeze(x, y, f) {
   return secs;
 }
 
-const CAN_CHARGE = new Set(['idle', 'walking', 'jumping']);
+// Where a charge can build (and keeps building): moving, jumping and dashing don't cancel it.
+const CAN_CHARGE = new Set(['idle', 'walking', 'jumping', 'dashing', 'jump-dashing']);
 
 /** MP regen (in half-second ticks) and the hold-to-charge / release-to-spin logic. Real time. */
 function stepMp(f, inp, dt) {
@@ -472,10 +551,17 @@ function stepMp(f, inp, dt) {
   // Released (or interrupted, e.g. by a dash): spin if at least one full section is charged.
   const lv = Math.floor(f.charge / MP.section + 1e-6);
   if (!held && lv >= 1 && f.grounded && f.state !== 'hit-recovery') {
-    f.mp = Math.max(0, f.mp - lv * MP.section);
-    f.specialLv = lv;
-    f.spId = (f.spId ?? 0) + 1; // others see the new id and freeze if they're close
-    enter(f, 'special', NO_INPUT);
+    if (lv >= 2 && inp.x) {
+      // holding a direction: the sweep strike, for 2 sections
+      f.mp = Math.max(0, f.mp - 2 * MP.section);
+      f.facing = Math.sign(inp.x);
+      enter(f, 'sweeping', NO_INPUT);
+    } else {
+      f.mp = Math.max(0, f.mp - lv * MP.section);
+      f.specialLv = lv;
+      f.spId = (f.spId ?? 0) + 1; // others see the new id and freeze if they're close
+      enter(f, 'special', NO_INPUT);
+    }
   }
   f.charge = 0;
   f.charging = false;
@@ -547,7 +633,14 @@ function integrate(f, dt, gravity) {
 
 // -------------------------------------------------------------- Combat ---
 
-export const hurtbox = (f) => ({ x: f.x - HW, y: f.y - PHYS.height, w: PHYS.width, h: PHYS.height });
+/** The body that can be hit. Lying down (knocked-down) it's wide and low. */
+export function hurtbox(f) {
+  if (f.state === 'knocked-down') {
+    const h = PHYS.height * 0.35;
+    return { x: f.x - PHYS.width, y: f.y - h, w: PHYS.width * 2, h };
+  }
+  return { x: f.x - HW, y: f.y - PHYS.height, w: PHYS.width, h: PHYS.height };
+}
 
 // Every attack: how long it lasts, when it can hit, and its hitbox while it can,
 // relative to the fighter (fwd: from the body's centre towards where it faces;
@@ -557,7 +650,12 @@ export const ATTACKS = Object.freeze({
   'jump-attacking': { time: PHYS.jumpAttackTime, active: PHYS.jumpAttackActive, fwd: [-14, 92], up: 1.3, down: 0.2 }, // wide, overhead to below the feet
   'dash-attacking': { time: PHYS.dashAttackTime, active: PHYS.dashAttackActive, fwd: [-20, 128], up: 1.75, down: 0.05 }, // huge
   special: { time: PHYS.specialTime, active: PHYS.specialActive, fwd: [-108, 108], up: 0.8, down: 0.05 }, // all around, across the x axis
+  sweeping: { time: PHYS.sweepTime, active: PHYS.sweepActive, fwd: [0, 100], up: 0.3, down: 0.05, kind: 'sweep' }, // low, at the ankles
+  plunging: { time: PHYS.plungeMax, active: [0.001, PHYS.plungeMax], fwd: [-30, 62], up: 0.2, down: 0.5, kind: 'pin' }, // the blade, below the feet
 });
+
+// Untargetable while doing these (the spin and the sweep strike until the sword is in the ground).
+export const UNTARGETABLE = new Set(['special', 'sweeping', 'leaping', 'plunging']);
 
 /** The sword's hitbox while a swing is active, else null. */
 export function attackBox(f) {
@@ -591,11 +689,31 @@ export function applyHit(f, dir) {
   f.invuln = heavy ? PHYS.heavyHitRecovery + PHYS.heavyInvulnerable : PHYS.invulnerable;
 }
 
+/** Swept: on the ground, no control, for PHYS.knockedDownTime. No damage and no mercy, so the plunge can land. */
+export function knockDown(f, dir) {
+  Object.assign(f, { charge: 0, charging: false, holdT: 0, needRelease: true, freeze: 0, heavy: false });
+  enter(f, 'knocked-down', NO_INPUT);
+  f.vx = dir * 120; // a little slide
+  if (f.vy < 0) f.vy = 0;
+  f.facing = -dir;
+}
+
+/** Pinned by the plunge (2 damage): stays down a little longer, then the usual mercy. */
+export function pin(f, dir) {
+  Object.assign(f, { charge: 0, charging: false, holdT: 0, needRelease: true, freeze: 0, heavy: false });
+  enter(f, 'knocked-down', NO_INPUT);
+  f.t = PHYS.pinnedAt;
+  f.vx = 0;
+  f.facing = -dir;
+  f.invuln = PHYS.invulnerable + (PHYS.knockedDownTime - PHYS.pinnedAt);
+}
+
 /**
  * Swings that connect. `fighters`: [{ id, f }] (alive ones only).
  * `seen`: Set of "attacker:swing:victim" keys already counted (one swing
  * hits each victim once); new hits are added to it.
- * Returns [{ by, victim, dir, dmg }] (the special deals 1 damage per MP section spent).
+ * Returns [{ by, victim, dir, dmg, kind? }] (the special deals 1 damage per MP
+ * section spent; kind 'sweep' knocks down for 0, kind 'pin' is the plunge, 2).
  */
 export function findHits(fighters, seen) {
   const hits = [];
@@ -603,12 +721,13 @@ export function findHits(fighters, seen) {
     const box = a.f.freeze > 0 ? null : attackBox(a.f); // a frozen swing doesn't cut
     if (!box) continue;
     for (const v of fighters) {
-      if (v.id === a.id || v.f.invuln > 0 || v.f.state === 'hit-recovery' || v.f.state === 'fallen' || v.f.state === 'special') continue;
+      if (v.id === a.id || v.f.invuln > 0 || v.f.state === 'hit-recovery' || v.f.state === 'fallen' || UNTARGETABLE.has(v.f.state)) continue;
       const key = `${a.id}:${a.f.atkId}:${v.id}`;
       if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
       seen.add(key);
-      const dmg = a.f.state === 'special' ? Math.max(1, Math.min(3, a.f.specialLv || 1)) : 1;
-      hits.push({ by: a.id, victim: v.id, dir: Math.sign(v.f.x - a.f.x) || a.f.facing, dmg });
+      const kind = ATTACKS[a.f.state].kind;
+      const dmg = kind === 'sweep' ? 0 : kind === 'pin' ? PHYS.pinDamage : a.f.state === 'special' ? Math.max(1, Math.min(3, a.f.specialLv || 1)) : 1;
+      hits.push({ by: a.id, victim: v.id, dir: Math.sign(v.f.x - a.f.x) || a.f.facing, dmg, ...(kind ? { kind } : {}) });
     }
   }
   return hits;

@@ -11,7 +11,8 @@
 //     jump attack), and sometimes dash in with a dash attack,
 //   • dash in when far away, (hard) dodge an incoming swing,
 //   • with a full MP section or more, sometimes stand and charge (hold attack)
-//     and release the spinning special when someone is close,
+//     and release the spinning special when someone is close (with 2 sections,
+//     often the sweep strike instead: release while holding towards them),
 //   • and now and then, taunt from a safe distance.
 
 import { NO_INPUT, PHYS, MP, MAP, ATTACKS, groundAt, platformY } from './sim.js';
@@ -27,12 +28,15 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   // Charging the special: hold attack, standing, until enough is charged (or interrupted).
   if (mem.charge) {
     const target = nearest(me, others);
-    const close = target && Math.abs(target.x - me.x) < 150 && Math.abs(target.y - me.y) < PHYS.height;
+    const close = target && Math.abs(target.x - me.x) < (mem.sweep ? 110 : 150) && Math.abs(target.y - me.y) < PHYS.height;
     const enough = me.charge >= mem.charge;
     if (me.state === 'hit-recovery' || (!me.charging && mem.chargeT > 0.6) || (enough && (close || me.charge >= me.mp - 0.5))) {
       mem.charge = 0; // release (spins if it got far enough)
       mem.wait = 0.3;
-      return { ...NO_INPUT };
+      // holding towards the target on release = the sweep strike instead of the spin
+      const x = mem.sweep && target ? Math.sign(target.x - me.x) || me.facing : 0;
+      mem.sweep = false;
+      return { ...NO_INPUT, x };
     }
     mem.chargeT = (mem.chargeT ?? 0) + dt;
     return { ...NO_INPUT, attackHeld: true };
@@ -89,7 +93,7 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   terrain(me, mem, out);
 
   const closeEnough = adx < reach && Math.abs(dy) < PHYS.height * 0.8;
-  const busy = me.state in ATTACKS || me.state === 'dashing' || me.state === 'jump-dashing' || me.state === 'taunting';
+  const busy = me.state in ATTACKS || me.state === 'dashing' || me.state === 'jump-dashing' || me.state === 'taunting' || me.state === 'leaping' || me.state === 'stuck' || me.state === 'knocked-down';
   if (closeEnough && !busy) {
     if (me.facing !== dir) mem.x = dir; // turn first, swing on the next decision
     else out.attack = true;
@@ -114,7 +118,9 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   // The special: when an opponent is near and there's at least one MP section.
   const sections = Math.floor((me.mp ?? 0) / MP.section);
   if (sections >= 1 && me.grounded && !busy && !out.attack && adx < 260 && Math.abs(dy) < PHYS.height && rand() < (difficulty === 'hard' ? 0.3 : 0.15)) {
-    mem.charge = Math.min(sections, difficulty === 'hard' ? 2 : 1) * MP.section + 1; // how much to charge
+    // with 2 sections and someone close: often the sweep strike instead of the spin
+    mem.sweep = sections >= 2 && adx < 200 && rand() < 0.5;
+    mem.charge = (mem.sweep ? 2 : Math.min(sections, difficulty === 'hard' ? 2 : 1)) * MP.section + 1; // how much to charge
     mem.chargeT = 0;
     mem.x = 0;
     return { ...NO_INPUT, attackHeld: true };

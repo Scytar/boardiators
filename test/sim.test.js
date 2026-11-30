@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  spawnFighter, stepFighter, applyHit, findHits, attackBox, pack, unpack,
+  spawnFighter, stepFighter, applyHit, knockDown, pin, hurtbox, findHits, attackBox, pack, unpack,
   NO_INPUT, PHYS, MP, FREEZE, timeFreeze, STATE_NAMES, SIM_DT, TIME_SCALE,
 } from '../src/arena/sim.js';
 import { colosseum } from './helpers.js';
@@ -17,8 +17,8 @@ const run = (f, input, frames = 1) => {
 const secs = (s) => Math.round(s / (SIM_DT * TIME_SCALE)); // game seconds → frames
 const at = (x, y = WORLD.floorY) => Object.assign(spawnFighter('a', 0), { x, y });
 
-test('the 8 states exist (+ fallen, for pits)', () => {
-  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking'].sort());
+test('the states exist (8 basic, attacks, specials, fallen)', () => {
+  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down'].sort());
 });
 
 test('idle ⇄ walking, facing follows the input', () => {
@@ -238,23 +238,23 @@ test('MP: starts at 10%, regenerates 2%/s in half-second ticks', () => {
   assert.equal(f.mp, MP.max, 'capped');
 });
 
-test('MP: hold attack to charge (33%/s, up to your MP); release on the ground to spin', () => {
+test('MP: hold attack to charge (a section per 0.6 s, up to your MP); release on the ground to spin', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
   const f = Object.assign(at(400), { mp: 80 });
-  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.5));
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.3));
   assert.equal(f.charging, true);
-  assert.ok(f.charge > 14 && f.charge < 18, `half a second ≈ 16.7 (${f.charge})`);
+  assert.ok(f.charge > 14 && f.charge < 18, `0.3 s ≈ half a section (${f.charge})`);
   run(f, I({ attackHeld: true }), realFrames(5));
   assert.ok(Math.abs(f.charge - f.mp) < 1.5, 'never more than you have');
   // Released with less than a section: nothing happens, nothing spent
   const g = Object.assign(at(400), { mp: 80 });
-  run(g, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.5));
+  run(g, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.3));
   run(g, I());
   assert.equal(g.state, 'idle');
   assert.ok(g.mp >= 80);
   // A full section: the special, which costs that section
   const h = Object.assign(at(400), { mp: 50 });
-  run(h, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.1));
+  run(h, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.65));
   const before = h.mp; // (it also regenerated a little while charging)
   run(h, I());
   assert.equal(h.state, 'special');
@@ -275,7 +275,7 @@ test('MP: hold attack to charge (33%/s, up to your MP); release on the ground to
 test('MP: no special in the air; 2 sections = 2 damage', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
   const f = Object.assign(at(400), { mp: 100 });
-  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 2.2));
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.3));
   const foe = Object.assign(at(450), { id: 'foe' });
   run(f, I());
   assert.equal(f.specialLv, 2);
@@ -334,19 +334,19 @@ test('MP: charging does not slow you down and is not sent to other players', () 
   assert.equal(unpack(wire).charging, undefined);
 });
 
-test('time freeze: 2 s within 200 px of the caster (caster included), 0.8 s within 400 px, none beyond', () => {
+test('time freeze: 1.2 s within 200 px of the caster (caster included), 0.5 s within 400 px, none beyond', () => {
   const caster = at(600);
   const near = at(750);
   const far = at(950);
   const out = at(1050);
   assert.equal(timeFreeze(caster.x, caster.y, caster), FREEZE.nearTime);
-  assert.equal(timeFreeze(caster.x, caster.y, near), 2);
-  assert.equal(timeFreeze(caster.x, caster.y, far), 0.8);
+  assert.equal(timeFreeze(caster.x, caster.y, near), 1.2);
+  assert.equal(timeFreeze(caster.x, caster.y, far), 0.5);
   assert.equal(timeFreeze(caster.x, caster.y, out), 0);
   assert.equal(out.freeze, 0);
   // a farther special never shortens a longer freeze
   timeFreeze(far.x + 300, far.y, near);
-  assert.equal(near.freeze, 2);
+  assert.equal(near.freeze, 1.2);
 });
 
 test('time freeze: a frozen fighter stops completely (real seconds), then carries on', () => {
@@ -356,7 +356,7 @@ test('time freeze: a frozen fighter stops completely (real seconds), then carrie
   const t = f.t;
   const mp = f.mp;
   timeFreeze(f.x, f.y, f);
-  run(f, I({ x: 1, jump: true, attack: true }), Math.round(1.9 / SIM_DT));
+  run(f, I({ x: 1, jump: true, attack: true }), Math.round((FREEZE.nearTime - 0.1) / SIM_DT));
   assert.equal(f.x, x);
   assert.equal(f.t, t);
   assert.equal(f.mp, mp);
@@ -391,4 +391,104 @@ test('time freeze: the special raises spId, which travels in the network packet 
   const u = unpack(pack(f));
   assert.equal(u.spId, 1);
   assert.equal(u.freeze, 2);
+});
+
+test('sweep strike: release 2+ sections while holding a direction → sweep, leap, freeze at the top, plunge, stuck', () => {
+  const realFrames = (s) => Math.round(s / SIM_DT);
+  const f = Object.assign(at(400), { id: 'f', mp: 100, facing: -1 });
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.3)); // 2 sections
+  const before = f.mp;
+  run(f, I({ x: 1 }));
+  assert.equal(f.state, 'sweeping');
+  assert.equal(f.facing, 1, 'faces where you hold');
+  assert.ok(Math.abs(f.mp - (before - 2 * MP.section)) < 1.01, 'costs 2 sections');
+  // the leg sweep: low, in front, knocks down for no damage
+  const foe = Object.assign(at(470), { id: 'foe' });
+  run(f, I(), secs(PHYS.sweepActive[0] + 0.02));
+  const sweep = findHits([{ id: 'f', f }, { id: 'foe', f: foe }], new Set());
+  assert.equal(sweep.length, 1);
+  assert.equal(sweep[0].kind, 'sweep');
+  assert.equal(sweep[0].dmg, 0);
+  knockDown(foe, sweep[0].dir);
+  assert.equal(foe.state, 'knocked-down');
+  assert.equal(foe.invuln, 0, 'no mercy: the plunge has to land');
+  // untargetable through the whole move (a foe swinging at it misses)
+  const swing = Object.assign(at(440), { id: 'sw', state: 'attacking', t: PHYS.attackActive[0] + 0.01, atkId: 1, facing: -1 });
+  assert.equal(findHits([{ id: 'f', f }, { id: 'sw', f: swing }], new Set()).filter((h) => h.victim === 'f').length, 0);
+  // the leap forward, up to the top, where the time freeze starts
+  run(f, I(), secs(PHYS.sweepTime));
+  assert.equal(f.state, 'leaping');
+  const sp = f.spId;
+  let top = f.y;
+  let frames = 0;
+  while (f.state === 'leaping' && frames++ < 200) { run(f, I()); top = Math.min(top, f.y); }
+  assert.equal(f.state, 'plunging');
+  assert.equal(f.spId, sp + 1, 'the freeze is triggered at the top of the jump');
+  assert.ok(WORLD.floorY - top > 120 && WORLD.floorY - top < 170, `a small jump (${WORLD.floorY - top} px)`);
+  assert.ok(f.x > 460 && f.x < 520, `a little forward (${f.x})`);
+  // the plunge goes straight down and pins the lying foe for 2
+  const seen = new Set();
+  let pinHit = null;
+  frames = 0;
+  while (f.state === 'plunging' && frames++ < 200) {
+    run(f, I());
+    pinHit ??= findHits([{ id: 'f', f }, { id: 'foe', f: foe }], seen)[0] ?? null;
+  }
+  assert.equal(f.state, 'stuck');
+  assert.ok(pinHit, 'the plunge hit the foe');
+  assert.equal(pinHit.kind, 'pin');
+  assert.equal(pinHit.dmg, 2);
+  pin(foe, pinHit.dir);
+  assert.equal(foe.state, 'knocked-down');
+  assert.ok(foe.invuln > 0);
+  // stuck for 0.5 real seconds, and hittable meanwhile
+  const swing2 = Object.assign(at(f.x + 40), { id: 'sw2', state: 'attacking', t: PHYS.attackActive[0] + 0.01, atkId: 1, facing: -1 });
+  assert.equal(findHits([{ id: 'f', f }, { id: 'sw2', f: swing2 }], new Set()).filter((h) => h.victim === 'f').length, 1);
+  run(f, I(), realFrames(0.45));
+  assert.equal(f.state, 'stuck');
+  run(f, I(), realFrames(0.1));
+  assert.equal(f.state, 'idle');
+});
+
+test('sweep strike: needs 2 sections and a direction; otherwise the spin', () => {
+  const realFrames = (s) => Math.round(s / SIM_DT);
+  const a = Object.assign(at(400), { mp: 100 });
+  run(a, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.7)); // 1 section
+  run(a, I({ x: 1 }));
+  assert.equal(a.state, 'special');
+  const b = Object.assign(at(400), { mp: 100 });
+  run(b, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.3)); // 2 sections, no direction
+  run(b, I());
+  assert.equal(b.state, 'special');
+  assert.equal(b.specialLv, 2);
+});
+
+test('knocked down: lying low (wide, short hurtbox), no control, then up', () => {
+  const f = at(400);
+  knockDown(f, 1);
+  const hb = hurtbox(f);
+  assert.ok(hb.h < PHYS.height / 2 && hb.w > PHYS.width);
+  run(f, I({ x: 1, jump: true, jumpHeld: true }), secs(PHYS.knockedDownTime - 0.3));
+  assert.equal(f.state, "knocked-down");
+  assert.ok(Math.abs(f.vx) < 130, "input does nothing");
+  run(f, I(), secs(0.25));
+  assert.equal(f.state, 'knocked-down');
+  run(f, I(), secs(0.1));
+  assert.equal(f.state, 'idle');
+});
+
+test('MP: dashing (and jumping) while charging keeps the charge building', () => {
+  const realFrames = (s) => Math.round(s / SIM_DT);
+  const f = Object.assign(at(400), { mp: 100 });
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.3));
+  assert.equal(f.charging, true);
+  const c0 = f.charge;
+  run(f, I({ attackHeld: true, dash: 1 }));
+  assert.equal(f.state, 'dashing');
+  run(f, I({ attackHeld: true }), 5);
+  assert.equal(f.charging, true, 'still charging during the dash');
+  assert.ok(f.charge > c0);
+  run(f, I({ attackHeld: true }), secs(PHYS.dashTime + 0.1));
+  assert.equal(f.charging, true, 'and after it');
+  assert.notEqual(f.state, 'special');
 });

@@ -188,6 +188,24 @@ export const sfx = {
     tone(1900, { dur: 0.7, type: 'triangle', vol: 0.09, slideTo: 380 });
     tone(2850, { at: 0.04, dur: 0.6, type: 'sine', vol: 0.05, slideTo: 570 });
   },
+  /** The sweep strike's leg sweep: a low scrape along the ground. */
+  sweep: () => {
+    noise({ dur: 0.22, vol: 0.35, freq: 900 });
+    tone(150, { dur: 0.2, type: 'sawtooth', vol: 0.06, slideTo: 90 });
+  },
+  /** Knocked off your feet: a body hitting the ground. */
+  thud: () => {
+    tone(90, { dur: 0.2, type: 'sine', vol: 0.5, slideTo: 45 });
+    noise({ dur: 0.1, vol: 0.3, freq: 500 });
+  },
+  /** The plunge: a fast falling whistle... */
+  plunge: () => tone(1500, { dur: 0.14, type: 'triangle', vol: 0.12, slideTo: 300 }),
+  /** ...and the sword driven into the ground. */
+  impact: () => {
+    tone(60, { dur: 0.45, type: 'sine', vol: 0.6, slideTo: 32 });
+    noise({ dur: 0.22, vol: 0.55, freq: 1200 });
+    tone(2400, { at: 0.02, dur: 0.18, type: 'square', vol: 0.06, slideTo: 1600 }); // the blade rings
+  },
   /** Another MP section fully charged (1–3): rising pings. */
   charged: (lv = 1) => tone(520 * 1.26 ** (lv - 1), { dur: 0.12, type: 'triangle', vol: 0.25 }),
   /** Hit while charging: the charge shatters. */

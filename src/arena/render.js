@@ -10,7 +10,7 @@
 // bigger, switch it to 'follow' and it will track your fighter (clamped to the
 // world's edges) — nothing else needs to change.
 
-import { MAP, PHYS, MP, TIME_SCALE, ATTACKS, FREEZE, attackBox } from './sim.js';
+import { MAP, PHYS, MP, TIME_SCALE, ATTACKS, attackBox } from './sim.js';
 import { paintColosseum } from './colosseum.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
 import { loadSprites, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
@@ -59,6 +59,11 @@ export const STATE_LABEL = {
   'jump-attacking': 'JUMP-ATTACK',
   'dash-attacking': 'DASH-ATTACK',
   special: 'SPECIAL',
+  sweeping: 'SWEEP',
+  leaping: 'LEAP',
+  plunging: 'PLUNGE',
+  stuck: 'STUCK',
+  'knocked-down': 'KNOCKED DOWN',
   fallen: 'FALLEN',
   taunting: 'TAUNTING',
 };
@@ -188,7 +193,8 @@ export function createRenderer(canvas) {
     lines.forEach((l, i) => text(l, bx + w / 2, by + pad + size / 2 + i * lh, size, '#fff', 600));
   }
 
-  // Time freeze: shockwaves from each new special, and the pose each frozen fighter is held in.
+  // Time freeze: a flash at the caster of each new special (the freeze's range stays
+  // invisible), and the pose each frozen fighter is held in.
   const seenSp = new Map(); // fighter id → last spId seen
   const waves = []; // { x, y, start, color }
   const heldFrames = new Map(); // fighter id → { row, col } while frozen
@@ -198,7 +204,7 @@ export function createRenderer(canvas) {
     if (sp > prev) waves.push({ x: f.x, y: f.y - PHYS.height / 2, start: time, color: player.color });
     seenSp.set(f.id, sp); // (also resets when a new match starts at 0)
   }
-  const WAVE_MS = 1000;
+  const WAVE_MS = 250; // just the flash
   function drawWaves(time) {
     for (let i = waves.length - 1; i >= 0; i--) {
       const w = waves[i];
@@ -207,35 +213,12 @@ export function createRenderer(canvas) {
         waves.splice(i, 1);
         continue;
       }
-      const out = 1 - (1 - Math.min(1, age * 2.2)) ** 3; // fast, easing out
       g.save();
-      // flash at the caster
-      if (age < 0.25) {
-        const fl = g.createRadialGradient(w.x, w.y, 0, w.x, w.y, 140);
-        fl.addColorStop(0, `rgba(255,255,255,${0.85 * (1 - age / 0.25)})`);
-        fl.addColorStop(1, 'rgba(255,255,255,0)');
-        g.fillStyle = fl;
-        g.fillRect(w.x - 140, w.y - 140, 280, 280);
-      }
-      // the near zone (2 s) tinted, the far zone (0.8 s) as a thin ring
-      g.globalAlpha = 1 - age;
-      g.fillStyle = 'rgba(170,205,255,0.3)';
-      g.beginPath();
-      g.arc(w.x, w.y, FREEZE.near * out, 0, Math.PI * 2);
-      g.fill();
-      g.strokeStyle = '#eef5ff';
-      g.lineWidth = 6;
-      g.stroke();
-      g.fillStyle = 'rgba(170,205,255,0.12)';
-      g.beginPath();
-      g.arc(w.x, w.y, FREEZE.far * out, 0, Math.PI * 2);
-      g.fill();
-      g.strokeStyle = w.color;
-      g.lineWidth = 4;
-      g.setLineDash([14, 8]);
-      g.beginPath();
-      g.arc(w.x, w.y, FREEZE.far * out, 0, Math.PI * 2);
-      g.stroke();
+      const fl = g.createRadialGradient(w.x, w.y, 0, w.x, w.y, 140);
+      fl.addColorStop(0, `rgba(255,255,255,${0.85 * (1 - age)})`);
+      fl.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = fl;
+      g.fillRect(w.x - 140, w.y - 140, 280, 280);
       g.restore();
     }
   }
@@ -266,6 +249,7 @@ export function createRenderer(canvas) {
     if (sprites) drawSprite(f, player, me, blink, time);
     else drawBox(f, player, me, blink, x, y, w, h);
     drawSlash(f, player.color);
+    drawSkillFx(f, player.color);
     if (f.state === 'special') drawSpin(f, player.color, false);
     drawOverhead({ f, player, me, say }, y);
   }
@@ -389,6 +373,103 @@ export function createRenderer(canvas) {
       g.strokeStyle = '#fffaf0';
       g.lineWidth = 2 + 5 * k;
       g.stroke();
+    }
+    g.restore();
+  }
+
+  /** The sweep strike's effects: the sweep along the ground, the plunge's streak, the impact; dust when knocked down. */
+  function drawSkillFx(f, color) {
+    const st = f.state;
+    g.save();
+    if (st === 'sweeping') {
+      const [a0, a1] = ATTACKS.sweeping.active;
+      const fade = 0.1;
+      if (f.t >= a0 && f.t <= a1 + fade) {
+        const p = Math.min(1, (f.t - a0) / (a1 - a0));
+        const alpha = f.t > a1 ? 1 - (f.t - a1) / fade : 1;
+        // a flat arc along the ground, from behind, round the front, to ahead
+        const cx = f.x + f.facing * 18;
+        const cy = f.y - 8;
+        const end = Math.PI * (1 - p);
+        const start = Math.min(Math.PI, end + Math.PI * 0.8);
+        const n = 28;
+        let prev = null;
+        for (let i = 0; i <= n; i++) {
+          const a = start + ((end - start) * i) / n;
+          const pt = [cx + f.facing * Math.cos(a) * 84, cy + Math.sin(a) * 13];
+          if (prev) {
+            const k = i / n;
+            g.globalAlpha = alpha * (0.15 + 0.65 * k);
+            g.strokeStyle = '#efe3c4'; // dust kicked up
+            g.lineWidth = 3 + 9 * k;
+            g.beginPath();
+            g.moveTo(...prev);
+            g.lineTo(...pt);
+            g.stroke();
+          }
+          prev = pt;
+        }
+      }
+    } else if (st === 'plunging') {
+      if (f.vy > 0) {
+        // falling like a stone: speed lines above, the blade's glow below
+        g.globalAlpha = 0.7;
+        g.strokeStyle = '#fffaf0';
+        g.lineCap = 'round';
+        for (const dx of [-16, 0, 16]) {
+          g.lineWidth = dx ? 2 : 4;
+          g.beginPath();
+          g.moveTo(f.x + dx, f.y - PHYS.height * (dx ? 1.6 : 2.0));
+          g.lineTo(f.x + dx, f.y - PHYS.height * 1.05);
+          g.stroke();
+        }
+        g.globalAlpha = 0.5;
+        g.strokeStyle = color;
+        g.lineWidth = 10;
+        g.beginPath();
+        g.moveTo(f.x + f.facing * 8, f.y - 10);
+        g.lineTo(f.x + f.facing * 8, f.y + 34);
+        g.stroke();
+      } else {
+        // held at the top of the jump (the time freeze): a glint on the blade's tip
+        const tx = f.x - f.facing * 3; // the tip of the raised blade (sprite row 14, frame 0)
+        const ty = f.y - 36;
+        g.globalAlpha = 0.9;
+        g.fillStyle = '#fff';
+        g.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          const r = i % 2 ? 4 : 16;
+          g.lineTo(tx + Math.cos(a) * r, ty + Math.sin(a) * r);
+        }
+        g.fill();
+      }
+    } else if (st === 'stuck' && f.t < 0.3) {
+      // impact: a dust ring and cracks in the ground
+      const p = f.t / 0.3;
+      g.globalAlpha = 1 - p;
+      g.strokeStyle = '#efe3c4';
+      g.lineWidth = 6 * (1 - p) + 1;
+      g.beginPath();
+      g.ellipse(f.x + f.facing * 8, f.y, 24 + 110 * p, 6 + 12 * p, 0, 0, Math.PI * 2);
+      g.stroke();
+      g.strokeStyle = 'rgba(40,25,10,0.8)';
+      g.lineWidth = 2;
+      for (const [dx, dy] of [[-30, 3], [-14, 5], [22, 4], [36, 2]]) {
+        g.beginPath();
+        g.moveTo(f.x + f.facing * 8, f.y);
+        g.lineTo(f.x + f.facing * 8 + dx * Math.min(1, p * 3), f.y + dy);
+        g.stroke();
+      }
+    } else if (st === 'knocked-down' && f.t < 0.25) {
+      const p = f.t / 0.25;
+      g.globalAlpha = 0.6 * (1 - p);
+      g.fillStyle = '#efe3c4';
+      for (const dx of [-38, -12, 14, 40]) {
+        g.beginPath();
+        g.arc(f.x + dx * (0.6 + p), f.y - 6 - 10 * p, 7 + 8 * p, 0, Math.PI * 2);
+        g.fill();
+      }
     }
     g.restore();
   }

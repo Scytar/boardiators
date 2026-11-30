@@ -1,4 +1,4 @@
-// Gladiator sprite sheet: one row per animation, 128x96 frames, feet at the
+// Gladiator sprite sheet: one row per animation (17 rows), 128x96 frames, feet at the
 // bottom centre (64, 95). Frames are big so the thrust and the overhead swings fit. Art faces right; the renderer mirrors it for left.
 //
 //   assets/sprites/gladiator.png       the sprites
@@ -37,6 +37,14 @@ export const ANIMS = {
   'hit-recovery-heavy': { row: 10, durs: [0.2, 0.4, PHYS.heavyHitRecovery - 0.6], loop: false },
   // the special: one spin is 8 frames, played twice
   special: { row: 11, durs: Array(16).fill(PHYS.specialTime / 16), cols: [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7], loop: false },
+  // the sweep strike. Sweep: frames 1–3 cover PHYS.sweepActive (0.08–0.2 s)
+  sweeping: { row: 12, durs: [0.08, 0.04, 0.04, 0.04, PHYS.sweepTime - 0.2], loop: false },
+  leaping: { row: 13, durs: [0.1, 0.1, 1], loop: false },
+  // frame 0 is held at the top through the time freeze, then the dive
+  plunging: { row: 14, durs: [0.02, 1], loop: false },
+  stuck: { row: 15, durs: [0.08, 0.1, 0.08, PHYS.stuckTime - 0.26], loop: false },
+  // swept: falls, lies there (pinned victims restart at PHYS.pinnedAt, still lying), gets up
+  'knocked-down': { row: 16, durs: [0.07, 0.08, PHYS.knockedDownTime - 0.4, 0.12, 0.13], loop: false },
 };
 
 /** Which animation and frame to show for a fighter. */

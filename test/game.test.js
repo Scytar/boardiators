@@ -195,5 +195,11 @@ test("'hit' with dmg: the special deals 1–3 (clamped)", async () => {
   assert.equal(s.players.find((p) => p.id === 'b').hp, 5, 'at most 3');
   ok({ type: 'hit', by: 'h', victim: 'b', dir: 1 }, 'h', t);
   assert.equal(s.players.find((p) => p.id === 'b').hp, 4, 'default 1');
+  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 3, kind: 'sweep' }, 'h', t);
+  assert.equal(s.players.find((p) => p.id === 'b').hp, 4, 'a sweep never damages');
+  assert.equal(s.lastHit.kind, 'sweep');
+  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 2, kind: 'pin' }, 'h', t);
+  assert.equal(s.players.find((p) => p.id === 'b').hp, 2, 'the plunge: 2');
+  assert.equal(s.lastHit.kind, 'pin');
   assert.ok(RULES);
 });

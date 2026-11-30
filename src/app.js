@@ -104,6 +104,8 @@ const app = new StateMachine({
         c.match = startMatch({ session: c.session, input });
         c.overAt = c.session.state.phase === Phase.OVER ? performance.now() : 0;
         fighterStates.clear();
+        frozeFor.clear();
+        spunFor.clear();
         render();
         startLoop();
       },
@@ -609,8 +611,7 @@ function updateMpBar(f, me) {
     mpShown = key;
     $('#mp-fill').style.width = `${mp}%`;
     const c = $('#mp-charge').style;
-    c.left = `${mp - ch}%`;
-    c.width = `${ch}%`;
+    c.width = `${ch}%`; // fills from the left of the bar
   }
   // a ping each time another section is fully charged
   const lv = f.charging ? Math.floor(ch / MP.section + 1e-6) : 0;
@@ -632,10 +633,18 @@ function balloonFor(s, id) {
 
 /** A sound when a fighter starts jumping, dashing, swinging or taunting. */
 const spunFor = new Map(); // fighter id → spId whose spin sound has played
+const frozeFor = new Map(); // fighter id → spId whose freeze sound has played
 function actionSounds(id, f) {
+  const sp = f.spId ?? 0;
+  if (sp > (frozeFor.get(id) ?? sp)) sfx.freeze(); // a special (or the sweep strike's leap) froze time
+  frozeFor.set(id, sp);
   if (f.state === 'special' && !(f.freeze > 0) && spunFor.get(id) !== f.spId) {
     spunFor.set(id, f.spId);
     sfx.spin();
+  }
+  if (f.state === 'plunging' && f.vy > 0 && spunFor.get(id) !== f.spId) {
+    spunFor.set(id, f.spId);
+    sfx.plunge();
   }
   const was = fighterStates.get(id);
   fighterStates.set(id, f.state);
@@ -645,7 +654,9 @@ function actionSounds(id, f) {
   else if (f.state === 'attacking') sfx.swing();
   else if (f.state === 'jump-attacking') sfx.swing(1);
   else if (f.state === 'dash-attacking') sfx.swing(2);
-  else if (f.state === 'special') sfx.freeze(); // the spin itself waits for the time freeze to end (below)
+  else if (f.state === 'sweeping') sfx.sweep();
+  else if (f.state === 'stuck') sfx.impact();
+  else if (f.state === 'knocked-down' && was !== 'knocked-down') sfx.thud();
   else if (f.state === 'hit-recovery' && f.heavy) sfx.mpBreak();
   else if (f.state === 'taunting') sfx.taunt();
 }
