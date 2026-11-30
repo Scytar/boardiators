@@ -12,7 +12,8 @@ import { makeRoomCode } from './net.js';
 import { sfx, unlockAudio, audioUnlocked, onAudioUnlock, setSfxVolume, setSfxMuted, sfxVolume, isSfxMuted } from './sfx.js';
 import { VERSION } from './version.js';
 import { startMusic, setMusicVolume, setMusicMuted, musicVolume, isMusicMuted, musicHardDream, musicToDream, musicToMain, musicDebug } from './music.js';
-import { RULES, COLORS, Phase, playerById, notReady, colorOwners, countdownLeft } from './game.js';
+import { RULES, COLORS, Phase, playerById, notReady, colorOwners, countdownLeft, mapName } from './game.js';
+import { MAPS, MAP_IDS } from './arena/maps.js';
 import { startMatch } from './arena/match.js';
 import { createInput } from './arena/input.js';
 import { createRenderer } from './arena/render.js';
@@ -481,6 +482,9 @@ $('#copy-link').onclick = copyInvite;
 $('#copy-link-game').onclick = copyInvite;
 
 // Settings (host only). The slider updates its label live and sends on release.
+const mapSelect = $('#map-select');
+for (const id of MAP_IDS) mapSelect.append(new Option(MAPS[id].name, id));
+mapSelect.addEventListener('change', () => dispatch({ type: 'settings', patch: { map: mapSelect.value } }));
 const hpInput = $('#hp-input');
 Object.assign(hpInput, { min: RULES.hpMin, max: RULES.hpMax });
 const fmtHp = (v) => `${v} ♥`;
@@ -832,6 +836,8 @@ function renderLobby(s) {
   $('#lobby-code').textContent = session.roomCode;
 
   // Settings
+  mapSelect.disabled = !host;
+  if (document.activeElement !== mapSelect) mapSelect.value = s.settings.map;
   hpInput.disabled = !host;
   if (document.activeElement !== hpInput) {
     hpInput.value = s.settings.maxHp;
@@ -897,6 +903,7 @@ function renderGame(s) {
   const meId = session.myId;
   const me = playerById(s, meId);
   const maxHp = s.settings.maxHp;
+  $('#mode-tag').textContent = mapName(s);
 
   // Top HUD: everyone's health
   $('#hud').replaceChildren(

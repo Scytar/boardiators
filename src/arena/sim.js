@@ -11,7 +11,8 @@
 //     │        └──double tap──▶ dashing ──(ends)──▶ idle / walking / jumping
 //     ├──attack──▶ attacking ──(ends)──▶ idle / walking / jumping
 //     ├──taunt───▶ taunting  ──(ends)──▶ idle
-//     └── any state ──(hit)──▶ hit-recovery ──(ends)──▶ idle / jumping
+//     ├── any state ──(hit)──▶ hit-recovery ──(ends)──▶ idle / jumping
+//     └── any state ──(fell into a pit)──▶ fallen ──respawnFighter()──▶ idle
 //
 // Coordinates: x grows right, y grows DOWN; a fighter's (x, y) is the middle
 // of its feet. Units are "world pixels"; the renderer scales them to the screen.
@@ -19,17 +20,15 @@
 export const SIM_HZ = 60;
 export const SIM_DT = 1 / SIM_HZ;
 
-// The map: the Colosseum arch. Two pillars wall the sides (left/right are the
-// inner faces), sand floor, and three one-way platforms: two low ones and one
-// high one in the middle, which can only be reached from a low one. View
-// scrolling comes later (see render.js).
-export const WORLD = Object.freeze({ width: 1280, height: 720, floorY: 675, left: 76, right: 1204 });
-// One-way platforms: jump up through them, stand on them, press down to drop.
-export const PLATFORMS = Object.freeze([
-  Object.freeze({ x: 185, y: 495, w: 349, h: 10 }), // low left
-  Object.freeze({ x: 746, y: 495, w: 369, h: 10 }), // low right
-  Object.freeze({ x: 424, y: 308, w: 438, h: 10 }), // high middle
-]);
+import { MAPS, DEFAULT_MAP, lineY, lineSlope } from './maps.js';
+
+// The current map (see maps.js). Every browser sets the same one when a match
+// starts (setMap), so the physics agree.
+export let MAP = MAPS[DEFAULT_MAP];
+export function setMap(id) {
+  MAP = MAPS[id] ?? MAPS[DEFAULT_MAP];
+  return MAP;
+}
 
 // All tunable movement / combat numbers.
 export const PHYS = Object.freeze({
@@ -57,6 +56,9 @@ export const PHYS = Object.freeze({
   hitRecovery: 0.38, // stunned, no control
   knockback: [560, 460], // [sideways, upwards] px/s
   invulnerable: 0.9, // seconds of mercy after being hit (blinks)
+  respawnTime: 3, // after falling into a pit
+  respawnInvulnerable: 1,
+  slipSpeed: 260, // minimum sideways speed when sliding down a slope steeper than 45°
   doubleTapMs: 250, // two taps of left/right this close together = dash
 });
 
@@ -64,18 +66,70 @@ const HW = PHYS.width / 2;
 
 export const NO_INPUT = Object.freeze({ x: 0, down: false, jumpHeld: false, jump: false, dash: 0, attack: false, taunt: false });
 
+// ------------------------------------------------------------- Terrain ---
+
+/** Solid ground below/at x: { y, slope } (the highest surface there), or null over a pit. */
+export function groundAt(x) {
+  let best = null;
+  for (const line of MAP.ground) {
+    const y = lineY(line, x);
+    if (y !== null && (!best || y < best.y)) best = { y, slope: lineSlope(line, x) };
+  }
+  return best;
+}
+
+const PLATFORM_EXT = HW * 0.6; // you can stand with part of your body past a platform's end
+export const platformY = (i, x) => lineY(MAP.platforms[i], x, PLATFORM_EXT);
+const steep = (slope) => Math.abs(slope) > 1; // more than 45°
+
+/** x positions where a fighter can safely stand on solid ground (for spawns). */
+export function safeSpots(step = 8) {
+  const out = [];
+  for (let x = MAP.left + HW + 4; x <= MAP.right - HW - 4; x += step) {
+    const ok = [-HW, 0, HW].every((d) => {
+      const g = groundAt(x + d);
+      return g && !steep(g.slope);
+    });
+    if (ok) out.push(x);
+  }
+  return out;
+}
+
 /** Start positions by seat, facing the middle. */
 export function spawnFighter(id, seat = 0) {
-  const xs = [0.12, 0.88, 0.35, 0.65];
-  const x = Math.round(WORLD.width * xs[seat % 4]);
+  const x = MAP.spawns[seat % MAP.spawns.length];
   return {
-    id, x, y: WORLD.floorY, vx: 0, vy: 0,
-    facing: x < WORLD.width / 2 ? 1 : -1,
+    id, x, y: groundAt(x)?.y ?? MAP.height, vx: 0, vy: 0,
+    facing: x < MAP.width / 2 ? 1 : -1,
     state: 'idle', t: 0,
     grounded: true, platform: -1, airDash: true,
     dashCd: 0, dashDir: 1, coyote: 0, jumpBuf: 0, jumpHeld: false, cut: false,
-    dropT: 0, invuln: 0, atkId: 0, atkBuf: 0,
+    dropT: 0, invuln: 0, atkId: 0, atkBuf: 0, fallId: 0,
   };
+}
+
+/** Back in the arena after a fall: at x (on the ground there), briefly invulnerable. */
+export function respawnFighter(f, x) {
+  Object.assign(f, {
+    x, y: groundAt(x)?.y ?? MAP.height, vx: 0, vy: 0, grounded: true, platform: -1, airDash: true,
+    coyote: 0, jumpBuf: 0, atkBuf: 0, dropT: 0, cut: false, invuln: PHYS.respawnInvulnerable,
+    facing: x < MAP.width / 2 ? 1 : -1,
+  });
+  enter(f, 'idle', NO_INPUT);
+  return f;
+}
+
+/** The safe spot farthest (horizontally) from all the given x positions. */
+export function farthestSpot(xs) {
+  const spots = safeSpots();
+  if (!xs.length) return spots[Math.floor(spots.length / 2)];
+  let best = spots[0];
+  let bestD = -1;
+  for (const x of spots) {
+    const d = Math.min(...xs.map((o) => Math.abs(o - x)));
+    if (d > bestD) [best, bestD] = [x, d];
+  }
+  return best;
 }
 
 // ------------------------------------------------------- State machine ---
@@ -228,6 +282,20 @@ export const STATES = {
     },
   },
 
+  fallen: {
+    // Fell into a pit: out of the arena until respawnFighter() (match.js calls
+    // it after PHYS.respawnTime). Not drawn, can't hit or be hit.
+    gravity: false,
+    enter(f) {
+      f.vx = 0;
+      f.vy = 0;
+      f.fallId++;
+    },
+    update() {
+      return null;
+    },
+  },
+
   'hit-recovery': {
     // Entered only through applyHit(). No control until it ends.
     update(f, inp, dt) {
@@ -269,31 +337,63 @@ export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
     if (!next || next === f.state) break;
     enter(f, next, inp);
   }
+  if (f.state === 'fallen') return f;
   integrate(f, dt, STATES[f.state].gravity !== false);
+  if (MAP.pitY !== null && f.y > MAP.pitY) enter(f, 'fallen', inp);
   return f;
 }
 
 function integrate(f, dt, gravity) {
   if (gravity) f.vy = Math.min(PHYS.maxFall, f.vy + PHYS.gravity * dt);
+  const prevX = f.x;
   const prevY = f.y;
-  f.x += f.vx * dt;
+  const wasGrounded = f.grounded;
+  const wasPlatform = f.platform;
+
+  // ---- Horizontal: side walls, then rock walls ----
+  let nx = f.x + f.vx * dt;
+  if (nx < MAP.left + HW) [nx, f.vx] = [MAP.left + HW, Math.max(0, f.vx)];
+  if (nx > MAP.right - HW) [nx, f.vx] = [MAP.right - HW, Math.min(0, f.vx)];
+  if (nx !== f.x) {
+    // Rock rising above your feet at your leading edge is a wall — except a
+    // walkable slope you're standing on (it rises at most HW over half a body).
+    const dir = Math.sign(nx - f.x);
+    const g = groundAt(nx + dir * HW);
+    const climb = wasGrounded && wasPlatform < 0 ? HW + 2 : 10;
+    if (g && g.y < f.y - climb) [nx, f.vx] = [f.x, 0];
+  }
+  f.x = nx;
+
+  // ---- Vertical ----
   f.y += f.vy * dt;
-
-  // Side walls
-  if (f.x < WORLD.left + HW) [f.x, f.vx] = [WORLD.left + HW, Math.max(0, f.vx)];
-  if (f.x > WORLD.right - HW) [f.x, f.vx] = [WORLD.right - HW, Math.min(0, f.vx)];
-
   f.grounded = false;
   f.platform = -1;
-  if (f.y >= WORLD.floorY) {
-    f.y = WORLD.floorY;
-    f.vy = Math.min(0, f.vy);
-    f.grounded = true;
-  } else if (f.vy >= 0 && f.dropT <= 0) {
+  const g = groundAt(f.x);
+  if (g) {
+    // Walking down a slope: stay glued to it (a ≤45° slope drops ≤ the step you took).
+    const glue = wasGrounded && wasPlatform < 0 && f.vy >= 0 ? Math.abs(f.x - prevX) * 1.05 + 2 : 0;
+    if (f.y >= g.y - glue) {
+      f.y = g.y;
+      if (steep(g.slope)) {
+        // Too steep to stand: slide down it (still airborne, so no jumping off it).
+        const down = Math.sign(g.slope) > 0 ? 1 : -1; // y grows down: positive slope goes down to the right
+        f.vx = down * Math.max(Math.abs(f.vx), PHYS.slipSpeed, Math.max(0, f.vy) / Math.abs(g.slope));
+        f.vy = Math.max(0, f.vy);
+      } else {
+        f.vy = Math.min(0, f.vy);
+        f.grounded = true;
+      }
+    }
+  }
+  if (!f.grounded && f.vy >= 0 && f.dropT <= 0) {
     // One-way platforms: only land when coming down onto the top edge.
-    PLATFORMS.forEach((p, i) => {
-      if (prevY <= p.y && f.y >= p.y && f.x + HW > p.x && f.x - HW < p.x + p.w) {
-        f.y = p.y;
+    MAP.platforms.forEach((_, i) => {
+      const py = platformY(i, f.x);
+      if (py === null) return;
+      const prevPy = platformY(i, prevX) ?? py;
+      const glue = wasPlatform === i ? Math.abs(f.x - prevX) * 1.05 + 2 : 0;
+      if (prevY <= prevPy + glue + 0.01 && f.y >= py - glue) {
+        f.y = py;
         f.vy = 0;
         f.grounded = true;
         f.platform = i;
@@ -344,7 +444,7 @@ export function findHits(fighters, seen) {
     const box = attackBox(a.f);
     if (!box) continue;
     for (const v of fighters) {
-      if (v.id === a.id || v.f.invuln > 0 || v.f.state === 'hit-recovery') continue;
+      if (v.id === a.id || v.f.invuln > 0 || v.f.state === 'hit-recovery' || v.f.state === 'fallen') continue;
       const key = `${a.id}:${a.f.atkId}:${v.id}`;
       if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
       seen.add(key);
@@ -359,9 +459,9 @@ export function findHits(fighters, seen) {
 
 export function pack(f) {
   const r = (v) => Math.round(v * 10) / 10;
-  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100 };
+  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100 };
 }
 
 export function unpack(o) {
-  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, grounded: Boolean(o.g), invuln: o.iv ?? 0 };
+  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0 };
 }

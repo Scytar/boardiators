@@ -2,7 +2,7 @@
 
 *Board + gladiators.* A peer-to-peer 2D arena fighter for the browser: up to 4 gladiators, side view, platforms, last one standing wins. There is no backend and no build step.
 
-> v0.13 turned the original turn-based board game into a real-time side-scrolling platformer brawler (think Hollow Knight / Grand Chase PvP). v0.14 added the gladiator sprites, and v0.16 the Colosseum map.
+> v0.13 turned the original turn-based board game into a real-time side-scrolling platformer brawler (think Hollow Knight / Grand Chase PvP). v0.14 added the gladiator sprites, v0.16 the Colosseum map, and v0.17 Holy Mountains, with slopes and pits.
 
 ## Run it
 
@@ -35,8 +35,11 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
 
 ## How a match works
 
-- Everyone starts on the sand. The map is a Colosseum archway, walled in by its two pillars, with three one-way platforms: two low ones (left and right) and a high one in the middle. The high one is out of jump reach from the floor, so you climb to it from a low one. You can jump up through any platform, stand on it, and drop down from it.
-- The map lives in `WORLD` / `PLATFORMS` (`src/arena/sim.js`, the physics) and `src/arena/colosseum.js` (the art, painted once into an offscreen canvas; the torches flicker live).
+- The host picks the **arena** in the lobby:
+  - **Colosseum:** a stone archway walled in by its two pillars, a sand floor, and three one-way platforms. The two low ones are on the left and right; the high one in the middle is out of jump reach from the floor, so you climb to it from a low one.
+  - **Holy Mountains:** three cliffs with two bottomless pits between them, and three one-way ledges on top of the pale rocks. Cliffs are solid. You can walk up and down their slopes, but anything steeper than 45° is a wall you slide down. **Falling into a pit costs 2 health.** After 3 s you come back on the safe ground farthest from everyone else, invulnerable for 1 s.
+- On any platform you can jump up through it, stand on it, and drop down from it (**S** / **↓**).
+- Maps are data in `src/arena/maps.js`: solid `ground` polylines, one-way `platforms`, `pitY`, side walls and spawn spots. The physics read them in `src/arena/sim.js`. The art is in `src/arena/colosseum.js` and `src/arena/mountains.js`, painted once into an offscreen canvas; the torches and clouds animate live.
 - Each fighter has **5 health** by default (the host can set 1–10 in the lobby). A sword hit takes 1, knocks you back, stuns you briefly (**hit-recovery**), and then you blink for a moment of mercy during which you can't be hit again.
 - At 0 health you're eliminated and watch the rest of the fight. The last gladiator standing wins.
 - A 3-second countdown runs before anyone can move.
@@ -99,13 +102,14 @@ Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 
 ## Lobby
 
+- **Arena:** Colosseum or Holy Mountains. Only the host can change it.
 - **Health:** 1–10 per fighter (default 5). Only the host can change it, and changing it resets everyone's Ready.
 - **Colours:** pick one of 10. Each colour belongs to one player at a time.
 - **Bots:** the host can add bots (🤖 Add bot). They're always ready. Tap **Normal/Hard** to switch difficulty and ✕ to remove one.
 
 ## Bots
 
-Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They go after the nearest gladiator, climb platform to platform (low one first, then the high one) or drop down to reach them, swing when in reach, dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
+Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They go after the nearest gladiator: they climb platform to platform, drop down, jump walls and leap over pits to reach them (they check the ground ahead every frame and never dash towards a pit), swing when in reach, dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
 
 ## Audio and screen effects
 

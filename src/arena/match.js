@@ -14,13 +14,18 @@
 // state (game.js), which takes the health and decides eliminations. When that
 // state arrives, the victim's own browser applies the knockback.
 //
+// Pits: a fighter that falls into one goes into the 'fallen' state in its own
+// browser's simulation. The host sees that (new fallId) and dispatches a
+// 'fall' action (2 damage). After PHYS.respawnTime the owner puts its fighter
+// back on the safe spot farthest from everyone else.
+//
 //   const m = startMatch({ session, input });
 //   m.pump();             advance the simulation to "now" (call every frame)
 //   m.view()              [{ id, f, local }] fighters to draw
 //   m.onState(state)      call for every new game state
 //   m.stop()
 
-import { SIM_DT, spawnFighter, stepFighter, applyHit, findHits, pack, unpack, PHYS } from './sim.js';
+import { SIM_DT, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, applyHit, findHits, pack, unpack, PHYS } from './sim.js';
 import { botInput } from './bot.js';
 
 const SEND_EVERY = 2; // simulation steps per network update (60 Hz / 2 = 30 Hz)
@@ -34,6 +39,7 @@ export function startMatch({ session, input }) {
   const player = (id) => session.state.players.find((p) => p.id === id);
   const alive = (id) => Boolean(player(id)?.alive);
   const playing = () => session.state.phase === 'playing' && session.state.matchId === matchId;
+  setMap(s0.settings.map); // before spawning: start spots depend on the map
 
   // Fighters this browser simulates: me, plus the bots if I'm the host.
   const locals = new Map();
@@ -51,6 +57,7 @@ export function startMatch({ session, input }) {
   let lastHitSeq = s0.lastHit?.seq ?? 0;
   const seenSwings = new Set(); // referee: "attacker:swing:victim" already counted
   const mercyUntil = new Map(); // referee: victim id → host time until they can be hit again
+  const seenFalls = new Map(); // referee: fighter id → last fallId turned into damage
   let acc = 0;
   let last = performance.now();
   let steps = 0;
@@ -72,6 +79,9 @@ export function startMatch({ session, input }) {
       if (!alive(id)) continue;
       const inp = L.bot ? (frozen ? null : botInput(L.f, fightersFor(id), L.mem, L.difficulty, SIM_DT)) : myInput;
       stepFighter(L.f, inp, SIM_DT, frozen);
+      if (L.f.state === 'fallen' && L.f.t >= PHYS.respawnTime) {
+        respawnFighter(L.f, farthestSpot(fightersFor(id).filter((f) => f.state !== 'fallen').map((f) => f.x)));
+      }
     }
     if (isHost && !frozen) referee(now);
     if (++steps % SEND_EVERY === 0) send(now);
@@ -85,6 +95,11 @@ export function startMatch({ session, input }) {
       session.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir });
     }
     if (seenSwings.size > 500) seenSwings.clear(); // old swings are long over
+    for (const b of bodies) {
+      if (b.f.state !== 'fallen' || (seenFalls.get(b.id) ?? 0) >= b.f.fallId) continue;
+      seenFalls.set(b.id, b.f.fallId);
+      session.dispatch({ type: 'fall', victim: b.id });
+    }
   }
 
   function send(now) {
@@ -152,7 +167,7 @@ export function startMatch({ session, input }) {
       if (h && h.seq > lastHitSeq) {
         lastHitSeq = h.seq;
         const L = locals.get(h.victim);
-        if (L) applyHit(L.f, h.dir);
+        if (L && !h.fall) applyHit(L.f, h.dir);
       }
     },
     /** My own fighter (null when spectating). */

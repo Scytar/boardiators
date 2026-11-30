@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnFighter, stepFighter, WORLD, PLATFORMS, SIM_DT } from '../src/arena/sim.js';
+import { spawnFighter, stepFighter, SIM_DT } from '../src/arena/sim.js';
+import { colosseum } from './helpers.js';
+
+const { WORLD, PLATFORMS } = colosseum();
 import { botInput } from '../src/arena/bot.js';
 
 const rand = () => 0.99; // no random dashes / taunts

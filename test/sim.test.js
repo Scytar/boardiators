@@ -3,8 +3,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   spawnFighter, stepFighter, applyHit, findHits, attackBox, pack, unpack,
-  NO_INPUT, PHYS, WORLD, PLATFORMS, STATE_NAMES, SIM_DT,
+  NO_INPUT, PHYS, STATE_NAMES, SIM_DT,
 } from '../src/arena/sim.js';
+import { colosseum } from './helpers.js';
+
+const { WORLD, PLATFORMS } = colosseum();
 
 const I = (o = {}) => ({ ...NO_INPUT, ...o });
 const run = (f, input, frames = 1) => {
@@ -14,8 +17,8 @@ const run = (f, input, frames = 1) => {
 const secs = (s) => Math.round(s / SIM_DT);
 const at = (x, y = WORLD.floorY) => Object.assign(spawnFighter('a', 0), { x, y });
 
-test('the 8 states exist', () => {
-  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dashing', 'hit-recovery', 'idle', 'jump-dashing', 'jumping', 'taunting', 'walking'].sort());
+test('the 8 states exist (+ fallen, for pits)', () => {
+  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-dashing', 'jumping', 'taunting', 'walking'].sort());
 });
 
 test('idle ⇄ walking, facing follows the input', () => {

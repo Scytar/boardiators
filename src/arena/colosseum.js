@@ -5,9 +5,13 @@
 //   - two travertine pillars at the sides (0–76 and 1204–1280): the walls
 //   - a stone arch over the top: attic band, voussoir band, the opening
 //   - inside the opening: the stands across the arena, crowd, podium wall
-//   - sand floor at y 675, three marble platforms (PLATFORMS)
+//   - sand floor at y 675, three marble platforms (MAPS.colosseum in maps.js)
 
-import { WORLD, PLATFORMS } from './sim.js';
+import { MAPS } from './maps.js';
+
+const M = MAPS.colosseum;
+const WORLD = { width: M.width, height: M.height, left: M.left, right: M.right, floorY: M.ground[0][0][1] };
+const PLATFORMS = M.platforms.map((l) => ({ x: l[0][0], y: l[0][1], w: l[l.length - 1][0] - l[0][0], h: 10 }));
 
 const INK = '#2a1f17'; // outline colour (the sketch's black lines, warmed up)
 const STONE = '#cdb592';

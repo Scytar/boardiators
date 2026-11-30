@@ -71,7 +71,7 @@ export async function hostSession({ code, name, mode }) {
   transport.onMessage = (peerId, msg) => {
     if (msg?.t === 'ping') transport.send(peerId, { t: 'pong', c: msg.c, h: Date.now() });
     else if (msg?.t === 'me' && msg.f && typeof msg.f === 'object') session.onArena(msg, peerId);
-    else if (msg?.t === 'action' && msg.action && typeof msg.action === 'object' && msg.action.type !== 'hit' && !isBot(peerId)) {
+    else if (msg?.t === 'action' && msg.action && typeof msg.action === 'object' && msg.action.type !== 'hit' && msg.action.type !== 'fall' && !isBot(peerId)) {
       apply(msg.action, peerId);
     }
   };

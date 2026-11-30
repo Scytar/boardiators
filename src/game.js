@@ -9,6 +9,9 @@
 // The fast layer — running, jumping, dashing, swinging — lives in src/arena/
 // and is streamed separately (see arena/match.js). When a swing connects, the
 // host turns it into a 'hit' action here, so health stays authoritative.
+// Falling into a pit becomes a 'fall' action the same way.
+
+import { MAPS, MAP_IDS, DEFAULT_MAP } from './arena/maps.js';
 
 // All tunable numbers live here.
 export const RULES = Object.freeze({
@@ -17,6 +20,7 @@ export const RULES = Object.freeze({
   hpMin: 1,
   hpMax: 10,
   hpDefault: 5,
+  fallDamage: 2, // falling into a pit
   countdownMs: 3000, // "3, 2, 1, FIGHT!" before anyone can move
   chatMaxLength: 50, // characters per chat message (they show as balloons in the arena)
   chatMinIntervalMs: 400, // per-player flood guard
@@ -50,7 +54,7 @@ export function createGame(hostId) {
   return {
     phase: Phase.LOBBY,
     hostId,
-    settings: { maxHp: RULES.hpDefault },
+    settings: { maxHp: RULES.hpDefault, map: DEFAULT_MAP },
     players: [],
     // player: { id, name, seat, colorId, color, colorName, connected, ready, alive, hp, bot?, difficulty? }
     startsAt: 0, // host time when fighters may move (after the countdown)
@@ -200,6 +204,10 @@ const handlers = {
       if (!Number.isFinite(n)) return 'Invalid health';
       next.maxHp = clamp(n, RULES.hpMin, RULES.hpMax);
     }
+    if ('map' in patch) {
+      if (!MAP_IDS.includes(patch.map)) return 'Unknown arena';
+      next.map = patch.map;
+    }
     const changed = JSON.stringify(next) !== JSON.stringify(s.settings);
     s.settings = next;
     if (changed) {
@@ -266,7 +274,28 @@ const handlers = {
       log(s, `${a.name} hit ${v.name} (${v.hp}♥ left)`);
     }
   },
+
+  // ---- match: the host's arena reports a fighter fell into a pit (host only) ----
+  fall(s, { victim }, sender, now) {
+    if (sender !== s.hostId) return 'Only the host referees falls';
+    if (s.phase !== Phase.PLAYING) return 'Not playing';
+    if (now < s.startsAt) return 'Not started';
+    const v = playerById(s, victim);
+    if (!v?.alive) return 'Invalid fall';
+    v.hp = Math.max(0, v.hp - RULES.fallDamage);
+    const seq = (s.lastHit?.seq ?? 0) + 1;
+    s.lastHit = { seq, by: null, victim: v.id, dir: 0, hp: v.hp, fall: true };
+    if (v.hp <= 0) {
+      log(s, `${v.name} fell to their doom!`);
+      eliminate(s, v);
+    } else {
+      log(s, `${v.name} fell into the abyss (${v.hp}♥ left)`);
+    }
+  },
 };
+
+/** Display name of the room's arena. */
+export const mapName = (s) => (MAPS[s.settings.map] ?? MAPS[DEFAULT_MAP]).name;
 
 // ------------------------------------------------------------- Mechanics ---
 

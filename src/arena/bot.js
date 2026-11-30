@@ -5,24 +5,32 @@
 //
 // It "thinks" every `react` seconds (normal: slower, hard: faster) and holds
 // its decision in between, so it reacts like a person rather than instantly:
-//   • go after the nearest opponent (jump up to them on the platform, drop down),
+//   • go after the nearest opponent: climb platform to platform, drop down,
+//     jump walls and leap over pits (never walk or dash into one),
 //   • swing when they're within sword reach,
 //   • dash in when far away, (hard) dodge an incoming swing,
 //   • and now and then, taunt from a safe distance.
 
-import { NO_INPUT, PHYS, PLATFORMS } from './sim.js';
+import { NO_INPUT, PHYS, MAP, groundAt, platformY } from './sim.js';
+import { lineY } from './maps.js';
+
+const HW = PHYS.width / 2;
 
 export const BOT_REACT = Object.freeze({ normal: 0.32, hard: 0.14 }); // seconds between decisions
 
 export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, rand = Math.random) {
   mem.wait = (mem.wait ?? 0) - dt;
   mem.hold = (mem.hold ?? 0) - dt;
-  const held = { x: mem.x ?? 0, down: Boolean(mem.down), jumpHeld: mem.hold > 0 };
-  if (mem.wait > 0) return { ...NO_INPUT, ...held };
+  if (mem.wait > 0) {
+    // Between decisions: keep doing the same, but react to the terrain every frame.
+    const out = { ...NO_INPUT };
+    terrain(me, mem, out);
+    return { ...out, x: mem.x ?? 0, down: Boolean(mem.down), jumpHeld: mem.hold > 0 };
+  }
   mem.wait = (BOT_REACT[difficulty] ?? BOT_REACT.normal) * (0.75 + rand() * 0.5);
 
   const target = nearest(me, others);
-  if (!target || me.state === 'hit-recovery') {
+  if (!target || me.state === 'hit-recovery' || me.state === 'fallen') {
     Object.assign(mem, { x: 0, down: false });
     return { ...NO_INPUT };
   }
@@ -41,7 +49,7 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   mem.step = dy < -120 ? (step ?? (me.grounded ? null : mem.step)) : null;
   if (step) {
     // Target is higher up: get under the right platform, then jump onto it.
-    const under = me.x > step.x + 10 && me.x < step.x + step.w - 10;
+    const under = me.x > step.x + 14 && me.x < step.x + step.w - 14;
     if (under) {
       out.jump = true;
       mem.hold = 0.35;
@@ -51,12 +59,14 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
     // In the air on the way up: stay over the platform being climbed onto.
     const p = mem.step;
     mem.x = me.x < p.x + 30 ? 1 : me.x > p.x + p.w - 30 ? -1 : 0;
-  } else if (dy > 120 && me.platform >= 0) {
+  } else if (dy > 120 && me.platform >= 0 && landsSafely(me.x, me.y + 1)) {
     mem.down = true; // target is below: drop through
   } else if (dy < -40 && adx < reach && me.grounded && rand() < 0.5) {
     out.jump = true; // hop up to swing at someone slightly above
     mem.hold = 0.2;
   }
+
+  terrain(me, mem, out);
 
   const closeEnough = adx < reach && Math.abs(dy) < PHYS.height * 0.8;
   const busy = me.state === 'attacking' || me.state === 'dashing' || me.state === 'jump-dashing' || me.state === 'taunting';
@@ -70,8 +80,8 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
     if (me.grounded && rand() < 0.5) {
       out.jump = true;
       mem.hold = 0.3;
-    } else out.dash = -dir;
-  } else if (adx > 480 && me.dashCd <= 0 && !busy && rand() < (difficulty === 'hard' ? 0.45 : 0.25)) {
+    } else if (clearPath(me, -dir)) out.dash = -dir;
+  } else if (adx > 480 && me.dashCd <= 0 && !busy && clearPath(me, dir) && rand() < (difficulty === 'hard' ? 0.45 : 0.25)) {
     out.dash = dir; // close the distance quickly
   }
 
@@ -86,12 +96,52 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
 
 const JUMP_REACH = (PHYS.jumpSpeed ** 2) / (2 * PHYS.gravity) - 20; // how high a full jump gets you
 
+/** The current map's platforms as { x, w, line }. */
+const platforms = () => MAP.platforms.map((line) => ({ x: line[0][0], w: line[line.length - 1][0] - line[0][0], line }));
+
+/** Reflexes: jump walls, leap over pits, keep going once committed to a leap. */
+function terrain(me, mem, out) {
+  if (me.state === 'fallen' || me.state === 'hit-recovery') return;
+  if (me.grounded && mem.x) {
+    const ahead = me.x + mem.x * (HW + 26);
+    const g = groundAt(ahead);
+    if (g && g.y < me.y - (HW + 2)) {
+      out.jump = true; // a wall / step up
+      mem.hold = 0.35;
+    } else if (!landsSafely(ahead, me.y - 1) && !landsSafely(ahead + mem.x * 40, me.y - 1)) {
+      out.jump = true; // pit ahead: leap it
+      mem.hold = 0.45;
+      mem.leap = mem.x;
+    }
+  } else if (!me.grounded && mem.leap) {
+    mem.x = mem.leap; // over a pit: don't turn back mid-leap
+  }
+  if (me.grounded && !out.jump) mem.leap = 0;
+}
+
+/** Would something catch me if I fell at x (from height y)? Walkable ground, or a platform below y. */
+function landsSafely(x, y = -Infinity) {
+  const g = groundAt(x);
+  if (g && Math.abs(g.slope) <= 1) return true;
+  return MAP.platforms.some((_, i) => {
+    const py = platformY(i, x);
+    return py !== null && py > y;
+  });
+}
+
+/** No pit along a dash's path (≈ 200 px) in direction dir. */
+function clearPath(me, dir) {
+  for (let d = 30; d <= 230; d += 25) if (!landsSafely(me.x + dir * d, me.y - 1)) return false;
+  return true;
+}
+
 /** The platform to jump onto next to climb towards the target (one within a jump's height above me). */
 function stepUp(me, target) {
   let best = null;
   let bestD = Infinity;
-  for (const p of PLATFORMS) {
-    const rise = me.y - p.y;
+  for (const p of platforms()) {
+    const py = lineY(p.line, Math.min(p.x + p.w, Math.max(p.x, me.x)));
+    const rise = me.y - py;
     if (rise < 40 || rise > JUMP_REACH) continue;
     // prefer the one nearest the target, horizontally
     const d = Math.max(0, p.x - target.x, target.x - (p.x + p.w)) + Math.abs(p.x + p.w / 2 - me.x) * 0.25;
@@ -104,6 +154,7 @@ function nearest(me, others) {
   let best = null;
   let bestD = Infinity;
   for (const o of others) {
+    if (o.state === 'fallen') continue;
     const d = Math.hypot(o.x - me.x, (o.y - me.y) * 1.5);
     if (d < bestD) [best, bestD] = [o, d];
   }

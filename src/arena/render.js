@@ -10,32 +10,33 @@
 // bigger, switch it to 'follow' and it will track your fighter (clamped to the
 // world's edges) — nothing else needs to change.
 
-import { WORLD, PLATFORMS, PHYS, attackBox } from './sim.js';
+import { MAP, PHYS, attackBox } from './sim.js';
 import { paintColosseum } from './colosseum.js';
+import { paintMountains, drawMountainMist } from './mountains.js';
 import { loadSprites, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
 
 export class Camera {
   constructor(mode = 'fit') {
     this.mode = mode; // 'fit' | 'follow'
-    this.cx = WORLD.width / 2; // world point at the centre of the view
-    this.cy = WORLD.height / 2;
+    this.cx = MAP.width / 2; // world point at the centre of the view
+    this.cy = MAP.height / 2;
     this.zoom = 1; // screen px per world px
     this.followZoom = 1.4;
   }
   /** Call every frame with the canvas size (CSS px) and the fighter to follow. */
   update(viewW, viewH, target) {
     if (this.mode === 'follow' && target) {
-      this.zoom = Math.max(this.followZoom * Math.min(viewW / WORLD.width, viewH / WORLD.height), Math.max(viewW / WORLD.width, viewH / WORLD.height));
+      this.zoom = Math.max(this.followZoom * Math.min(viewW / MAP.width, viewH / MAP.height), Math.max(viewW / MAP.width, viewH / MAP.height));
       const halfW = viewW / this.zoom / 2;
       const halfH = viewH / this.zoom / 2;
-      const tx = Math.min(WORLD.width - halfW, Math.max(halfW, target.x));
-      const ty = Math.min(WORLD.height - halfH, Math.max(halfH, target.y - PHYS.height));
+      const tx = Math.min(MAP.width - halfW, Math.max(halfW, target.x));
+      const ty = Math.min(MAP.height - halfH, Math.max(halfH, target.y - PHYS.height));
       this.cx += (tx - this.cx) * 0.15; // ease, so it doesn't jerk
       this.cy += (ty - this.cy) * 0.15;
     } else {
-      this.zoom = Math.min(viewW / WORLD.width, viewH / WORLD.height);
-      this.cx = WORLD.width / 2;
-      this.cy = WORLD.height / 2;
+      this.zoom = Math.min(viewW / MAP.width, viewH / MAP.height);
+      this.cx = MAP.width / 2;
+      this.cy = MAP.height / 2;
     }
   }
   /** Apply world → screen transform to a 2D context. */
@@ -80,13 +81,20 @@ export function createRenderer(canvas) {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  // The static part of the map is painted once into an offscreen canvas.
-  let worldCache = null;
+  // The static part of each map is painted once into an offscreen canvas.
+  const worldCache = new Map();
+  const PAINTERS = { colosseum: paintColosseum, 'holy-mountains': paintMountains };
   function drawWorld(time) {
-    if (!worldCache) worldCache = paintColosseum(2);
-    g.drawImage(worldCache, 0, 0, WORLD.width, WORLD.height);
-    drawTorch(WORLD.left + 4, 380, time, 1);
-    drawTorch(WORLD.right - 4, 380, time, -1);
+    let img = worldCache.get(MAP.id);
+    if (!img) worldCache.set(MAP.id, (img = (PAINTERS[MAP.id] ?? paintColosseum)(2)));
+    g.drawImage(img, 0, 0, MAP.width, MAP.height);
+    if (MAP.id === 'colosseum') {
+      drawTorch(MAP.left + 4, 380, time, 1);
+      drawTorch(MAP.right - 4, 380, time, -1);
+    }
+  }
+  function drawWorldFront(time) {
+    if (MAP.id === 'holy-mountains') drawMountainMist(g, time);
   }
 
   /** A wall torch on a pillar's inner face, flickering. side: 1 = flame to the right of the wall. */
@@ -160,7 +168,7 @@ export function createRenderer(canvas) {
     const w = Math.min(maxW, Math.max(...lines.map((l) => g.measureText(l).width))) + pad * 2;
     const h = lines.length * lh + pad * 2 - (lh - size);
     const tail = 8;
-    const bx = Math.min(WORLD.width - w - 4, Math.max(4, x - w / 2));
+    const bx = Math.min(MAP.width - w - 4, Math.max(4, x - w / 2));
     const by = bottom - tail - h;
     g.save();
     g.globalAlpha = 0.4;
@@ -177,6 +185,13 @@ export function createRenderer(canvas) {
   }
 
   function drawFighter({ f, player, me, say }, time) {
+    if (f.state === 'fallen') {
+      if (me) {
+        const left = Math.max(1, Math.ceil(PHYS.respawnTime - f.t));
+        text(`Fell into the abyss — back in ${left}…`, MAP.width / 2, MAP.height / 2, 30, '#fff');
+      }
+      return;
+    }
     const w = PHYS.width;
     const h = PHYS.height;
     const x = f.x - w / 2;
@@ -275,8 +290,8 @@ export function createRenderer(canvas) {
     worldRect() {
       const x0 = Math.max(0, viewW / 2 - camera.cx * camera.zoom);
       const y0 = Math.max(0, viewH / 2 - camera.cy * camera.zoom);
-      const x1 = Math.min(viewW, viewW / 2 + (WORLD.width - camera.cx) * camera.zoom);
-      const y1 = Math.min(viewH, viewH / 2 + (WORLD.height - camera.cy) * camera.zoom);
+      const x1 = Math.min(viewW, viewW / 2 + (MAP.width - camera.cx) * camera.zoom);
+      const y1 = Math.min(viewH, viewH / 2 + (MAP.height - camera.cy) * camera.zoom);
       return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
     },
     draw({ fighters, time = performance.now(), follow = null }) {
@@ -290,6 +305,7 @@ export function createRenderer(canvas) {
       // Me last, so I'm always on top
       const order = [...fighters].sort((a, b) => Number(a.me) - Number(b.me));
       for (const fd of order) drawFighter(fd, time);
+      drawWorldFront(time);
       g.restore();
     },
   };
