@@ -631,7 +631,12 @@ function balloonFor(s, id) {
 }
 
 /** A sound when a fighter starts jumping, dashing, swinging or taunting. */
+const spunFor = new Map(); // fighter id → spId whose spin sound has played
 function actionSounds(id, f) {
+  if (f.state === 'special' && !(f.freeze > 0) && spunFor.get(id) !== f.spId) {
+    spunFor.set(id, f.spId);
+    sfx.spin();
+  }
   const was = fighterStates.get(id);
   fighterStates.set(id, f.state);
   if (!was || was === f.state) return;
@@ -640,7 +645,7 @@ function actionSounds(id, f) {
   else if (f.state === 'attacking') sfx.swing();
   else if (f.state === 'jump-attacking') sfx.swing(1);
   else if (f.state === 'dash-attacking') sfx.swing(2);
-  else if (f.state === 'special') sfx.spin();
+  else if (f.state === 'special') sfx.freeze(); // the spin itself waits for the time freeze to end (below)
   else if (f.state === 'hit-recovery' && f.heavy) sfx.mpBreak();
   else if (f.state === 'taunting') sfx.taunt();
 }

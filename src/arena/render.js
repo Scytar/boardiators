@@ -10,7 +10,7 @@
 // bigger, switch it to 'follow' and it will track your fighter (clamped to the
 // world's edges) — nothing else needs to change.
 
-import { MAP, PHYS, MP, TIME_SCALE, ATTACKS, attackBox } from './sim.js';
+import { MAP, PHYS, MP, TIME_SCALE, ATTACKS, FREEZE, attackBox } from './sim.js';
 import { paintColosseum } from './colosseum.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
 import { loadSprites, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
@@ -188,7 +188,60 @@ export function createRenderer(canvas) {
     lines.forEach((l, i) => text(l, bx + w / 2, by + pad + size / 2 + i * lh, size, '#fff', 600));
   }
 
+  // Time freeze: shockwaves from each new special, and the pose each frozen fighter is held in.
+  const seenSp = new Map(); // fighter id → last spId seen
+  const waves = []; // { x, y, start, color }
+  const heldFrames = new Map(); // fighter id → { row, col } while frozen
+  function noteSpecial(f, player, time) {
+    const sp = f.spId ?? 0;
+    const prev = seenSp.get(f.id) ?? 0;
+    if (sp > prev) waves.push({ x: f.x, y: f.y - PHYS.height / 2, start: time, color: player.color });
+    seenSp.set(f.id, sp); // (also resets when a new match starts at 0)
+  }
+  const WAVE_MS = 1000;
+  function drawWaves(time) {
+    for (let i = waves.length - 1; i >= 0; i--) {
+      const w = waves[i];
+      const age = (time - w.start) / WAVE_MS;
+      if (age >= 1) {
+        waves.splice(i, 1);
+        continue;
+      }
+      const out = 1 - (1 - Math.min(1, age * 2.2)) ** 3; // fast, easing out
+      g.save();
+      // flash at the caster
+      if (age < 0.25) {
+        const fl = g.createRadialGradient(w.x, w.y, 0, w.x, w.y, 140);
+        fl.addColorStop(0, `rgba(255,255,255,${0.85 * (1 - age / 0.25)})`);
+        fl.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = fl;
+        g.fillRect(w.x - 140, w.y - 140, 280, 280);
+      }
+      // the near zone (2 s) tinted, the far zone (0.8 s) as a thin ring
+      g.globalAlpha = 1 - age;
+      g.fillStyle = 'rgba(170,205,255,0.3)';
+      g.beginPath();
+      g.arc(w.x, w.y, FREEZE.near * out, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = '#eef5ff';
+      g.lineWidth = 6;
+      g.stroke();
+      g.fillStyle = 'rgba(170,205,255,0.12)';
+      g.beginPath();
+      g.arc(w.x, w.y, FREEZE.far * out, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = w.color;
+      g.lineWidth = 4;
+      g.setLineDash([14, 8]);
+      g.beginPath();
+      g.arc(w.x, w.y, FREEZE.far * out, 0, Math.PI * 2);
+      g.stroke();
+      g.restore();
+    }
+  }
+
   function drawFighter({ f, player, me, say }, time) {
+    noteSpecial(f, player, time);
     if (f.state === 'fallen') {
       if (me) {
         const left = Math.max(1, Math.ceil(PHYS.respawnTime - f.t / TIME_SCALE)); // f.t is game time
@@ -208,7 +261,7 @@ export function createRenderer(canvas) {
     g.ellipse(f.x, f.y + 2, w * 0.6, 6, 0, 0, Math.PI * 2);
     g.fill();
 
-    drawCharge(f, time);
+    if (me) drawCharge(f, time); // only you see your own charge
     if (f.state === 'special') drawSpin(f, player.color, true);
     if (sprites) drawSprite(f, player, me, blink, time);
     else drawBox(f, player, me, blink, x, y, w, h);
@@ -218,7 +271,11 @@ export function createRenderer(canvas) {
   }
 
   function drawSprite(f, player, me, blink, time) {
-    const { row, col } = pickFrame(f, time);
+    let fr = f.freeze > 0 ? heldFrames.get(f.id) : null;
+    if (!fr) fr = pickFrame(f, time);
+    if (f.freeze > 0) heldFrames.set(f.id, fr);
+    else heldFrames.delete(f.id);
+    const { row, col } = fr;
     const sheet = sprites.sheetFor(player.color);
     g.save();
     g.imageSmoothingEnabled = false;
@@ -226,7 +283,10 @@ export function createRenderer(canvas) {
     g.translate(Math.round(f.x), Math.round(f.y));
     g.scale(f.facing < 0 ? -SCALE : SCALE, SCALE);
     // a white outline marks your own fighter
-    if (me) g.filter = 'drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff)';
+    const filters = [];
+    if (f.freeze > 0) filters.push('saturate(0.25) brightness(1.15)'); // frozen in time: drained of colour
+    if (me) filters.push('drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff)');
+    if (filters.length) g.filter = filters.join(' ');
     g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H);
     if (f.state === 'hit-recovery' && f.t < 0.1) {
       g.filter = 'none';
@@ -237,9 +297,9 @@ export function createRenderer(canvas) {
     g.restore();
   }
 
-  /** Charging MP: a blue glow at the feet, brighter per section charged (everyone sees it). */
+  /** Charging MP: a blue glow at your own feet, brighter per section charged. Others never see it. */
   function drawCharge(f, time) {
-    const lv = f.charging !== undefined ? (f.charging ? 1 + Math.floor(f.charge / MP.section) : 0) : f.chargeLv;
+    const lv = f.charging ? 1 + Math.floor(f.charge / MP.section) : 0;
     if (!lv) return;
     const pulse = 0.75 + 0.25 * Math.sin(time / 90);
     const r = 34 + 10 * Math.min(lv, 4);
@@ -409,6 +469,7 @@ export function createRenderer(canvas) {
       // Me last, so I'm always on top
       const order = [...fighters].sort((a, b) => Number(a.me) - Number(b.me));
       for (const fd of order) drawFighter(fd, time);
+      drawWaves(time);
       drawWorldFront(time);
       g.restore();
     },

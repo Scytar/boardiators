@@ -25,7 +25,7 @@
 //   m.onState(state)      call for every new game state
 //   m.stop()
 
-import { SIM_DT, TIME_SCALE, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, applyHit, findHits, pack, unpack, PHYS } from './sim.js';
+import { SIM_DT, TIME_SCALE, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, timeFreeze, applyHit, findHits, pack, unpack, PHYS } from './sim.js';
 import { botInput } from './bot.js';
 
 const SEND_EVERY = 2; // simulation steps per network update (60 Hz / 2 = 30 Hz)
@@ -58,6 +58,7 @@ export function startMatch({ session, input }) {
   const seenSwings = new Set(); // referee: "attacker:swing:victim" already counted
   const mercyUntil = new Map(); // referee: victim id → host time until they can be hit again
   const seenFalls = new Map(); // referee: fighter id → last fallId turned into damage
+  const seenSpecials = new Map(); // fighter id → last special (spId) whose freeze I've applied
   let acc = 0;
   let last = performance.now();
   let steps = 0;
@@ -77,14 +78,28 @@ export function startMatch({ session, input }) {
 
     for (const [id, L] of locals) {
       if (!alive(id)) continue;
-      const inp = L.bot ? (frozen ? null : botInput(L.f, fightersFor(id), L.mem, L.difficulty, SIM_DT)) : myInput;
+      const inp = L.bot ? (frozen || L.f.freeze > 0 ? null : botInput(L.f, fightersFor(id), L.mem, L.difficulty, SIM_DT)) : myInput;
       stepFighter(L.f, inp, SIM_DT, frozen);
       if (L.f.state === 'fallen' && L.f.t >= PHYS.respawnTime * TIME_SCALE) { // f.t is game time; respawnTime is real seconds
         respawnFighter(L.f, farthestSpot(fightersFor(id).filter((f) => f.state !== 'fallen').map((f) => f.x)));
       }
     }
+    freezeAroundSpecials(s);
     if (isHost && !frozen) referee(now);
     if (++steps % SEND_EVERY === 0) send(now);
+  }
+
+  // A special just started (its spId went up)? Freeze the fighters I simulate
+  // that are close to it — including the caster itself, if it's mine.
+  function freezeAroundSpecials(s) {
+    for (const p of s.players) {
+      const f = latestOf(p.id);
+      if (!f || !p.alive) continue;
+      const sp = f.spId ?? 0;
+      if (sp <= (seenSpecials.get(p.id) ?? 0)) continue;
+      seenSpecials.set(p.id, sp);
+      for (const [id, L] of locals) if (alive(id)) timeFreeze(f.x, f.y, L.f);
+    }
   }
 
   function referee(now) {

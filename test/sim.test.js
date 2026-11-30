@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   spawnFighter, stepFighter, applyHit, findHits, attackBox, pack, unpack,
-  NO_INPUT, PHYS, MP, STATE_NAMES, SIM_DT, TIME_SCALE,
+  NO_INPUT, PHYS, MP, FREEZE, timeFreeze, STATE_NAMES, SIM_DT, TIME_SCALE,
 } from '../src/arena/sim.js';
 import { colosseum } from './helpers.js';
 
@@ -290,7 +290,7 @@ test('MP: no special in the air; 2 sections = 2 damage', () => {
   assert.ok(g.mp > 95);
 });
 
-test('MP: hit while charging past the first section → charge lost, heavy hit recovery, longer mercy', () => {
+test('MP: hit while charging at least one section → charge lost, heavy hit recovery, longer mercy', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
   const f = Object.assign(at(400), { mp: 90 });
   run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.5)); // ≈ 50 charged
@@ -313,4 +313,82 @@ test('MP: hit while charging past the first section → charge lost, heavy hit r
   applyHit(g, 1);
   assert.equal(g.heavy, false);
   assert.ok(g.mp >= 90);
+  // Exactly one full section charged: already heavy
+  const h = Object.assign(at(400), { mp: 90, charging: true, charge: MP.section });
+  applyHit(h, 1);
+  assert.equal(h.heavy, true);
+});
+
+test('MP: charging does not slow you down and is not sent to other players', () => {
+  const a = at(400);
+  const b = Object.assign(at(400), { mp: 90 });
+  run(b, I({ attackHeld: true }), Math.round((MP.chargeDelay + 0.1) / SIM_DT));
+  assert.equal(b.charging, true);
+  const ax = a.x, bx = b.x;
+  run(a, I({ x: 1 }), secs(0.5));
+  run(b, I({ x: 1, attackHeld: true }), secs(0.5));
+  assert.equal(b.charging, true);
+  assert.ok(Math.abs((b.x - bx) - (a.x - ax)) < 0.5, 'same walking distance');
+  const wire = pack(b);
+  assert.equal(JSON.stringify(wire).includes('"ch"'), false);
+  assert.equal(unpack(wire).charging, undefined);
+});
+
+test('time freeze: 2 s within 200 px of the caster (caster included), 0.8 s within 400 px, none beyond', () => {
+  const caster = at(600);
+  const near = at(750);
+  const far = at(950);
+  const out = at(1050);
+  assert.equal(timeFreeze(caster.x, caster.y, caster), FREEZE.nearTime);
+  assert.equal(timeFreeze(caster.x, caster.y, near), 2);
+  assert.equal(timeFreeze(caster.x, caster.y, far), 0.8);
+  assert.equal(timeFreeze(caster.x, caster.y, out), 0);
+  assert.equal(out.freeze, 0);
+  // a farther special never shortens a longer freeze
+  timeFreeze(far.x + 300, far.y, near);
+  assert.equal(near.freeze, 2);
+});
+
+test('time freeze: a frozen fighter stops completely (real seconds), then carries on', () => {
+  const f = at(600);
+  run(f, I({ x: 1 }), 10);
+  const x = f.x;
+  const t = f.t;
+  const mp = f.mp;
+  timeFreeze(f.x, f.y, f);
+  run(f, I({ x: 1, jump: true, attack: true }), Math.round(1.9 / SIM_DT));
+  assert.equal(f.x, x);
+  assert.equal(f.t, t);
+  assert.equal(f.mp, mp);
+  run(f, I({ x: 1 }), Math.round(0.2 / SIM_DT));
+  assert.equal(f.freeze, 0);
+  assert.ok(f.x > x);
+});
+
+test('time freeze: a frozen swing does not hit, and a hit breaks the freeze', () => {
+  const a = at(600);
+  const v = at(650);
+  run(a, I({ attack: true }), secs(0.1)); // mid-thrust, in reach
+  assert.ok(attackBox(a));
+  a.freeze = 1;
+  assert.equal(findHits([{ id: 'a', f: a }, { id: 'v', f: v }], new Set()).length, 0);
+  a.freeze = 0;
+  assert.equal(findHits([{ id: 'a', f: a }, { id: 'v', f: v }], new Set()).length, 1);
+  v.freeze = 1.5;
+  applyHit(v, 1);
+  assert.equal(v.freeze, 0);
+  assert.equal(v.state, 'hit-recovery');
+});
+
+test('time freeze: the special raises spId, which travels in the network packet with the freeze', () => {
+  const f = at(600);
+  f.mp = 50;
+  run(f, I({ attackHeld: true }), Math.round(1.4 / SIM_DT));
+  run(f, I(), 1);
+  assert.equal(f.state, 'special');
+  assert.equal(f.spId, 1);
+  f.freeze = 2;
+  const u = unpack(pack(f));
+  assert.equal(u.spId, 1);
+  assert.equal(u.freeze, 2);
 });

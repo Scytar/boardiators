@@ -79,11 +79,10 @@ export const PHYS = Object.freeze({
   dashAttackSpeed: 900, // keeps the dash's momentum, sliding to a stop
   tauntTime: 1.0,
   hitRecovery: 0.38, // stunned, no control
-  heavyHitRecovery: 0.8, // hit while charging past the first MP section: longer stun...
+  heavyHitRecovery: 0.8, // hit while charging at least one full MP section: longer stun...
   heavyInvulnerable: 1.0, // ...and this much extra mercy once you can move again
   specialTime: 0.62, // the special: two full spins of the sword
   specialActive: [0.04, 0.58],
-  chargeWalk: 0.5, // walking speed while charging
   knockback: [560, 460], // [sideways, upwards] px/s
   invulnerable: 0.9, // seconds of mercy after being hit (blinks)
   respawnTime: 3, // after falling into a pit
@@ -136,6 +135,7 @@ export function spawnFighter(id, seat = 0) {
     dashCd: 0, dashDir: 1, coyote: 0, jumpBuf: 0, jumpHeld: false, cut: false,
     dropT: 0, invuln: 0, atkId: 0, atkBuf: 0, fallId: 0,
     mp: MP.start, mpTick: 0, charge: 0, charging: false, holdT: 0, needRelease: false, specialLv: 0, heavy: false,
+    freeze: 0, spId: 0,
   };
 }
 
@@ -144,7 +144,7 @@ export function respawnFighter(f, x) {
   Object.assign(f, {
     x, y: groundAt(x)?.y ?? MAP.height, vx: 0, vy: 0, grounded: true, platform: -1, airDash: true,
     coyote: 0, jumpBuf: 0, atkBuf: 0, dropT: 0, cut: false, invuln: PHYS.respawnInvulnerable * TIME_SCALE, // that many real seconds
-    charge: 0, charging: false, holdT: 0,
+    charge: 0, charging: false, holdT: 0, freeze: 0,
     facing: x < MAP.width / 2 ? 1 : -1,
   });
   enter(f, 'idle', NO_INPUT);
@@ -222,7 +222,7 @@ export const STATES = {
 
   walking: {
     update(f, inp, dt) {
-      f.vx = approach(f.vx, Math.sign(inp.x) * PHYS.walkSpeed * (f.charging ? PHYS.chargeWalk : 1), PHYS.groundAccel * dt);
+      f.vx = approach(f.vx, Math.sign(inp.x) * PHYS.walkSpeed, PHYS.groundAccel * dt);
       face(f, inp.x);
       return groundChoices(f, inp);
     },
@@ -401,6 +401,11 @@ function enter(f, name, inp) {
  * `frozen`: physics only, input ignored (countdown, match over).
  */
 export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
+  // Time freeze (around a special): everything about this fighter stops. Real seconds.
+  if (f.freeze > 0) {
+    f.freeze = Math.max(0, f.freeze - dt);
+    return f;
+  }
   const inp = frozen ? NO_INPUT : input ?? NO_INPUT;
   const realDt = dt;
   dt *= TIME_SCALE; // game time
@@ -428,6 +433,22 @@ export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
   return f;
 }
 
+/**
+ * The special's time freeze: when a special starts, every fighter whose body
+ * centre is within `near` px of the caster's body centre (the caster too) is
+ * frozen for `nearTime` real seconds; within `far` px, for `farTime`.
+ */
+export const FREEZE = { near: 200, far: 400, nearTime: 2, farTime: 0.8 };
+
+/** Freezes fighter f if it's within reach of a special cast at (x, y) (feet). Returns the seconds applied (0 = out of reach). */
+export function timeFreeze(x, y, f) {
+  if (f.state === 'fallen') return 0;
+  const d = Math.hypot(f.x - x, f.y - y); // both centres are PHYS.height/2 above the feet
+  const secs = d <= FREEZE.near ? FREEZE.nearTime : d <= FREEZE.far ? FREEZE.farTime : 0;
+  if (secs > (f.freeze ?? 0)) f.freeze = secs;
+  return secs;
+}
+
 const CAN_CHARGE = new Set(['idle', 'walking', 'jumping']);
 
 /** MP regen (in half-second ticks) and the hold-to-charge / release-to-spin logic. Real time. */
@@ -453,6 +474,7 @@ function stepMp(f, inp, dt) {
   if (!held && lv >= 1 && f.grounded && f.state !== 'hit-recovery') {
     f.mp = Math.max(0, f.mp - lv * MP.section);
     f.specialLv = lv;
+    f.spId = (f.spId ?? 0) + 1; // others see the new id and freeze if they're close
     enter(f, 'special', NO_INPUT);
   }
   f.charge = 0;
@@ -551,13 +573,13 @@ export const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.
 
 /**
  * Knockback + stun. dir: which way the victim flies (-1 left, 1 right).
- * Hit while charging past the first MP section: the charged MP is lost and
+ * Hit while charging at least one full MP section: the charged MP is lost and
  * it's a heavy hit — longer stun, more mercy afterwards.
  */
 export function applyHit(f, dir) {
-  const heavy = f.charging && f.charge > MP.section + 1e-6;
+  const heavy = f.charging && f.charge >= MP.section - 1e-6; // at least one full section charged
   if (heavy) f.mp = Math.max(0, f.mp - f.charge);
-  Object.assign(f, { charge: 0, charging: false, holdT: 0, needRelease: true });
+  Object.assign(f, { charge: 0, charging: false, holdT: 0, needRelease: true, freeze: 0 }); // a hit breaks a freeze
   enter(f, 'hit-recovery', NO_INPUT);
   f.heavy = heavy;
   const k = heavy ? 1.25 : 1;
@@ -578,7 +600,7 @@ export function applyHit(f, dir) {
 export function findHits(fighters, seen) {
   const hits = [];
   for (const a of fighters) {
-    const box = attackBox(a.f);
+    const box = a.f.freeze > 0 ? null : attackBox(a.f); // a frozen swing doesn't cut
     if (!box) continue;
     for (const v of fighters) {
       if (v.id === a.id || v.f.invuln > 0 || v.f.state === 'hit-recovery' || v.f.state === 'fallen' || v.f.state === 'special') continue;
@@ -597,9 +619,9 @@ export function findHits(fighters, seen) {
 
 export function pack(f) {
   const r = (v) => Math.round(v * 10) / 10;
-  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, ch: f.charging ? 1 + Math.floor((f.charge ?? 0) / MP.section) : 0, hv: f.heavy ? 1 : 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100 };
+  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, hv: f.heavy ? 1 : 0, fz: Math.round((f.freeze ?? 0) * 100) / 100, sp: f.spId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100 };
 }
 
 export function unpack(o) {
-  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, chargeLv: o.ch ?? 0, heavy: Boolean(o.hv), grounded: Boolean(o.g), invuln: o.iv ?? 0 };
+  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, heavy: Boolean(o.hv), freeze: o.fz ?? 0, spId: o.sp ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0 };
 }

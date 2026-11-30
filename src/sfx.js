@@ -181,6 +181,13 @@ export const sfx = {
       tone(240, { at, dur: 0.36, type: 'sawtooth', vol: 0.07, slideTo: 620 });
     }
   },
+  /** A special freezes time around it: a deep boom under a falling, stretched shimmer. */
+  freeze: () => {
+    tone(70, { dur: 0.9, type: 'sine', vol: 0.55, slideTo: 38 });
+    noise({ dur: 0.18, vol: 0.5, freq: 700 });
+    tone(1900, { dur: 0.7, type: 'triangle', vol: 0.09, slideTo: 380 });
+    tone(2850, { at: 0.04, dur: 0.6, type: 'sine', vol: 0.05, slideTo: 570 });
+  },
   /** Another MP section fully charged (1–3): rising pings. */
   charged: (lv = 1) => tone(520 * 1.26 ** (lv - 1), { dur: 0.12, type: 'triangle', vol: 0.25 }),
   /** Hit while charging: the charge shatters. */
