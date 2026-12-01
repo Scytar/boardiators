@@ -136,6 +136,16 @@ Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 - **Colours:** pick one of 10. Each colour belongs to one player at a time.
 - **Bots:** the host can add bots (🤖 Add bot). They're always ready. Tap **Normal/Hard** to switch difficulty and ✕ to remove one.
 
+## Debug mode
+
+The host can tune every gameplay number at run time. In the room or during a match, the host types the code **↑ ↑ ↓ ↓ ← → ← → J K** (attack, then taunt; **W W S S A D A D J K** works too). A 🛠 button appears for the host only, until the page is reloaded.
+
+- 🛠 opens an editor with every value, grouped: pace, movement, dash, each attack, getting hit, pits, MP, the spin, the sweep strike, the time freeze and bot reaction times. Changed values are highlighted, and each one has a ↺ to restore its default. **Reset all** goes back to the normal game.
+- **Apply to next match** stores the values in the room. A match that is already running keeps its values; from the next match on, every browser in the room uses the new ones.
+- **Everyone is warned.** In the lobby, all players see a notice that the next match uses custom values. During such a match, a striped **DEBUG MODE** banner sits at the bottom of the arena. The room log also records each change.
+- Units: "game s" are slowed by the game speed (real seconds = game s ÷ speed), "real s" are not. Animations stretch to match tuned move durations.
+- The list lives in `src/arena/tuning.js` (`ROWS`: label, unit, limits). The host's reducer validates and clamps everything (`tuning` action in `src/game.js`). Adding a new tunable is one line there.
+
 ## Bots
 
 Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They dash attack from medium range now and then, and their swings in the air are jump attacks. They go after the nearest gladiator: they climb platform to platform, drop down, jump walls and leap over pits to reach them (they check the ground ahead every frame and never dash towards a pit), swing when in reach, charge and release the spin or the sweep strike when close (more often on Hard), dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.

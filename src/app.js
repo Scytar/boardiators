@@ -18,6 +18,7 @@ import { startMatch } from './arena/match.js';
 import { createInput } from './arena/input.js';
 import { createRenderer } from './arena/render.js';
 import { MP } from './arena/sim.js';
+import { TUNABLES, sanitizeTuning, tuningCount } from './arena/tuning.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -318,7 +319,7 @@ chatInput.addEventListener('keydown', (e) => {
 addEventListener('keydown', (e) => {
   if (chatWhere !== 'game' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   const el = document.activeElement;
-  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') || audioDialog.open) return;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') || audioDialog.open || $('#debug-dialog').open) return;
   if (e.key.toLowerCase() === 't' || e.key === 'Enter') {
     e.preventDefault(); // don't type the "t" into the box
     setChatOpen(true);
@@ -809,10 +810,12 @@ function playCombatSounds(prev, next) {
 
 function showScreen(name) {
   document.querySelectorAll('.screen').forEach((el) => el.classList.toggle('active', el.dataset.screen === name));
+  queueMicrotask(() => updateDebugUi(S())); // (later: the first screen shows while this module is still loading)
 }
 
 function render() {
   const s = S();
+  updateDebugUi(s);
   if (!s) return;
   if (app.state === 'lobby') renderLobby(s);
   if (app.state === 'game') renderGame(s);
@@ -1000,6 +1003,145 @@ function clamp(v, lo, hi) {
 }
 
 let toastTimer;
+// ------------------------------------------------------------ Debug mode ---
+// The host types ↑ ↑ ↓ ↓ ← → ← → attack taunt (WASD works too: W W S S A D A D J K)
+// to unlock a 🛠 button that edits every gameplay value (arena/tuning.js). The
+// values go into the room state and every browser uses them from the next
+// match on; meanwhile everyone sees a warning.
+
+const KONAMI = 'UUDDLRLRAT';
+const KEY_TOKEN = { ArrowUp: 'U', KeyW: 'U', ArrowDown: 'D', KeyS: 'D', ArrowLeft: 'L', KeyA: 'L', ArrowRight: 'R', KeyD: 'R', KeyJ: 'A', KeyK: 'T' };
+var konamiKeys = ''; // (var: render() may run before this line on startup)
+var debugUnlocked = false;
+const debugDialog = $('#debug-dialog');
+
+addEventListener(
+  'keydown',
+  (e) => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const el = document.activeElement;
+    if (el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return;
+    const tok = KEY_TOKEN[e.code];
+    if (!tok || !ctx.session?.isHost) return;
+    konamiKeys = (konamiKeys + tok).slice(-KONAMI.length);
+    if (konamiKeys !== KONAMI) return;
+    konamiKeys = '';
+    debugUnlocked = true;
+    sfx.charged(3);
+    toast('🛠 Debug mode unlocked');
+    updateDebugUi(S());
+  },
+  { capture: true },
+);
+
+const fmt = (v) => String(Number(v.toPrecision(6)));
+
+function updateDebugUi(s) {
+  const inRoom = Boolean(s && ctx.session && app.state !== 'title');
+  $('#debug-btn').hidden = !(debugUnlocked && inRoom && ctx.session.isHost);
+  if (!$('#debug-btn').hidden) $('#debug-btn').title = `Debug: gameplay values${tuningCount(s.tuning) ? ` (${tuningCount(s.tuning)} changed)` : ''}`;
+  // the warnings, for everyone
+  const playing = inRoom && app.state === 'game' ? tuningCount(s.matchTuning) : 0;
+  const banner = $('#debug-banner');
+  banner.hidden = !playing;
+  if (playing) banner.textContent = `⚠ DEBUG MODE · ${playing} custom gameplay value${playing > 1 ? 's' : ''}`;
+  const next = inRoom ? tuningCount(s.tuning) : 0;
+  const notice = $('#debug-notice');
+  notice.hidden = !next;
+  if (next) notice.textContent = `⚠ Debug mode: the next match uses ${next} custom gameplay value${next > 1 ? 's' : ''} set by the host.`;
+}
+
+/** Builds the editor from the tunables, filled with the room's current values. */
+function buildDebugFields(values) {
+  const box = $('#debug-fields');
+  box.textContent = '';
+  const groups = new Map();
+  for (const t of TUNABLES) {
+    if (!groups.has(t.group)) groups.set(t.group, []);
+    groups.get(t.group).push(t);
+  }
+  for (const [name, items] of groups) {
+    const det = document.createElement('details');
+    const sum = document.createElement('summary');
+    sum.textContent = name;
+    const n = document.createElement('span');
+    n.className = 'n';
+    sum.append(n);
+    det.append(sum);
+    for (const t of items) {
+      const row = document.createElement('label');
+      row.className = 'tune-row';
+      const lab = document.createElement('span');
+      lab.textContent = t.label;
+      const unit = document.createElement('small');
+      unit.textContent = t.unit;
+      lab.append(unit);
+      const inp = document.createElement('input');
+      Object.assign(inp, { type: 'number', min: t.min, max: t.max, step: 'any', inputMode: 'decimal' });
+      inp.dataset.path = t.path;
+      inp.placeholder = fmt(t.def);
+      inp.value = fmt(t.path in values ? values[t.path] : t.def);
+      inp.title = `Default ${fmt(t.def)} · ${t.min}–${t.max}`;
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'ghost';
+      reset.textContent = '↺';
+      reset.title = `Back to ${fmt(t.def)}`;
+      reset.addEventListener('click', (e) => {
+        e.preventDefault();
+        inp.value = fmt(t.def);
+        markDebugChanges();
+      });
+      inp.addEventListener('input', markDebugChanges);
+      row.append(lab, inp, reset);
+      det.append(row);
+    }
+    box.append(det);
+  }
+  markDebugChanges(true);
+}
+
+function debugValues() {
+  const out = {};
+  for (const inp of $('#debug-fields').querySelectorAll('input[data-path]')) if (inp.value !== '') out[inp.dataset.path] = Number(inp.value);
+  return sanitizeTuning(out);
+}
+
+function markDebugChanges(openChanged = false) {
+  const v = debugValues();
+  for (const det of $('#debug-fields').querySelectorAll('details')) {
+    let n = 0;
+    for (const inp of det.querySelectorAll('input[data-path]')) {
+      const changed = inp.dataset.path in v;
+      inp.closest('.tune-row').classList.toggle('changed', changed);
+      n += changed;
+    }
+    det.querySelector('.n').textContent = n ? `${n} changed` : '';
+    if (openChanged === true && n) det.open = true;
+  }
+}
+
+$('#debug-btn').addEventListener('click', () => {
+  const s = S();
+  if (!s || !ctx.session?.isHost) return;
+  buildDebugFields(s.tuning ?? {});
+  debugDialog.showModal();
+});
+$('#debug-reset').addEventListener('click', () => {
+  for (const inp of $('#debug-fields').querySelectorAll('input[data-path]')) inp.value = inp.placeholder;
+  markDebugChanges();
+});
+$('#debug-apply').addEventListener('click', () => {
+  const values = debugValues();
+  dispatch({ type: 'tuning', values });
+  debugDialog.close();
+  const n = tuningCount(values);
+  toast(n ? `🛠 ${n} value${n > 1 ? 's' : ''} changed — from the next match` : '🛠 Normal values — from the next match');
+});
+debugDialog.addEventListener('click', (e) => {
+  if (e.target === debugDialog) debugDialog.close();
+});
+
 function toast(msg) {
   const el = $('#toast');
   el.textContent = msg;

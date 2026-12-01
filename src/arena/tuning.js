@@ -1,0 +1,149 @@
+// Debug tuning: every gameplay number the host can change at run time (unlocked
+// with the code ↑ ↑ ↓ ↓ ← → ← → attack taunt, see app.js).
+//
+// The host edits values in the debug panel; they travel in the room state as a
+// flat { path: number } object holding only what differs from the defaults
+// (`s.tuning`). When a match starts, the reducer copies them to `s.matchTuning`
+// and every browser calls applyTuning(s.matchTuning) before simulating, so all
+// peers run the same physics. An empty object = the normal game.
+
+import { PHYS, MP, FREEZE, TIME_SCALE, setTimeScale, rebuildAttacks } from './sim.js';
+import { BOT_REACT } from './bot.js';
+
+// [group, path, label, unit, min, max, step]
+// Units: "game s" are scaled by the pace (real seconds = game s ÷ pace); "real s" are not.
+const ROWS = [
+  ['Pace', 'PACE.timeScale', 'Game speed (1 = original, 0.67 = current)', '×', 0.1, 3, 0.01],
+
+  ['Movement', 'PHYS.walkSpeed', 'Walk speed', 'px/s', 0, 2000, 10],
+  ['Movement', 'PHYS.groundAccel', 'Ground acceleration', 'px/s²', 100, 50000, 100],
+  ['Movement', 'PHYS.airAccel', 'Air acceleration', 'px/s²', 0, 50000, 100],
+  ['Movement', 'PHYS.gravity', 'Gravity', 'px/s²', 100, 20000, 50],
+  ['Movement', 'PHYS.maxFall', 'Max fall speed', 'px/s', 100, 6000, 50],
+  ['Movement', 'PHYS.jumpSpeed', 'Jump speed', 'px/s', 0, 5000, 10],
+  ['Movement', 'PHYS.jumpCut', 'Short hop (speed kept on early release)', '×', 0, 1, 0.05],
+  ['Movement', 'PHYS.coyoteTime', 'Coyote time', 'game s', 0, 1, 0.01],
+  ['Movement', 'PHYS.jumpBuffer', 'Jump buffer', 'game s', 0, 1, 0.01],
+  ['Movement', 'PHYS.dropTime', 'Drop-through time', 'game s', 0, 2, 0.01],
+  ['Movement', 'PHYS.slipSpeed', 'Slide speed on steep slopes', 'px/s', 0, 2000, 10],
+
+  ['Dash', 'PHYS.dashSpeed', 'Dash speed', 'px/s', 0, 5000, 10],
+  ['Dash', 'PHYS.dashTime', 'Dash duration', 'game s', 0.01, 2, 0.01],
+  ['Dash', 'PHYS.dashCooldown', 'Dash cooldown', 'game s', 0, 5, 0.05],
+
+  ['Thrust (ground attack)', 'PHYS.attackTime', 'Whole swing', 'game s', 0.05, 3, 0.01],
+  ['Thrust (ground attack)', 'PHYS.attackActive.0', 'Hits from', 'game s', 0, 3, 0.01],
+  ['Thrust (ground attack)', 'PHYS.attackActive.1', 'Hits until', 'game s', 0, 3, 0.01],
+  ['Thrust (ground attack)', 'PHYS.attackReach', 'Reach', 'px', 0, 400, 1],
+  ['Thrust (ground attack)', 'PHYS.attackLunge', 'Forward step', 'px/s', 0, 2000, 10],
+  ['Thrust (ground attack)', 'PHYS.attackBuffer', 'Attack buffer', 'game s', 0, 1, 0.01],
+
+  ['Jump attack', 'PHYS.jumpAttackTime', 'Whole swing', 'game s', 0.05, 3, 0.01],
+  ['Jump attack', 'PHYS.jumpAttackActive.0', 'Hits from', 'game s', 0, 3, 0.01],
+  ['Jump attack', 'PHYS.jumpAttackActive.1', 'Hits until', 'game s', 0, 3, 0.01],
+
+  ['Dash attack', 'PHYS.dashAttackTime', 'Whole swing + recovery', 'game s', 0.05, 5, 0.01],
+  ['Dash attack', 'PHYS.dashAttackActive.0', 'Hits from', 'game s', 0, 5, 0.01],
+  ['Dash attack', 'PHYS.dashAttackActive.1', 'Hits until', 'game s', 0, 5, 0.01],
+  ['Dash attack', 'PHYS.dashAttackSpeed', 'Slide speed', 'px/s', 0, 5000, 10],
+
+  ['Taunt', 'PHYS.tauntTime', 'Taunt duration', 'game s', 0.05, 10, 0.05],
+
+  ['Getting hit', 'PHYS.knockback.0', 'Knockback sideways', 'px/s', 0, 5000, 10],
+  ['Getting hit', 'PHYS.knockback.1', 'Knockback upwards', 'px/s', 0, 5000, 10],
+  ['Getting hit', 'PHYS.hitRecovery', 'Stun', 'game s', 0, 5, 0.01],
+  ['Getting hit', 'PHYS.invulnerable', 'Mercy (invulnerable) after a hit', 'game s', 0, 10, 0.05],
+  ['Getting hit', 'PHYS.heavyHitRecovery', 'Heavy stun (hit while charging)', 'game s', 0, 10, 0.05],
+  ['Getting hit', 'PHYS.heavyInvulnerable', 'Extra mercy after a heavy stun', 'game s', 0, 10, 0.05],
+
+  ['Pits', 'RULES.fallDamage', 'Fall damage', 'hp', 0, 10, 1],
+  ['Pits', 'PHYS.respawnTime', 'Respawn wait', 'real s', 0, 30, 0.5],
+  ['Pits', 'PHYS.respawnInvulnerable', 'Invulnerable after respawning', 'real s', 0, 30, 0.5],
+
+  ['MP', 'MP.start', 'Starting MP', 'MP', 0, 100, 1],
+  ['MP', 'MP.regenPerSec', 'Regeneration', 'MP/real s', 0, 100, 0.5],
+  ['MP', 'MP.regenTick', 'Regeneration tick', 'real s', 0.05, 10, 0.05],
+  ['MP', 'MP.secondsPerSection', 'Charge time per section (bar)', 'real s', 0.05, 10, 0.05],
+  ['MP', 'MP.chargeDelay', 'Hold before charging starts', 'real s', 0, 3, 0.05],
+
+  ['Spin (special)', 'PHYS.specialTime', 'Duration', 'game s', 0.05, 5, 0.01],
+  ['Spin (special)', 'PHYS.specialActive.0', 'Hits from', 'game s', 0, 5, 0.01],
+  ['Spin (special)', 'PHYS.specialActive.1', 'Hits until', 'game s', 0, 5, 0.01],
+
+  ['Sweep strike', 'PHYS.sweepTime', 'Leg sweep duration', 'game s', 0.05, 3, 0.01],
+  ['Sweep strike', 'PHYS.sweepActive.0', 'Sweep knocks down from', 'game s', 0, 3, 0.01],
+  ['Sweep strike', 'PHYS.sweepActive.1', 'Sweep knocks down until', 'game s', 0, 3, 0.01],
+  ['Sweep strike', 'PHYS.leapSpeed.0', 'Leap forward speed', 'px/s', 0, 3000, 10],
+  ['Sweep strike', 'PHYS.leapSpeed.1', 'Leap upward speed', 'px/s', 0, 5000, 10],
+  ['Sweep strike', 'PHYS.plungeSpeed', 'Plunge speed', 'px/s', 100, 8000, 50],
+  ['Sweep strike', 'PHYS.pinDamage', 'Plunge damage', 'hp', 1, 3, 1],
+  ['Sweep strike', 'PHYS.stuckTime', 'Pulling the sword out (vulnerable)', 'game s', 0, 5, 0.01],
+  ['Sweep strike', 'PHYS.knockedDownTime', 'Knocked down for', 'game s', 0.05, 10, 0.05],
+  ['Sweep strike', 'PHYS.pinnedAt', 'Pinned: lying resumes from', 'game s', 0, 10, 0.05],
+
+  ['Time freeze', 'FREEZE.near', 'Close radius', 'px', 0, 2000, 10],
+  ['Time freeze', 'FREEZE.nearTime', 'Close freeze', 'real s', 0, 10, 0.05],
+  ['Time freeze', 'FREEZE.far', 'Far radius', 'px', 0, 3000, 10],
+  ['Time freeze', 'FREEZE.farTime', 'Far freeze', 'real s', 0, 10, 0.05],
+
+  ['Bots', 'BOT.normal', 'Normal bot: seconds between decisions', 'real s', 0.02, 3, 0.01],
+  ['Bots', 'BOT.hard', 'Hard bot: seconds between decisions', 'real s', 0.02, 3, 0.01],
+];
+
+const RULES_DEFAULTS = { fallDamage: 2 }; // (game.js RULES.fallDamage; a test keeps them equal)
+
+function get(path) {
+  const [obj, key, i] = path.split('.');
+  if (obj === 'PACE') return TIME_SCALE;
+  if (obj === 'RULES') return RULES_DEFAULTS[key];
+  if (obj === 'BOT') return BOT_REACT[key];
+  if (path === 'MP.secondsPerSection') return MP.section / MP.chargePerSec;
+  const o = { PHYS, MP, FREEZE }[obj];
+  return i === undefined ? o[key] : o[key][Number(i)];
+}
+
+function set(path, v) {
+  const [obj, key, i] = path.split('.');
+  if (obj === 'PACE') return setTimeScale(v);
+  if (obj === 'RULES') return; // read by the reducer from s.matchTuning
+  if (obj === 'BOT') return void (BOT_REACT[key] = v);
+  if (path === 'MP.secondsPerSection') return void (MP.chargePerSec = MP.section / v);
+  const o = { PHYS, MP, FREEZE }[obj];
+  if (i === undefined) o[key] = v;
+  else o[key] = o[key].map((x, j) => (j === Number(i) ? v : x)); // a fresh array each time
+}
+
+/** Every tunable value: { group, path, label, unit, min, max, step, def }. */
+export const TUNABLES = Object.freeze(
+  ROWS.map(([group, path, label, unit, min, max, step]) => Object.freeze({ group, path, label, unit, min, max, step, def: get(path) })),
+);
+const BY_PATH = new Map(TUNABLES.map((t) => [t.path, t]));
+
+/** Keeps only known paths with finite numbers (clamped), dropping values equal to the default. */
+export function sanitizeTuning(values) {
+  const out = {};
+  if (!values || typeof values !== 'object') return out;
+  for (const [path, raw] of Object.entries(values)) {
+    const t = BY_PATH.get(path);
+    const n = Number(raw);
+    if (!t || raw === null || raw === '' || !Number.isFinite(n)) continue;
+    let v = Math.min(t.max, Math.max(t.min, n));
+    if (t.step >= 1) v = Math.round(v);
+    if (Math.abs(v - t.def) > 1e-6 * Math.max(1, Math.abs(t.def))) out[path] = v; // (the editor shows 6 digits)
+  }
+  return out;
+}
+
+/** Sets every tunable to its default, then applies `values` on top (call before a match). */
+export function applyTuning(values = {}) {
+  const v = sanitizeTuning(values);
+  for (const t of TUNABLES) set(t.path, t.path in v ? v[t.path] : t.def);
+  rebuildAttacks();
+  return v;
+}
+
+/** How many values differ from the normal game. */
+export const tuningCount = (values) => Object.keys(sanitizeTuning(values)).length;
+
+/** Fall damage for a match (the reducer can't import the sim's state, so it asks here). */
+export const fallDamageFor = (values, fallback) => sanitizeTuning(values)['RULES.fallDamage'] ?? fallback;

@@ -20,7 +20,7 @@ import { lineY } from './maps.js';
 
 const HW = PHYS.width / 2;
 
-export const BOT_REACT = Object.freeze({ normal: 0.32, hard: 0.14 }); // seconds between decisions
+export const BOT_REACT = { normal: 0.32, hard: 0.14 }; // seconds between decisions
 
 export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, rand = Math.random) {
   mem.wait = (mem.wait ?? 0) - dt;

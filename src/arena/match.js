@@ -27,6 +27,8 @@
 
 import { SIM_DT, TIME_SCALE, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, timeFreeze, applyHit, knockDown, pin, findHits, pack, unpack, PHYS } from './sim.js';
 import { botInput } from './bot.js';
+import { applyTuning } from './tuning.js';
+import { rebuildAnims } from './sprites.js';
 
 const SEND_EVERY = 2; // simulation steps per network update (60 Hz / 2 = 30 Hz)
 export const INTERP_MS = 100; // how far in the past remote fighters are drawn
@@ -40,6 +42,8 @@ export function startMatch({ session, input }) {
   const alive = (id) => Boolean(player(id)?.alive);
   const playing = () => session.state.phase === 'playing' && session.state.matchId === matchId;
   setMap(s0.settings.map); // before spawning: start spots depend on the map
+  applyTuning(s0.matchTuning); // debug mode's gameplay values ({} = the normal game), same on every peer
+  rebuildAnims(); // animations follow the (possibly tuned) move durations
 
   // Fighters this browser simulates: me, plus the bots if I'm the host.
   const locals = new Map();

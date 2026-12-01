@@ -47,6 +47,23 @@ export const ANIMS = {
   'knocked-down': { row: 16, durs: [0.07, 0.08, PHYS.knockedDownTime - 0.4, 0.12, 0.13], loop: false },
 };
 
+// Debug tuning can change how long moves last; the animations stretch to match.
+const TIMED_BY = {
+  dashing: 'dashTime', 'jump-dashing': 'dashTime', attacking: 'attackTime', taunting: 'tauntTime',
+  'jump-attacking': 'jumpAttackTime', 'dash-attacking': 'dashAttackTime', 'hit-recovery': 'hitRecovery',
+  'hit-recovery-heavy': 'heavyHitRecovery', special: 'specialTime', sweeping: 'sweepTime', stuck: 'stuckTime',
+  'knocked-down': 'knockedDownTime',
+};
+const BASE_DURS = Object.fromEntries(Object.entries(ANIMS).map(([n, a]) => [n, a.durs.slice()]));
+const BASE_TIME = Object.fromEntries(Object.entries(TIMED_BY).map(([n, k]) => [n, PHYS[k]]));
+/** Rescales the timed animations to the current PHYS (after applyTuning). */
+export function rebuildAnims() {
+  for (const [n, k] of Object.entries(TIMED_BY)) {
+    const r = BASE_TIME[n] > 0 ? PHYS[k] / BASE_TIME[n] : 1;
+    ANIMS[n].durs = BASE_DURS[n].map((d) => d * r);
+  }
+}
+
 /** Which animation and frame to show for a fighter. */
 export function pickFrame(f, time) {
   let name = f.state;

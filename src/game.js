@@ -12,6 +12,7 @@
 // Falling into a pit becomes a 'fall' action the same way.
 
 import { MAPS, MAP_IDS, DEFAULT_MAP } from './arena/maps.js';
+import { sanitizeTuning, tuningCount, fallDamageFor } from './arena/tuning.js';
 
 // All tunable numbers live here.
 export const RULES = Object.freeze({
@@ -55,6 +56,8 @@ export function createGame(hostId) {
     phase: Phase.LOBBY,
     hostId,
     settings: { maxHp: RULES.hpDefault, map: DEFAULT_MAP },
+    tuning: {}, // debug mode: gameplay values the host changed ({ path: number }, see arena/tuning.js)
+    matchTuning: {}, // ...and the ones the current/last match runs with (copied at start)
     players: [],
     // player: { id, name, seat, colorId, color, colorName, connected, ready, alive, hp, bot?, difficulty? }
     startsAt: 0, // host time when fighters may move (after the countdown)
@@ -218,6 +221,16 @@ const handlers = {
     }
   },
 
+  // ---- debug mode: the host changes gameplay values for the next match ----
+  tuning(s, { values }, sender) {
+    if (sender !== s.hostId) return 'Only the host can change gameplay values';
+    const next = sanitizeTuning(values);
+    if (JSON.stringify(next) === JSON.stringify(s.tuning ?? {})) return;
+    s.tuning = next;
+    const n = tuningCount(next);
+    log(s, n ? `⚠ Debug: the host changed ${n} gameplay value${n > 1 ? 's' : ''} (from the next match)` : 'Debug: gameplay values back to normal (from the next match)');
+  },
+
   color(s, { colorId }, sender) {
     if (s.phase !== Phase.LOBBY) return 'Colours can only be changed in the lobby';
     const p = playerById(s, sender);
@@ -243,7 +256,7 @@ const handlers = {
     const waiting = notReady(s);
     if (waiting.length) return `Waiting for ${waiting.map((p) => p.name).join(', ')} to be ready`;
     for (const p of s.players) Object.assign(p, { alive: true, hp: s.settings.maxHp });
-    Object.assign(s, { phase: Phase.PLAYING, startsAt: now + RULES.countdownMs, matchId: s.matchId + 1, winnerId: null, lastHit: null });
+    Object.assign(s, { phase: Phase.PLAYING, startsAt: now + RULES.countdownMs, matchId: s.matchId + 1, winnerId: null, lastHit: null, matchTuning: { ...(s.tuning ?? {}) } });
     log(s, 'Let the games begin!');
   },
 
@@ -290,7 +303,7 @@ const handlers = {
     if (now < s.startsAt) return 'Not started';
     const v = playerById(s, victim);
     if (!v?.alive) return 'Invalid fall';
-    v.hp = Math.max(0, v.hp - RULES.fallDamage);
+    v.hp = Math.max(0, v.hp - fallDamageFor(s.matchTuning, RULES.fallDamage));
     const seq = (s.lastHit?.seq ?? 0) + 1;
     s.lastHit = { seq, by: null, victim: v.id, dir: 0, hp: v.hp, fall: true };
     if (v.hp <= 0) {

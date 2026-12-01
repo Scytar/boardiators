@@ -26,12 +26,18 @@ export const SIM_DT = 1 / SIM_HZ;
 // every movement, swing and animation is slowed down evenly (jump heights and
 // dash distances stay the same). All durations in PHYS are in game seconds;
 // MP (below) runs on real seconds.
-export const TIME_SCALE = 2 / 3;
+export let TIME_SCALE = 2 / 3;
+/** Debug tuning (tuning.js) can change the pace between matches. */
+export function setTimeScale(v) {
+  TIME_SCALE = v;
+}
 
 // MP: 0–100, in 3 sections. Hold attack to charge it, release on the ground:
 // standing still → the spin (special, 1–3 sections); holding a direction with
 // 2+ sections → the sweep strike (2 sections). Real-time rates.
-export const MP = Object.freeze({
+// (MP, PHYS and FREEZE stay mutable only so debug tuning — tuning.js — can change
+// them between matches; nothing else writes to them.)
+export const MP = {
   max: 100,
   start: 10,
   section: 100 / 3,
@@ -39,7 +45,7 @@ export const MP = Object.freeze({
   regenPerSec: 2, // ...adding up to 2% per second
   chargePerSec: 100 / 3 / 0.6, // holding attack charges a section every 0.6 s
   chargeDelay: 0.2, // hold attack this long before charging begins
-});
+};
 
 import { MAPS, DEFAULT_MAP, lineY, lineSlope } from './maps.js';
 
@@ -52,7 +58,7 @@ export function setMap(id) {
 }
 
 // All tunable movement / combat numbers.
-export const PHYS = Object.freeze({
+export const PHYS = {
   width: 48,
   height: 84,
   gravity: 2800, // px/s²
@@ -101,7 +107,7 @@ export const PHYS = Object.freeze({
   respawnInvulnerable: 1,
   slipSpeed: 260, // minimum sideways speed when sliding down a slope steeper than 45°
   doubleTapMs: 250, // two taps of left/right this close together = dash
-});
+};
 
 const HW = PHYS.width / 2;
 
@@ -645,14 +651,19 @@ export function hurtbox(f) {
 // Every attack: how long it lasts, when it can hit, and its hitbox while it can,
 // relative to the fighter (fwd: from the body's centre towards where it faces;
 // up/down: from the feet, in multiples of the body height).
-export const ATTACKS = Object.freeze({
+export const ATTACKS = {};
+/** (Re)builds ATTACKS from PHYS — at load, and after debug tuning changes PHYS. */
+export function rebuildAttacks() {
+  Object.assign(ATTACKS, {
   attacking: { time: PHYS.attackTime, active: PHYS.attackActive, fwd: [HW - 8, HW - 8 + PHYS.attackReach], up: 0.88, down: -0.26 }, // thrust
   'jump-attacking': { time: PHYS.jumpAttackTime, active: PHYS.jumpAttackActive, fwd: [-14, 92], up: 1.3, down: 0.2 }, // wide, overhead to below the feet
   'dash-attacking': { time: PHYS.dashAttackTime, active: PHYS.dashAttackActive, fwd: [-20, 128], up: 1.75, down: 0.05 }, // huge
   special: { time: PHYS.specialTime, active: PHYS.specialActive, fwd: [-108, 108], up: 0.8, down: 0.05 }, // all around, across the x axis
   sweeping: { time: PHYS.sweepTime, active: PHYS.sweepActive, fwd: [0, 100], up: 0.3, down: 0.05, kind: 'sweep' }, // low, at the ankles
   plunging: { time: PHYS.plungeMax, active: [0.001, PHYS.plungeMax], fwd: [-30, 62], up: 0.2, down: 0.5, kind: 'pin' }, // the blade, below the feet
-});
+  });
+}
+rebuildAttacks();
 
 // Untargetable while doing these (the spin and the sweep strike until the sword is in the ground).
 export const UNTARGETABLE = new Set(['special', 'sweeping', 'leaping', 'plunging']);

@@ -5,31 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#16151b" />
     <title>Boardiators</title>
-    <link rel="stylesheet" href="styles.css?v=0.22.0" />
+    <link rel="stylesheet" href="styles.css?v=0.23.0" />
     <!-- Cache busting: every file is loaded as "file?v=VERSION", so after an update the
          browser can never mix new and old files. Keep VERSION in sync with src/version.js
          (npm test checks it, and that every file in src/ is listed). -->
     <script type="importmap">
       {
         "imports": {
-          "./src/app.js": "./src/app.js?v=0.22.0",
-          "./src/fsm.js": "./src/fsm.js?v=0.22.0",
-          "./src/game.js": "./src/game.js?v=0.22.0",
-          "./src/music.js": "./src/music.js?v=0.22.0",
-          "./src/net.js": "./src/net.js?v=0.22.0",
-          "./src/net-config.js": "./src/net-config.js?v=0.22.0",
-          "./src/session.js": "./src/session.js?v=0.22.0",
-          "./src/sfx.js": "./src/sfx.js?v=0.22.0",
-          "./src/version.js": "./src/version.js?v=0.22.0",
-          "./src/arena/bot.js": "./src/arena/bot.js?v=0.22.0",
-          "./src/arena/input.js": "./src/arena/input.js?v=0.22.0",
-          "./src/arena/match.js": "./src/arena/match.js?v=0.22.0",
-          "./src/arena/render.js": "./src/arena/render.js?v=0.22.0",
-          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.22.0",
-          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.22.0",
-          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.22.0",
-          "./src/arena/maps.js": "./src/arena/maps.js?v=0.22.0",
-          "./src/arena/sim.js": "./src/arena/sim.js?v=0.22.0"
+          "./src/app.js": "./src/app.js?v=0.23.0",
+          "./src/fsm.js": "./src/fsm.js?v=0.23.0",
+          "./src/game.js": "./src/game.js?v=0.23.0",
+          "./src/music.js": "./src/music.js?v=0.23.0",
+          "./src/net.js": "./src/net.js?v=0.23.0",
+          "./src/net-config.js": "./src/net-config.js?v=0.23.0",
+          "./src/session.js": "./src/session.js?v=0.23.0",
+          "./src/sfx.js": "./src/sfx.js?v=0.23.0",
+          "./src/version.js": "./src/version.js?v=0.23.0",
+          "./src/arena/bot.js": "./src/arena/bot.js?v=0.23.0",
+          "./src/arena/input.js": "./src/arena/input.js?v=0.23.0",
+          "./src/arena/match.js": "./src/arena/match.js?v=0.23.0",
+          "./src/arena/render.js": "./src/arena/render.js?v=0.23.0",
+          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.23.0",
+          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.23.0",
+          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.23.0",
+          "./src/arena/maps.js": "./src/arena/maps.js?v=0.23.0",
+          "./src/arena/tuning.js": "./src/arena/tuning.js?v=0.23.0",
+          "./src/arena/sim.js": "./src/arena/sim.js?v=0.23.0"
         }
       }
     </script>
@@ -89,6 +90,7 @@
             <input type="range" id="hp-input" step="1" />
           </label>
           <p id="settings-note" class="hint small-text"></p>
+          <p id="debug-notice" class="debug-notice" hidden></p>
         </div>
 
         <div class="color-pick">
@@ -117,6 +119,8 @@
             <div id="hurt-vignette" class="hurt-vignette"></div>
           </div>
           <div id="hud" class="hud-top"></div>
+          <!-- Everyone sees this while a match runs with debug-tuned gameplay values -->
+          <div id="debug-banner" class="debug-banner" role="status" hidden></div>
           <!-- Your MP (only you see it): 3 sections; the lighter part is what you're charging -->
           <div id="mp" class="mp" hidden aria-label="MP">
             <span class="mp-label">MP</span>
@@ -212,6 +216,21 @@
     <div id="chat-peek" class="chat-peek" aria-hidden="true"></div>
 
     <button id="settings-btn" class="settings-btn open-audio" type="button" aria-label="Audio settings" title="Audio settings">⚙</button>
+    <!-- Debug mode (host only, unlocked with ↑ ↑ ↓ ↓ ← → ← → J K) -->
+    <button id="debug-btn" class="debug-btn" type="button" aria-label="Debug: gameplay values" title="Debug: gameplay values" hidden>🛠</button>
+
+    <dialog id="debug-dialog" class="modal debug-modal" aria-labelledby="debug-title">
+      <form method="dialog" id="debug-form">
+        <h2 id="debug-title">🛠 Debug: gameplay values</h2>
+        <p class="hint debug-hint">Changes take effect when the <b>next match starts</b>, for everyone in the room, and every player sees a debug warning. "game s" are slowed by the game speed; "real s" are not. Changed values are highlighted.</p>
+        <div id="debug-fields" class="debug-fields"></div>
+        <div class="row debug-actions">
+          <button type="button" id="debug-reset" class="ghost small">Reset all</button>
+          <button value="cancel" class="ghost">Cancel</button>
+          <button type="button" id="debug-apply" class="primary">Apply to next match</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog id="audio-dialog" class="modal" aria-labelledby="audio-title">
       <form method="dialog">
