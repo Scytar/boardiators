@@ -278,7 +278,7 @@ const handlers = {
     const a = playerById(s, by);
     const v = playerById(s, victim);
     if (!a?.alive || !v?.alive || a.id === v.id) return 'Invalid hit';
-    const k = kind === 'sweep' || kind === 'pin' ? kind : undefined;
+    const k = ['sweep', 'pin', 'chariot'].includes(kind) ? kind : undefined;
     const damage = k === 'sweep' ? 0 : Math.max(1, Math.min(3, Math.round(Number(dmg)) || 1)); // the spin: 1 per MP section; the plunge: 2
     v.hp = Math.max(0, v.hp - damage);
     const seq = (s.lastHit?.seq ?? 0) + 1;
@@ -291,7 +291,7 @@ const handlers = {
       log(s, `${a.name} slew ${v.name}!`);
       eliminate(s, v);
     } else {
-      const how = k === 'pin' ? `${a.name} skewered ${v.name}` : damage > 1 ? `${a.name}'s spin hit ${v.name}` : `${a.name} hit ${v.name}`;
+      const how = k === 'pin' ? `${a.name} skewered ${v.name}` : k === 'chariot' ? `${a.name}'s golden chariot trampled ${v.name}` : damage > 1 ? `${a.name}'s spin hit ${v.name}` : `${a.name} hit ${v.name}`;
       log(s, `${how}${damage > 1 ? ` for ${damage}` : ''} (${v.hp}♥ left)`);
     }
   },

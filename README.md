@@ -65,9 +65,11 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
 
   You can't turn around mid-swing. An attack pressed during another swing fires right after it. Timings and hitboxes are `ATTACKS` / `PHYS` in `src/arena/sim.js`.
 - **MP and the specials:** a dark blue **MP bar** under the arena, visible only to you. It starts at 10% and refills 2% per second, added in steps every 0.5 s. It is split into 3 sections.
-  - **Hold Attack** (after 0.2 s; a tap still swings) to charge: the bar fills light blue from its left end, one section every 0.6 s, up to the MP you have. Walking, jumping and dashing don't interrupt it. You move at full speed while charging, and only you can tell you're charging: you get a blue glow at your feet, and other players see nothing.
-  - **Release standing still** with at least one full section charged, on the ground and not stunned, to unleash the **spin**: you stand still and spin your sword twice across both sides. You can't be hit during the spin. It costs the sections charged and deals 1 damage per section (1–3). Releasing in the air or under one section costs nothing.
-  - **Release while holding left or right** with at least two sections charged (on the ground, not stunned) for the **sweep strike**, which costs 2 sections:
+  - **Hold Attack** to charge (it starts after 0.2 s). A quick **tap** swings when you let go of the key, and a hold that charges never swings, so a skill only deals its own damage. With no MP, a long press swings on release too. Charging: the bar fills light blue from its left end, one section every 0.6 s, up to the MP you have. Walking, jumping and dashing don't interrupt it. You move at full speed while charging, and only you can tell you're charging: you get a blue glow at your feet, and other players see nothing.
+  - **Release** on the ground (not stunned): the number of sections charged picks the skill, and it costs **exactly** that many sections, never more. Releasing in the air, or with less than one section, costs nothing. Holding left or right as you release picks the side the skill goes.
+  - **Channel buffer:** a section counts once it's **95%** charged (`MP.buffer`). So 32 MP is enough for the 1-section skill, and 99 MP for the full bar; the cast then takes what you have.
+  - **1 section — the spin:** you stand still and spin your sword twice across both sides, for 1 damage. You can't be hit during the spin.
+  - **2 sections — the sweep strike:**
     1. You're untargetable from the start. You crouch and sweep your leg along the ground in front of you. Anyone it catches is **knocked down**: they lie on the ground with no control for 1 s (1.5 s real) and take no damage.
     2. A small jump forward, raising the sword point down.
     3. At the top of the jump, the **time freeze** hits (below), and you hang there.
@@ -90,8 +92,9 @@ idle ⇄ walking ──jump──▶ jumping ──dash──▶ jump-dashing �
   │        └──double tap──▶ dashing ──(ends)──▶ idle / walking / jumping
   ├──attack──▶ attacking ──(ends)──▶ idle / walking / jumping
   │   jumping ──attack──▶ jump-attacking · dashing / jump-dashing ──attack──▶ dash-attacking
-  ├──hold attack, release (≥1 MP section, grounded)──▶ special ──(ends)──▶ idle
-  ├──hold attack, release + direction (≥2 sections)──▶ sweeping ─▶ leaping ─▶ plunging ─▶ stuck ─▶ idle
+  ├──hold attack, release with 1 MP section (grounded)──▶ special ──(ends)──▶ idle
+  ├──hold attack, release with 2 sections──▶ sweeping ─▶ leaping ─▶ plunging ─▶ stuck ─▶ idle
+  ├──hold attack, release with 3 sections──▶ summoning ──(ends)──▶ idle   (+ the chariot, on its own)
   │                       (swept: any state ──▶ knocked-down ──(ends)──▶ idle)
   ├──taunt───▶ taunting  ──(ends)──▶ idle
   └── any state ──(hit)──▶ hit-recovery ──(ends)──▶ idle / jumping
@@ -125,6 +128,8 @@ Fighters are drawn from `assets/sprites/gladiator.png`. The sheet has one row pe
 | 15 | stuck: sword in the ground, pulling it out | 4 |
 | 16 | knocked-down: falling back, lying (held), pushing up, on one knee | 5 |
 
+The summoning pose reuses the taunt's raised-sword frames (row 7). The chariot itself is drawn with canvas paths, not from the sheet (`drawChariot` in `src/arena/render.js`).
+
 Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 
 `gladiator-tint.png` has the same layout. Wherever it isn't transparent (the helmet plume), the art is recoloured with the player's colour, and the mask's brightness gives the shading. To replace the art, keep the same grid, or edit `ANIMS` to match yours. If the sheet fails to load, fighters fall back to coloured boxes with their state written on them.
@@ -148,7 +153,7 @@ The host can tune every gameplay number at run time. In the room or during a mat
 
 ## Bots
 
-Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They dash attack from medium range now and then, and their swings in the air are jump attacks. They go after the nearest gladiator: they climb platform to platform, drop down, jump walls and leap over pits to reach them (they check the ground ahead every frame and never dash towards a pit), swing when in reach, charge and release the spin or the sweep strike when close (more often on Hard), dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
+Bots run in the host's browser and play through exactly the same physics as everyone else: they produce the same input a keyboard would (`src/arena/bot.js`). They dash attack from medium range now and then, and their swings in the air are jump attacks. They go after the nearest gladiator: they climb platform to platform, drop down, jump walls and leap over pits to reach them (they check the ground ahead every frame and never dash towards a pit), swing when in reach, charge a skill and release it the moment it's ready: the spin or the sweep strike when close, the chariot at anyone on the same level (more often on Hard), dash in from far away, and now and then taunt from a safe distance. A bot re-decides every ~0.3 s on **Normal** and every ~0.14 s on **Hard**, which also dodges incoming swings by jumping or dashing away.
 
 ## Audio and screen effects
 

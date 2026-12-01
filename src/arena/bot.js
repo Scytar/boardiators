@@ -11,11 +11,11 @@
 //     jump attack), and sometimes dash in with a dash attack,
 //   • dash in when far away, (hard) dodge an incoming swing,
 //   • with a full MP section or more, sometimes stand and charge (hold attack)
-//     and release the spinning special when someone is close (with 2 sections,
-//     often the sweep strike instead: release while holding towards them),
+//     and release a skill: the spin (1 section) or the sweep strike (2) when
+//     someone is close, the golden chariot (3) at anyone on the same level,
 //   • and now and then, taunt from a safe distance.
 
-import { NO_INPUT, PHYS, MP, MAP, ATTACKS, groundAt, platformY } from './sim.js';
+import { NO_INPUT, PHYS, MP, MAP, ATTACKS, groundAt, platformY, chargedSections } from './sim.js';
 import { lineY } from './maps.js';
 
 const HW = PHYS.width / 2;
@@ -25,17 +25,16 @@ export const BOT_REACT = { normal: 0.32, hard: 0.14 }; // seconds between decisi
 export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, rand = Math.random) {
   mem.wait = (mem.wait ?? 0) - dt;
   mem.hold = (mem.hold ?? 0) - dt;
-  // Charging the special: hold attack, standing, until enough is charged (or interrupted).
+  // Charging a skill: hold attack, standing, until the sections for it are charged
+  // (then release at once, before it rolls over into the next skill) or interrupted.
   if (mem.charge) {
     const target = nearest(me, others);
-    const close = target && Math.abs(target.x - me.x) < (mem.sweep ? 110 : 150) && Math.abs(target.y - me.y) < PHYS.height;
-    const enough = me.charge >= mem.charge;
-    if (me.state === 'hit-recovery' || (!me.charging && mem.chargeT > 0.6) || (enough && (close || me.charge >= me.mp - 0.5))) {
-      mem.charge = 0; // release (spins if it got far enough)
+    const enough = chargedSections(me.charge) >= mem.charge;
+    if (me.state === 'hit-recovery' || (!me.charging && mem.chargeT > 0.6) || enough) {
+      mem.charge = 0; // release
       mem.wait = 0.3;
-      // holding towards the target on release = the sweep strike instead of the spin
-      const x = mem.sweep && target ? Math.sign(target.x - me.x) || me.facing : 0;
-      mem.sweep = false;
+      // holding towards the target on release: the sweep strike and the chariot go their way
+      const x = target ? Math.sign(target.x - me.x) || me.facing : 0;
       return { ...NO_INPUT, x };
     }
     mem.chargeT = (mem.chargeT ?? 0) + dt;
@@ -93,7 +92,7 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   terrain(me, mem, out);
 
   const closeEnough = adx < reach && Math.abs(dy) < PHYS.height * 0.8;
-  const busy = me.state in ATTACKS || me.state === 'dashing' || me.state === 'jump-dashing' || me.state === 'taunting' || me.state === 'leaping' || me.state === 'stuck' || me.state === 'knocked-down';
+  const busy = me.state in ATTACKS || me.state === 'dashing' || me.state === 'jump-dashing' || me.state === 'taunting' || me.state === 'leaping' || me.state === 'stuck' || me.state === 'knocked-down' || me.state === 'summoning';
   if (closeEnough && !busy) {
     if (me.facing !== dir) mem.x = dir; // turn first, swing on the next decision
     else out.attack = true;
@@ -115,15 +114,22 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
     out.dash = dir; // close the distance quickly
   }
 
-  // The special: when an opponent is near and there's at least one MP section.
-  const sections = Math.floor((me.mp ?? 0) / MP.section);
-  if (sections >= 1 && me.grounded && !busy && !out.attack && adx < 260 && Math.abs(dy) < PHYS.height && rand() < (difficulty === 'hard' ? 0.3 : 0.15)) {
-    // with 2 sections and someone close: often the sweep strike instead of the spin
-    mem.sweep = sections >= 2 && adx < 200 && rand() < 0.5;
-    mem.charge = (mem.sweep ? 2 : Math.min(sections, difficulty === 'hard' ? 2 : 1)) * MP.section + 1; // how much to charge
-    mem.chargeT = 0;
-    mem.x = 0;
-    return { ...NO_INPUT, attackHeld: true };
+  // Skills, by the MP sections available: the chariot (3) down the same level from
+  // afar; the sweep strike (2) or the spin (1) when an opponent is close.
+  const sections = chargedSections(me.mp ?? 0);
+  const level = Math.abs(dy) < PHYS.height;
+  if (sections >= 1 && me.grounded && !busy && !out.attack && level) {
+    const hard = difficulty === 'hard';
+    let k = 0;
+    if (sections >= 3 && adx < 900 && rand() < (hard ? 0.25 : 0.12)) k = 3;
+    else if (sections >= 2 && adx < 120 && rand() < (hard ? 0.3 : 0.15)) k = 2;
+    else if (adx < 130 && rand() < (hard ? 0.3 : 0.15)) k = 1;
+    if (k) {
+      mem.charge = k; // sections to charge
+      mem.chargeT = 0;
+      mem.x = 0;
+      return { ...NO_INPUT, attackHeld: true };
+    }
   }
 
   // Showing off.

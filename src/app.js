@@ -17,7 +17,7 @@ import { MAPS, MAP_IDS } from './arena/maps.js';
 import { startMatch } from './arena/match.js';
 import { createInput } from './arena/input.js';
 import { createRenderer } from './arena/render.js';
-import { MP } from './arena/sim.js';
+import { MP, chargedSections } from './arena/sim.js';
 import { TUNABLES, sanitizeTuning, tuningCount } from './arena/tuning.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -615,7 +615,7 @@ function updateMpBar(f, me) {
     c.width = `${ch}%`; // fills from the left of the bar
   }
   // a ping each time another section is fully charged
-  const lv = f.charging ? Math.floor(ch / MP.section + 1e-6) : 0;
+  const lv = f.charging ? chargedSections(ch) : 0; // (a section counts from 95%)
   if (lv > lastChargeLv) sfx.charged(lv);
   lastChargeLv = lv;
 }
@@ -656,6 +656,7 @@ function actionSounds(id, f) {
   else if (f.state === 'jump-attacking') sfx.swing(1);
   else if (f.state === 'dash-attacking') sfx.swing(2);
   else if (f.state === 'sweeping') sfx.sweep();
+  else if (f.state === 'summoning') sfx.chariot();
   else if (f.state === 'stuck') sfx.impact();
   else if (f.state === 'knocked-down' && was !== 'knocked-down') sfx.thud();
   else if (f.state === 'hit-recovery' && f.heavy) sfx.mpBreak();

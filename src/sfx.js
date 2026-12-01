@@ -206,6 +206,30 @@ export const sfx = {
     noise({ dur: 0.22, vol: 0.55, freq: 1200 });
     tone(2400, { at: 0.02, dur: 0.18, type: 'square', vol: 0.06, slideTo: 1600 }); // the blade rings
   },
+  /** The golden chariot: a horn call, a whinny, then thundering hooves fading away. */
+  chariot: () => {
+    notes([[392, 0, 0.14], [523, 0.12, 0.14], [784, 0.24, 0.4]], { type: 'sawtooth', vol: 0.1 }); // horn
+    tone(700, { at: 0.35, dur: 0.35, type: 'sawtooth', vol: 0.08, slideTo: 480 }); // whinny
+    tone(520, { at: 0.62, dur: 0.25, type: 'sawtooth', vol: 0.06, slideTo: 380 });
+    for (let i = 0; i < 16; i++) {
+      const at = 0.3 + i * 0.16;
+      const v = 0.4 * (1 - i / 16);
+      tone(70, { at, dur: 0.07, type: 'sine', vol: v, slideTo: 45 }); // hoofbeats
+      tone(80, { at: at + 0.06, dur: 0.06, type: 'sine', vol: v * 0.8, slideTo: 50 });
+    }
+  },
+  /** The golden chariot: a horn call, a whinny, then thundering hooves fading away. */
+  chariot: () => {
+    notes([[392, 0, 0.14], [523, 0.12, 0.14], [784, 0.24, 0.4]], { type: 'sawtooth', vol: 0.1 }); // horn
+    tone(700, { at: 0.35, dur: 0.35, type: 'sawtooth', vol: 0.08, slideTo: 480 }); // whinny
+    tone(520, { at: 0.62, dur: 0.25, type: 'sawtooth', vol: 0.06, slideTo: 380 });
+    for (let i = 0; i < 16; i++) {
+      const at = 0.3 + i * 0.16;
+      const v = 0.4 * (1 - i / 16);
+      tone(70, { at, dur: 0.07, type: 'sine', vol: v, slideTo: 45 }); // hoofbeats
+      tone(80, { at: at + 0.06, dur: 0.06, type: 'sine', vol: v * 0.8, slideTo: 50 });
+    }
+  },
   /** Another MP section fully charged (1–3): rising pings. */
   charged: (lv = 1) => tone(520 * 1.26 ** (lv - 1), { dur: 0.12, type: 'triangle', vol: 0.25 }),
   /** Hit while charging: the charge shatters. */

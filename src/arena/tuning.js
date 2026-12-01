@@ -65,6 +65,7 @@ const ROWS = [
   ['MP', 'MP.regenTick', 'Regeneration tick', 'real s', 0.05, 10, 0.05],
   ['MP', 'MP.secondsPerSection', 'Charge time per section (bar)', 'real s', 0.05, 10, 0.05],
   ['MP', 'MP.chargeDelay', 'Hold before charging starts', 'real s', 0, 3, 0.05],
+  ['MP', 'MP.buffer', 'Channel buffer (a section counts from 1 − this)', '×', 0, 0.5, 0.01],
 
   ['Spin (special)', 'PHYS.specialTime', 'Duration', 'game s', 0.05, 5, 0.01],
   ['Spin (special)', 'PHYS.specialActive.0', 'Hits from', 'game s', 0, 5, 0.01],
@@ -80,6 +81,11 @@ const ROWS = [
   ['Sweep strike', 'PHYS.stuckTime', 'Pulling the sword out (vulnerable)', 'game s', 0, 5, 0.01],
   ['Sweep strike', 'PHYS.knockedDownTime', 'Knocked down for', 'game s', 0.05, 10, 0.05],
   ['Sweep strike', 'PHYS.pinnedAt', 'Pinned: lying resumes from', 'game s', 0, 10, 0.05],
+
+  ['Golden chariot', 'PHYS.chariotSpeed', 'Speed', 'px/real s', 10, 5000, 10],
+  ['Golden chariot', 'PHYS.chariotDamage', 'Damage', 'hp', 1, 3, 1],
+  ['Golden chariot', 'PHYS.chariotBehind', 'Appears this far behind the caster', 'px', -2000, 2000, 10],
+  ['Golden chariot', 'PHYS.summonTime', 'Caster\'s summoning pose', 'game s', 0, 3, 0.01],
 
   ['Time freeze', 'FREEZE.near', 'Close radius', 'px', 0, 2000, 10],
   ['Time freeze', 'FREEZE.nearTime', 'Close freeze', 'real s', 0, 10, 0.05],

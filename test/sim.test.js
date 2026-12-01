@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  spawnFighter, stepFighter, applyHit, knockDown, pin, hurtbox, findHits, attackBox, pack, unpack,
+  spawnFighter, stepFighter, applyHit, knockDown, pin, hurtbox, findHits, chargedSections, chariotX, attackBox, pack, unpack,
   NO_INPUT, PHYS, MP, FREEZE, timeFreeze, STATE_NAMES, SIM_DT, TIME_SCALE,
 } from '../src/arena/sim.js';
 import { colosseum } from './helpers.js';
@@ -18,7 +18,7 @@ const secs = (s) => Math.round(s / (SIM_DT * TIME_SCALE)); // game seconds → f
 const at = (x, y = WORLD.floorY) => Object.assign(spawnFighter('a', 0), { x, y });
 
 test('the states exist (8 basic, attacks, specials, fallen)', () => {
-  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down'].sort());
+  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down', 'summoning'].sort());
 });
 
 test('idle ⇄ walking, facing follows the input', () => {
@@ -272,15 +272,15 @@ test('MP: hold attack to charge (a section per 0.6 s, up to your MP); release on
   assert.equal(h.state, 'idle');
 });
 
-test('MP: no special in the air; 2 sections = 2 damage', () => {
+test('MP: no skill in the air; the spin deals 1', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
   const f = Object.assign(at(400), { mp: 100 });
-  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.3));
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.65));
   const foe = Object.assign(at(450), { id: 'foe' });
   run(f, I());
-  assert.equal(f.specialLv, 2);
+  assert.equal(f.state, 'special');
   run(f, I(), secs(0.1));
-  assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], new Set())[0].dmg, 2);
+  assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], new Set())[0].dmg, 1);
   // charged, then jumped: releasing in the air does nothing and costs nothing
   const g = Object.assign(at(400), { mp: 100 });
   run(g, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.2));
@@ -393,7 +393,7 @@ test('time freeze: the special raises spId, which travels in the network packet 
   assert.equal(u.freeze, 2);
 });
 
-test('sweep strike: release 2+ sections while holding a direction → sweep, leap, freeze at the top, plunge, stuck', () => {
+test('sweep strike: release 2 sections (holding a direction picks the side) → sweep, leap, freeze at the top, plunge, stuck', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
   const f = Object.assign(at(400), { id: 'f', mp: 100, facing: -1 });
   run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.3)); // 2 sections
@@ -450,17 +450,80 @@ test('sweep strike: release 2+ sections while holding a direction → sweep, lea
   assert.equal(f.state, 'idle');
 });
 
-test('sweep strike: needs 2 sections and a direction; otherwise the spin', () => {
+test('MP: the sections charged pick the skill (1 spin, 2 sweep strike, 3 chariot), each costing exactly that', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
-  const a = Object.assign(at(400), { mp: 100 });
-  run(a, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.7)); // 1 section
-  run(a, I({ x: 1 }));
-  assert.equal(a.state, 'special');
-  const b = Object.assign(at(400), { mp: 100 });
-  run(b, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.3)); // 2 sections, no direction
-  run(b, I());
-  assert.equal(b.state, 'special');
-  assert.equal(b.specialLv, 2);
+  const cast = (secsHeld, x = 0, mp = 100) => {
+    const f = Object.assign(at(400), { mp });
+    run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + secsHeld));
+    const before = f.mp;
+    run(f, I({ x }));
+    return { f, spent: before - f.mp };
+  };
+  const one = cast(0.65);
+  assert.equal(one.f.state, 'special');
+  assert.ok(Math.abs(one.spent - MP.section) < 1e-6, `1 section (${one.spent})`);
+  const two = cast(1.25); // 2 sections, no direction held: still the sweep strike
+  assert.equal(two.f.state, 'sweeping');
+  assert.ok(Math.abs(two.spent - 2 * MP.section) < 1e-6, `2 sections (${two.spent})`);
+  const twoMore = cast(1.6); // between 2 and 3: still 2, and only 2 are spent
+  assert.equal(twoMore.f.state, 'sweeping');
+  assert.ok(Math.abs(twoMore.spent - 2 * MP.section) < 1e-6);
+  const three = cast(2.2);
+  assert.equal(three.f.state, 'summoning');
+  assert.ok(three.f.chariot);
+  assert.ok(Math.abs(three.spent - 3 * MP.section) < 1e-6);
+});
+
+test('MP: 5% buffer — 95% of a section counts, even with less MP than it costs', () => {
+  const realFrames = (s) => Math.round(s / SIM_DT);
+  assert.equal(chargedSections(MP.section * 0.94), 0);
+  assert.equal(chargedSections(MP.section * 0.95), 1);
+  assert.equal(chargedSections(MP.section * 1.95), 2);
+  assert.equal(chargedSections(MP.section * 2.95), 3);
+  // only 32 MP (96% of a section): the spin still happens, for all 32
+  const f = Object.assign(at(400), { mp: 32, mpTick: -100 }); // (no regen meanwhile)
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1));
+  assert.ok(Math.abs(f.charge - 32) < 0.01);
+  run(f, I());
+  assert.equal(f.state, 'special');
+  assert.equal(f.mp, 0);
+  // 99 MP (97% of the third section) is enough for the chariot; 97 MP (91%) is not
+  const h = Object.assign(at(400), { mp: 97, mpTick: -100 });
+  run(h, I({ attackHeld: true }), realFrames(MP.chargeDelay + 2.5));
+  run(h, I());
+  assert.equal(h.state, 'sweeping');
+  const g = Object.assign(at(400), { mp: 99, mpTick: -100 });
+  run(g, I({ attackHeld: true }), realFrames(MP.chargeDelay + 2.5));
+  run(g, I());
+  assert.equal(g.state, 'summoning');
+  assert.equal(g.mp, 0);
+});
+
+test('golden chariot: ethereal, 500 real px/s straight across, through walls; tramples each foe once for 3', () => {
+  const realFrames = (s) => Math.round(s / SIM_DT);
+  const f = Object.assign(at(300), { id: 'f', mp: 100, facing: -1 });
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 2.2));
+  run(f, I({ x: 1 })); // facing right
+  const c = f.chariot;
+  assert.equal(c.dir, 1);
+  assert.equal(chariotX(c), f.x - PHYS.chariotBehind, 'appears just behind the caster');
+  const x0 = chariotX(c);
+  run(f, I(), realFrames(1));
+  assert.ok(Math.abs(chariotX(f.chariot) - x0 - 500) < 10, 'about 500 px in a real second');
+  assert.equal(f.chariot.y, WORLD.floorY, 'no gravity, no physics');
+  // a foe in its way gets hit once, the caster never
+  const foe = Object.assign(at(chariotX(f.chariot) + 40), { id: 'foe' });
+  const seen = new Set();
+  const hits = findHits([{ id: 'f', f }, { id: 'foe', f: foe }], seen);
+  assert.deepEqual(hits.map((h) => [h.victim, h.dmg, h.kind, h.dir]), [['foe', 3, 'chariot', 1]]);
+  assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], seen).length, 0, 'once per chariot');
+  // it keeps going through the arena wall, then it's gone
+  run(f, I(), realFrames(3));
+  assert.equal(f.chariot, null);
+  // over the network
+  const g = Object.assign(at(300), { id: 'g', chariot: { id: 4, x0: 10, y: 600, dir: -1, age: 0.5 } });
+  assert.deepEqual(unpack(pack(g)).chariot, { id: 4, x0: 10, y: 600, dir: -1, age: 0.5 });
+  assert.equal(unpack(pack(at(300))).chariot, null);
 });
 
 test('knocked down: lying low (wide, short hurtbox), no control, then up', () => {
@@ -491,4 +554,35 @@ test('MP: dashing (and jumping) while charging keeps the charge building', () =>
   run(f, I({ attackHeld: true }), secs(PHYS.dashTime + 0.1));
   assert.equal(f.charging, true, 'and after it');
   assert.notEqual(f.state, 'special');
+});
+
+test('attack key: a tap swings on release; holding to charge never swings (so the spin is its only damage)', () => {
+  const realFrames = (s) => Math.round(s / SIM_DT);
+  // tap: down for a few frames, swing as it comes up
+  const a = Object.assign(at(400), { mp: 100 });
+  run(a, I({ attack: true, attackHeld: true }));
+  run(a, I({ attackHeld: true }), 4);
+  assert.notEqual(a.state, 'attacking', 'not while the key is still down');
+  run(a, I());
+  assert.equal(a.state, 'attacking');
+  // bots press and release in the same frame: swing at once
+  const b = at(400);
+  run(b, I({ attack: true }));
+  assert.equal(b.state, 'attacking');
+  // hold to charge a section, release: the spin only — never a thrust
+  const c = Object.assign(at(400), { mp: 100 });
+  const states = new Set();
+  run(c, (i) => (states.add(c.state), I({ attack: i === 0, attackHeld: true })), realFrames(MP.chargeDelay + 0.7));
+  run(c, I());
+  states.add(c.state);
+  run(c, () => (states.add(c.state), I()), secs(PHYS.specialTime + 0.2));
+  assert.ok(states.has('special'));
+  assert.ok(!states.has('attacking'), [...states].join());
+  // holding with no MP to charge: it swings when let go
+  const d = Object.assign(at(400), { mp: 0, mpTick: -100 });
+  run(d, I({ attack: true, attackHeld: true }));
+  run(d, I({ attackHeld: true }), realFrames(0.5));
+  assert.equal(d.charging, false);
+  run(d, I());
+  assert.equal(d.state, 'attacking');
 });

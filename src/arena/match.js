@@ -160,7 +160,10 @@ export function startMatch({ session, input }) {
     const A = snaps[b - 1];
     const B = snaps[b];
     const k = (t - A.t) / Math.max(1, B.t - A.t);
-    return { ...B.f, x: A.f.x + (B.f.x - A.f.x) * k, y: A.f.y + (B.f.y - A.f.y) * k, t: B.f.state === A.f.state ? A.f.t + (B.f.t - A.f.t) * k : B.f.t };
+    const out = { ...B.f, x: A.f.x + (B.f.x - A.f.x) * k, y: A.f.y + (B.f.y - A.f.y) * k, t: B.f.state === A.f.state ? A.f.t + (B.f.t - A.f.t) * k : B.f.t };
+    // a chariot glides smoothly too (its position follows from its age)
+    if (A.f.chariot && B.f.chariot && A.f.chariot.id === B.f.chariot.id) out.chariot = { ...B.f.chariot, age: A.f.chariot.age + (B.f.chariot.age - A.f.chariot.age) * k };
+    return out;
   }
 
   return {

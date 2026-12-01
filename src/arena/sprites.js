@@ -44,6 +44,8 @@ export const ANIMS = {
   plunging: { row: 14, durs: [0.02, 1], loop: false },
   stuck: { row: 15, durs: [0.08, 0.1, 0.08, PHYS.stuckTime - 0.26], loop: false },
   // swept: falls, lies there (pinned victims restart at PHYS.pinnedAt, still lying), gets up
+  // calling the chariot: the sword thrust up (the taunt's raised-sword frames)
+  summoning: { row: 7, durs: [0.08, PHYS.summonTime - 0.08], cols: [1, 2], loop: false },
   'knocked-down': { row: 16, durs: [0.07, 0.08, PHYS.knockedDownTime - 0.4, 0.12, 0.13], loop: false },
 };
 
@@ -52,7 +54,7 @@ const TIMED_BY = {
   dashing: 'dashTime', 'jump-dashing': 'dashTime', attacking: 'attackTime', taunting: 'tauntTime',
   'jump-attacking': 'jumpAttackTime', 'dash-attacking': 'dashAttackTime', 'hit-recovery': 'hitRecovery',
   'hit-recovery-heavy': 'heavyHitRecovery', special: 'specialTime', sweeping: 'sweepTime', stuck: 'stuckTime',
-  'knocked-down': 'knockedDownTime',
+  'knocked-down': 'knockedDownTime', summoning: 'summonTime',
 };
 const BASE_DURS = Object.fromEntries(Object.entries(ANIMS).map(([n, a]) => [n, a.durs.slice()]));
 const BASE_TIME = Object.fromEntries(Object.entries(TIMED_BY).map(([n, k]) => [n, PHYS[k]]));

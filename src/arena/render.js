@@ -10,7 +10,7 @@
 // bigger, switch it to 'follow' and it will track your fighter (clamped to the
 // world's edges) — nothing else needs to change.
 
-import { MAP, PHYS, MP, TIME_SCALE, ATTACKS, attackBox } from './sim.js';
+import { MAP, PHYS, MP, TIME_SCALE, ATTACKS, attackBox, chariotX } from './sim.js';
 import { paintColosseum } from './colosseum.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
 import { loadSprites, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
@@ -64,6 +64,7 @@ export const STATE_LABEL = {
   plunging: 'PLUNGE',
   stuck: 'STUCK',
   'knocked-down': 'KNOCKED DOWN',
+  summoning: 'SUMMONING',
   fallen: 'FALLEN',
   taunting: 'TAUNTING',
 };
@@ -461,6 +462,17 @@ export function createRenderer(canvas) {
         g.lineTo(f.x + f.facing * 8 + dx * Math.min(1, p * 3), f.y + dy);
         g.stroke();
       }
+    } else if (st === 'summoning') {
+      // the chariot is called: a golden burst at the raised sword
+      const p = Math.min(1, f.t / PHYS.summonTime);
+      const cx = f.x - f.facing * 4;
+      const cy = f.y - PHYS.height * 1.25;
+      const r = 20 + 60 * p;
+      const gl = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+      gl.addColorStop(0, `rgba(255,240,170,${0.9 * (1 - p)})`);
+      gl.addColorStop(1, 'rgba(255,200,60,0)');
+      g.fillStyle = gl;
+      g.fillRect(cx - r, cy - r, r * 2, r * 2);
     } else if (st === 'knocked-down' && f.t < 0.25) {
       const p = f.t / 0.25;
       g.globalAlpha = 0.6 * (1 - p);
@@ -472,6 +484,143 @@ export function createRenderer(canvas) {
       }
     }
     g.restore();
+  }
+
+  /**
+   * The golden chariot: a ghostly horse of light pulling a chariot, translucent
+   * and glowing, leaving sparks and afterimages. Drawn facing right, mirrored for left.
+   */
+  function drawChariot(c, time) {
+    const x = chariotX(c);
+    const fadeIn = Math.min(1, c.age / 0.15);
+    const run = c.age * PHYS.chariotSpeed; // px travelled: drives the gallop and the wheel
+    g.save();
+    // sparks and afterimages behind it
+    for (let i = 0; i < 14; i++) {
+      const d = i * 16 + (run % 16);
+      const a = 0.55 * (1 - i / 14) * fadeIn;
+      g.fillStyle = `rgba(255,224,120,${a})`;
+      g.beginPath();
+      g.arc(x - c.dir * (110 + d), c.y - 12 - ((i * 37) % 86), 2.5 + (i % 3), 0, Math.PI * 2);
+      g.fill();
+    }
+    for (const [off, a] of [[56, 0.14], [28, 0.24], [0, 0.82]]) {
+      g.save();
+      g.translate(x - c.dir * off, c.y);
+      g.scale(c.dir, 1);
+      g.globalAlpha = a * fadeIn;
+      drawChariotShape(run - off, off === 0);
+      g.restore();
+    }
+    g.restore();
+  }
+
+  function drawChariotShape(run, glow) {
+    const gold = g.createLinearGradient(0, -130, 0, 0);
+    gold.addColorStop(0, '#fff6c8');
+    gold.addColorStop(0.5, '#ffd257');
+    gold.addColorStop(1, '#c8901c');
+    g.fillStyle = gold;
+    g.strokeStyle = '#fffbe6';
+    g.lineWidth = 2;
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+    if (glow) {
+      g.shadowColor = 'rgba(255,200,60,0.95)';
+      g.shadowBlur = 24;
+    }
+    const ph = run / 34; // gallop phase
+    // legs (behind the body), galloping in pairs
+    g.strokeStyle = '#ffd257';
+    g.lineWidth = 7;
+    for (const [hx, o] of [[34, 0], [44, 1.6], [74, 3.1], [84, 4.7]]) {
+      const a = Math.sin(ph + o) * 0.75;
+      const kx = hx + Math.sin(a) * 18;
+      const ky = -50 + Math.cos(a) * 18;
+      g.beginPath();
+      g.moveTo(hx, -56);
+      g.lineTo(kx, ky);
+      g.lineTo(kx + Math.sin(a * 1.6 + 0.4) * 16, ky + 16);
+      g.stroke();
+    }
+    g.strokeStyle = '#fffbe6';
+    g.lineWidth = 2;
+    // pole and harness
+    g.beginPath();
+    g.moveTo(-14, -42);
+    g.lineTo(34, -58);
+    g.stroke();
+    // tail, streaming back
+    g.beginPath();
+    g.moveTo(16, -70);
+    g.quadraticCurveTo(-4, -86 + Math.sin(ph * 2) * 6, -18, -64 + Math.sin(ph * 2 + 1) * 8);
+    g.quadraticCurveTo(0, -74, 16, -62);
+    g.fill();
+    g.stroke();
+    // body, neck, head
+    g.beginPath();
+    g.ellipse(58, -64, 44, 19, -0.05, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.beginPath();
+    g.moveTo(84, -76);
+    g.quadraticCurveTo(92, -104, 104, -114);
+    g.lineTo(116, -106);
+    g.quadraticCurveTo(104, -88, 100, -62);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.beginPath();
+    g.ellipse(118, -108, 17, 8, 0.55, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.beginPath(); // ear
+    g.moveTo(106, -118);
+    g.lineTo(104, -130);
+    g.lineTo(112, -120);
+    g.fill();
+    // mane of flame
+    g.fillStyle = '#fff3b0';
+    for (let i = 0; i < 5; i++) {
+      const mx = 104 - i * 6;
+      const my = -114 + i * 9;
+      g.beginPath();
+      g.moveTo(mx, my);
+      g.quadraticCurveTo(mx - 16, my - 6 + Math.sin(ph * 3 + i) * 4, mx - 22, my + 2);
+      g.lineTo(mx - 4, my + 6);
+      g.fill();
+    }
+    g.fillStyle = gold;
+    // the chariot: a curved car on a spinning wheel
+    g.beginPath();
+    g.moveTo(-100, -34);
+    g.lineTo(-18, -34);
+    g.quadraticCurveTo(-6, -64, -26, -84);
+    g.quadraticCurveTo(-64, -70, -100, -76);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    const wx = -56;
+    const wr = 30;
+    g.beginPath();
+    g.arc(wx, -wr, wr, 0, Math.PI * 2);
+    g.lineWidth = 6;
+    g.strokeStyle = '#ffd257';
+    g.stroke();
+    g.lineWidth = 2;
+    g.strokeStyle = '#fffbe6';
+    const rot = run / wr;
+    for (let i = 0; i < 6; i++) {
+      const a = rot + (i * Math.PI) / 3;
+      g.beginPath();
+      g.moveTo(wx, -wr);
+      g.lineTo(wx + Math.cos(a) * wr, -wr + Math.sin(a) * wr);
+      g.stroke();
+    }
+    g.beginPath();
+    g.arc(wx, -wr, 5, 0, Math.PI * 2);
+    g.fillStyle = '#fff6c8';
+    g.fill();
   }
 
   function drawBox(f, player, me, blink, x, y, w, h) {
@@ -551,6 +700,7 @@ export function createRenderer(canvas) {
       const order = [...fighters].sort((a, b) => Number(a.me) - Number(b.me));
       for (const fd of order) drawFighter(fd, time);
       drawWaves(time);
+      for (const fd of order) if (fd.f.chariot) drawChariot(fd.f.chariot, time); // ethereal: over everyone
       drawWorldFront(time);
       g.restore();
     },

@@ -6,7 +6,7 @@ import { PHYS, STATE_NAMES } from '../src/arena/sim.js';
 test('every state has an animation', () => {
   for (const s of STATE_NAMES) {
     const f = pickFrame({ state: s, t: 0, vy: 0 }, 0);
-    assert.ok(Number.isInteger(f.row) && f.col === 0, s);
+    assert.ok(Number.isInteger(f.row) && f.col === (ANIMS[s]?.cols?.[0] ?? 0), s);
   }
 });
 

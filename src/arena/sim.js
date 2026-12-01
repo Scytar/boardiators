@@ -33,8 +33,9 @@ export function setTimeScale(v) {
 }
 
 // MP: 0–100, in 3 sections. Hold attack to charge it, release on the ground:
-// standing still → the spin (special, 1–3 sections); holding a direction with
-// 2+ sections → the sweep strike (2 sections). Real-time rates.
+// the sections charged pick the skill, and cost exactly that many sections —
+// 1 → the spin (special), 2 → the sweep strike, 3 → the golden chariot.
+// A section counts from 95% charged (`buffer`). Real-time rates.
 // (MP, PHYS and FREEZE stay mutable only so debug tuning — tuning.js — can change
 // them between matches; nothing else writes to them.)
 export const MP = {
@@ -45,6 +46,7 @@ export const MP = {
   regenPerSec: 2, // ...adding up to 2% per second
   chargePerSec: 100 / 3 / 0.6, // holding attack charges a section every 0.6 s
   chargeDelay: 0.2, // hold attack this long before charging begins
+  buffer: 0.05, // a section counts as charged from 95%
 };
 
 import { MAPS, DEFAULT_MAP, lineY, lineSlope } from './maps.js';
@@ -101,6 +103,13 @@ export const PHYS = {
   knockedDownTime: 1.0, // swept: lying on the ground, no control (the last 0.25 s is getting up)
   pinnedAt: 0.45, // pinned by the plunge: lie there from this point of knockedDownTime
   pinDamage: 2,
+  // The golden chariot (3 MP sections): an ethereal projectile — no physics,
+  // passes through walls — that rushes across the arena in front of the caster.
+  summonTime: 0.25, // the caster's brief "sword up" pose
+  chariotSpeed: 500, // REAL px/s (not slowed by the game pace)
+  chariotDamage: 3,
+  chariotSize: [220, 110], // hitbox [width, height], centred on it, resting on the caster's feet line
+  chariotBehind: 140, // it appears this far behind the caster
   knockback: [560, 460], // [sideways, upwards] px/s
   invulnerable: 0.9, // seconds of mercy after being hit (blinks)
   respawnTime: 3, // after falling into a pit
@@ -412,6 +421,19 @@ export const STATES = {
     },
   },
 
+  summoning: {
+    // The golden chariot: a brief pose, sword raised, as it appears (see stepChariot).
+    enter(f) {
+      f.vx = 0;
+      f.atkBuf = 0;
+    },
+    update(f, inp, dt) {
+      f.vx = approach(f.vx, 0, PHYS.groundAccel * dt);
+      if (f.t >= PHYS.summonTime) return settle(f, inp);
+      return null;
+    },
+  },
+
   'knocked-down': {
     // Swept off your feet: lying on the ground, no control. Entered through knockDown().
     update(f, inp, dt) {
@@ -485,6 +507,7 @@ function enter(f, name, inp) {
  * `frozen`: physics only, input ignored (countdown, match over).
  */
 export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
+  if (!frozen) stepChariot(f, dt); // ethereal: not even a time freeze stops it
   // Time freeze (around a special): everything about this fighter stops. Real seconds.
   if (f.freeze > 0) {
     f.freeze = Math.max(0, f.freeze - dt);
@@ -502,7 +525,17 @@ export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
   if (!f.grounded) f.coyote = Math.max(0, f.coyote - dt);
   f.atkBuf = Math.max(0, f.atkBuf - dt);
   if (inp.jump) f.jumpBuf = PHYS.jumpBuffer;
-  if (inp.attack && !f.charging) f.atkBuf = PHYS.attackBuffer;
+  // Attack: a tap swings when the key comes back up (at once if it's already up,
+  // as with bots); holding it long enough to charge MP never swings.
+  if (inp.attack) {
+    f.tapPending = true;
+    f.holdCharged = false;
+  }
+  if (f.charging) f.holdCharged = true;
+  if (f.tapPending && !inp.attackHeld) {
+    f.tapPending = false;
+    if (!f.holdCharged) f.atkBuf = PHYS.attackBuffer;
+  }
   f.jumpHeld = Boolean(inp.jumpHeld);
 
   // Up to a few transitions per frame (e.g. landing straight into a buffered jump).
@@ -534,6 +567,25 @@ export function timeFreeze(x, y, f) {
 }
 
 // Where a charge can build (and keeps building): moving, jumping and dashing don't cancel it.
+/** Sections a charge is worth (0–3): a section counts from (1 - MP.buffer) of it. */
+export const chargedSections = (charge) => Math.min(3, Math.floor(charge / MP.section + MP.buffer + 1e-6));
+
+/** Where a chariot is now. */
+export const chariotX = (c) => c.x0 + c.dir * PHYS.chariotSpeed * c.age;
+/** The chariot's hitbox. */
+export function chariotBox(c) {
+  const [w, h] = PHYS.chariotSize;
+  return { x: chariotX(c) - w / 2, y: c.y - h, w, h };
+}
+/** Moves a fighter's chariot (real seconds; ethereal: straight through everything) until it leaves the arena. */
+function stepChariot(f, realDt) {
+  const c = f.chariot;
+  if (!c) return;
+  c.age += realDt;
+  const x = chariotX(c);
+  if (x < -PHYS.chariotSize[0] || x > MAP.width + PHYS.chariotSize[0]) f.chariot = null;
+}
+
 const CAN_CHARGE = new Set(['idle', 'walking', 'jumping', 'dashing', 'jump-dashing']);
 
 /** MP regen (in half-second ticks) and the hold-to-charge / release-to-spin logic. Real time. */
@@ -547,26 +599,29 @@ function stepMp(f, inp, dt) {
   if (!held) f.needRelease = false;
   f.holdT = held && !f.needRelease ? f.holdT + dt : 0;
   if (!f.charging) {
-    if (f.holdT >= MP.chargeDelay && CAN_CHARGE.has(f.state) && f.mp > 0) f.charging = true;
+    if (f.holdT >= MP.chargeDelay && CAN_CHARGE.has(f.state) && f.mp > 0) f.charging = f.holdCharged = true;
     return;
   }
   if (held && CAN_CHARGE.has(f.state)) {
     f.charge = Math.min(f.mp, f.charge + MP.chargePerSec * dt);
     return;
   }
-  // Released (or interrupted, e.g. by a dash): spin if at least one full section is charged.
-  const lv = Math.floor(f.charge / MP.section + 1e-6);
+  // Released (or interrupted, e.g. by being stunned): the skill for the sections charged.
+  const lv = chargedSections(f.charge);
   if (!held && lv >= 1 && f.grounded && f.state !== 'hit-recovery') {
-    if (lv >= 2 && inp.x) {
-      // holding a direction: the sweep strike, for 2 sections
-      f.mp = Math.max(0, f.mp - 2 * MP.section);
-      f.facing = Math.sign(inp.x);
-      enter(f, 'sweeping', NO_INPUT);
-    } else {
-      f.mp = Math.max(0, f.mp - lv * MP.section);
-      f.specialLv = lv;
+    // exactly lv sections — or what's left, if the 95% buffer let a skill through
+    f.mp = Math.max(0, f.mp - lv * MP.section);
+    if (inp.x) f.facing = Math.sign(inp.x); // holding a direction picks the side
+    if (lv === 1) {
+      f.specialLv = 1;
       f.spId = (f.spId ?? 0) + 1; // others see the new id and freeze if they're close
       enter(f, 'special', NO_INPUT);
+    } else if (lv === 2) {
+      enter(f, 'sweeping', NO_INPUT);
+    } else {
+      f.chariotId = (f.chariotId ?? 0) + 1;
+      f.chariot = { id: f.chariotId, x0: f.x - f.facing * PHYS.chariotBehind, y: f.y, dir: f.facing, age: 0 };
+      enter(f, 'summoning', NO_INPUT);
     }
   }
   f.charge = 0;
@@ -719,6 +774,8 @@ export function pin(f, dir) {
   f.invuln = PHYS.invulnerable + (PHYS.knockedDownTime - PHYS.pinnedAt);
 }
 
+const canBeHit = (f) => !(f.invuln > 0 || f.state === 'hit-recovery' || f.state === 'fallen' || UNTARGETABLE.has(f.state));
+
 /**
  * Swings that connect. `fighters`: [{ id, f }] (alive ones only).
  * `seen`: Set of "attacker:swing:victim" keys already counted (one swing
@@ -732,13 +789,26 @@ export function findHits(fighters, seen) {
     const box = a.f.freeze > 0 ? null : attackBox(a.f); // a frozen swing doesn't cut
     if (!box) continue;
     for (const v of fighters) {
-      if (v.id === a.id || v.f.invuln > 0 || v.f.state === 'hit-recovery' || v.f.state === 'fallen' || UNTARGETABLE.has(v.f.state)) continue;
+      if (v.id === a.id || !canBeHit(v.f)) continue;
       const key = `${a.id}:${a.f.atkId}:${v.id}`;
       if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
       seen.add(key);
       const kind = ATTACKS[a.f.state].kind;
-      const dmg = kind === 'sweep' ? 0 : kind === 'pin' ? PHYS.pinDamage : a.f.state === 'special' ? Math.max(1, Math.min(3, a.f.specialLv || 1)) : 1;
+      const dmg = kind === 'sweep' ? 0 : kind === 'pin' ? PHYS.pinDamage : 1;
       hits.push({ by: a.id, victim: v.id, dir: Math.sign(v.f.x - a.f.x) || a.f.facing, dmg, ...(kind ? { kind } : {}) });
+    }
+  }
+  // Chariots: each one tramples each fighter once, knocking them the way it runs.
+  for (const a of fighters) {
+    const c = a.f.chariot;
+    if (!c) continue;
+    const box = chariotBox(c);
+    for (const v of fighters) {
+      if (v.id === a.id || !canBeHit(v.f)) continue;
+      const key = `${a.id}:c${c.id}:${v.id}`;
+      if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
+      seen.add(key);
+      hits.push({ by: a.id, victim: v.id, dir: c.dir, dmg: PHYS.chariotDamage, kind: 'chariot' });
     }
   }
   return hits;
@@ -749,9 +819,9 @@ export function findHits(fighters, seen) {
 
 export function pack(f) {
   const r = (v) => Math.round(v * 10) / 10;
-  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, hv: f.heavy ? 1 : 0, fz: Math.round((f.freeze ?? 0) * 100) / 100, sp: f.spId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100 };
+  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, hv: f.heavy ? 1 : 0, fz: Math.round((f.freeze ?? 0) * 100) / 100, sp: f.spId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100, cr: f.chariot ? [r(f.chariot.x0), r(f.chariot.y), f.chariot.dir, Math.round(f.chariot.age * 1000) / 1000, f.chariot.id] : 0 };
 }
 
 export function unpack(o) {
-  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, heavy: Boolean(o.hv), freeze: o.fz ?? 0, spId: o.sp ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0 };
+  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, heavy: Boolean(o.hv), freeze: o.fz ?? 0, spId: o.sp ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0, chariot: Array.isArray(o.cr) ? { x0: o.cr[0], y: o.cr[1], dir: o.cr[2] < 0 ? -1 : 1, age: o.cr[3], id: o.cr[4] } : null };
 }
