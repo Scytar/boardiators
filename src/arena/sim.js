@@ -45,7 +45,7 @@ export const MP = {
   regenTick: 0.5, // regen comes in ticks every half second...
   regenPerSec: 2, // ...adding up to 2% per second
   chargePerSec: 100 / 3 / 0.6, // holding attack charges a section every 0.6 s
-  chargeDelay: 0.2, // hold attack this long before charging begins
+  chargeDelay: 0, // hold attack this long before charging begins (0: from the press)
   buffer: 0.05, // a section counts as charged from 95%
 };
 
@@ -525,17 +525,7 @@ export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
   if (!f.grounded) f.coyote = Math.max(0, f.coyote - dt);
   f.atkBuf = Math.max(0, f.atkBuf - dt);
   if (inp.jump) f.jumpBuf = PHYS.jumpBuffer;
-  // Attack: a tap swings when the key comes back up (at once if it's already up,
-  // as with bots); holding it long enough to charge MP never swings.
-  if (inp.attack) {
-    f.tapPending = true;
-    f.holdCharged = false;
-  }
-  if (f.charging) f.holdCharged = true;
-  if (f.tapPending && !inp.attackHeld) {
-    f.tapPending = false;
-    if (!f.holdCharged) f.atkBuf = PHYS.attackBuffer;
-  }
+  if (inp.attack) f.atkBuf = PHYS.attackBuffer; // a press swings as soon as the fighter can (and also starts charging MP)
   f.jumpHeld = Boolean(inp.jumpHeld);
 
   // Up to a few transitions per frame (e.g. landing straight into a buffered jump).
@@ -586,7 +576,12 @@ function stepChariot(f, realDt) {
   if (x < -PHYS.chariotSize[0] || x > MAP.width + PHYS.chariotSize[0]) f.chariot = null;
 }
 
-const CAN_CHARGE = new Set(['idle', 'walking', 'jumping', 'dashing', 'jump-dashing']);
+// Every press of attack charges, whatever the fighter is doing (the press also
+// swings, if the fighter can, exactly as without MP). Only falling into a pit,
+// or being hit (until the key is let go), stops it.
+const NO_CHARGE = new Set(['fallen']);
+// Where a release can't cast (the charge just fizzles, costing nothing).
+const NO_CAST = new Set(['hit-recovery', 'knocked-down', 'fallen', 'special', 'sweeping', 'leaping', 'plunging', 'stuck', 'summoning']);
 
 /** MP regen (in half-second ticks) and the hold-to-charge / release-to-spin logic. Real time. */
 function stepMp(f, inp, dt) {
@@ -599,16 +594,16 @@ function stepMp(f, inp, dt) {
   if (!held) f.needRelease = false;
   f.holdT = held && !f.needRelease ? f.holdT + dt : 0;
   if (!f.charging) {
-    if (f.holdT >= MP.chargeDelay && CAN_CHARGE.has(f.state) && f.mp > 0) f.charging = f.holdCharged = true;
+    if (held && !f.needRelease && f.holdT >= MP.chargeDelay && !NO_CHARGE.has(f.state) && f.mp > 0) f.charging = true;
     return;
   }
-  if (held && CAN_CHARGE.has(f.state)) {
+  if (held && !NO_CHARGE.has(f.state)) {
     f.charge = Math.min(f.mp, f.charge + MP.chargePerSec * dt);
     return;
   }
   // Released (or interrupted, e.g. by being stunned): the skill for the sections charged.
   const lv = chargedSections(f.charge);
-  if (!held && lv >= 1 && f.grounded && f.state !== 'hit-recovery') {
+  if (!held && lv >= 1 && f.grounded && !NO_CAST.has(f.state)) {
     // exactly lv sections — or what's left, if the 95% buffer let a skill through
     f.mp = Math.max(0, f.mp - lv * MP.section);
     if (inp.x) f.facing = Math.sign(inp.x); // holding a direction picks the side

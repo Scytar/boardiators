@@ -13,7 +13,7 @@
 import { MAP, PHYS, MP, TIME_SCALE, ATTACKS, attackBox, chariotX } from './sim.js';
 import { paintColosseum } from './colosseum.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
-import { loadSprites, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
+import { loadSprites, loadChariot, CHARIOT, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
 
 export class Camera {
   constructor(mode = 'fit') {
@@ -76,6 +76,8 @@ export function createRenderer(canvas) {
   let viewH = 0;
   let sprites = null;
   loadSprites().then((s) => (sprites = s));
+  let chariotImg = null;
+  loadChariot().then((i) => (chariotImg = i));
 
   function resize() {
     const dpr = Math.min(2, devicePixelRatio || 1);
@@ -490,7 +492,63 @@ export function createRenderer(canvas) {
    * The golden chariot: a ghostly horse of light pulling a chariot, translucent
    * and glowing, leaving sparks and afterimages. Drawn facing right, mirrored for left.
    */
+  /** The sprite chariot: translucent gold, a shine, and delayed ghost copies trailing behind. */
+  function drawChariotSprite(c, time) {
+    const W = 250; // drawn width of a frame (the car and horse fill most of it)
+    const H = (W * CHARIOT.h) / CHARIOT.w;
+    const fade = Math.min(1, c.age / 0.15);
+    const frameAt = (age) => Math.floor(age * CHARIOT.fps) % CHARIOT.frames;
+    const put = (age, alpha, lift = 0, blend = 'source-over') => {
+      if (age < 0) return;
+      const x = c.x0 + c.dir * PHYS.chariotSpeed * age;
+      g.save();
+      g.globalCompositeOperation = blend;
+      g.globalAlpha = alpha * fade;
+      g.translate(x, c.y + 16 - lift);
+      g.scale(c.dir, 1);
+      g.imageSmoothingEnabled = true;
+      g.drawImage(chariotImg, frameAt(age) * CHARIOT.w, 0, CHARIOT.w, CHARIOT.h, -W / 2, -H, W, H);
+      g.restore();
+    };
+    g.save();
+    // ghosts: older copies of itself, each a little later in time (so further back and in an older pose)
+    for (const [delay, a] of [[0.2, 0.1], [0.15, 0.16], [0.1, 0.24], [0.05, 0.34]]) {
+      put(c.age - delay, a, 0, 'lighter');
+    }
+    // the body: see-through, with a golden halo
+    g.shadowColor = 'rgba(255,205,70,0.95)';
+    g.shadowBlur = 26;
+    put(c.age, 0.72);
+    g.shadowBlur = 0;
+    // the shine: the same frame added on top, pulsing, plus a sweeping highlight
+    put(c.age, 0.28 + 0.2 * Math.sin(time / 70), 0, 'lighter');
+    const x = chariotX(c);
+    const sweep = ((time / 450) % 1) * 1.4 - 0.2; // 0..1 across the body, then a pause
+    g.globalCompositeOperation = 'lighter';
+    const gl = g.createLinearGradient(x - c.dir * (W / 2) + c.dir * W * sweep - 24, 0, x - c.dir * (W / 2) + c.dir * W * sweep + 24, 0);
+    gl.addColorStop(0, 'rgba(255,250,210,0)');
+    gl.addColorStop(0.5, 'rgba(255,250,210,0.35)');
+    gl.addColorStop(1, 'rgba(255,250,210,0)');
+    g.globalAlpha = fade * 0.6;
+    g.fillStyle = gl;
+    g.fillRect(x - W / 2, c.y - H, W, H);
+    // sparkles around it
+    g.globalAlpha = fade;
+    for (let i = 0; i < 9; i++) {
+      const ph = (time / 600 + i * 0.37) % 1;
+      const sx = x - c.dir * (W * 0.45 - ((i * 53) % W)) - c.dir * ph * 40;
+      const sy = c.y - 10 - ((i * 41) % (H - 10));
+      const r = 2 + 4 * Math.sin(ph * Math.PI);
+      g.fillStyle = `rgba(255,240,170,${0.9 * Math.sin(ph * Math.PI)})`;
+      g.beginPath();
+      for (let k = 0; k < 8; k++) g.lineTo(sx + Math.cos((k * Math.PI) / 4) * (k % 2 ? r * 0.3 : r), sy + Math.sin((k * Math.PI) / 4) * (k % 2 ? r * 0.3 : r));
+      g.fill();
+    }
+    g.restore();
+  }
+
   function drawChariot(c, time) {
+    if (chariotImg) return drawChariotSprite(c, time);
     const x = chariotX(c);
     const fadeIn = Math.min(1, c.age / 0.15);
     const run = c.age * PHYS.chariotSpeed; // px travelled: drives the gallop and the wheel

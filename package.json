@@ -1,6 +1,6 @@
 {
   "name": "boardiators",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "private": true,
   "type": "module",
   "description": "Boardiators — P2P multiplayer 2D arena platformer brawler for the browser",

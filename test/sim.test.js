@@ -556,33 +556,54 @@ test('MP: dashing (and jumping) while charging keeps the charge building', () =>
   assert.notEqual(f.state, 'special');
 });
 
-test('attack key: a tap swings on release; holding to charge never swings (so the spin is its only damage)', () => {
+test('attack key: every press swings at once (if it can) and starts charging at once, in any state', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
-  // tap: down for a few frames, swing as it comes up
+  // the press swings straight away, as without MP — and the charge starts with it
   const a = Object.assign(at(400), { mp: 100 });
   run(a, I({ attack: true, attackHeld: true }));
-  run(a, I({ attackHeld: true }), 4);
-  assert.notEqual(a.state, 'attacking', 'not while the key is still down');
-  run(a, I());
   assert.equal(a.state, 'attacking');
-  // bots press and release in the same frame: swing at once
-  const b = at(400);
-  run(b, I({ attack: true }));
-  assert.equal(b.state, 'attacking');
-  // hold to charge a section, release: the spin only — never a thrust
+  run(a, I({ attackHeld: true }));
+  assert.equal(a.charging, true, 'no delay');
+  assert.ok(a.charge > 0);
+  // keeps charging through the swing, a taunt, a dash...
+  run(a, I({ attackHeld: true }), secs(PHYS.attackTime));
+  run(a, I({ attackHeld: true, taunt: true }));
+  assert.equal(a.state, 'taunting');
+  run(a, I({ attackHeld: true }), 10);
+  assert.equal(a.charging, true);
+  // ...and a release on the ground casts the skill for what was charged (here 1 section)
+  const b = Object.assign(at(400), { mp: 100 });
+  run(b, I({ attack: true, attackHeld: true }));
+  run(b, I({ attackHeld: true }), realFrames(0.62));
+  assert.equal(chargedSections(b.charge), 1);
+  run(b, I());
+  assert.equal(b.state, 'special');
+  // pressing attack while the spin runs charges again, but releasing mid-skill fizzles (free)
+  run(b, I({ attack: true, attackHeld: true }));
+  run(b, I({ attackHeld: true }), secs(0.1));
+  assert.equal(b.charging, true);
+  const mp = b.mp;
+  run(b, I());
+  assert.equal(b.charging, false);
+  assert.ok(b.mp >= mp);
+  // a tap doesn't charge enough for anything: just the swing
   const c = Object.assign(at(400), { mp: 100 });
-  const states = new Set();
-  run(c, (i) => (states.add(c.state), I({ attack: i === 0, attackHeld: true })), realFrames(MP.chargeDelay + 0.7));
+  run(c, I({ attack: true, attackHeld: true }));
+  run(c, I({ attackHeld: true }), 5);
   run(c, I());
-  states.add(c.state);
-  run(c, () => (states.add(c.state), I()), secs(PHYS.specialTime + 0.2));
-  assert.ok(states.has('special'));
-  assert.ok(!states.has('attacking'), [...states].join());
-  // holding with no MP to charge: it swings when let go
-  const d = Object.assign(at(400), { mp: 0, mpTick: -100 });
-  run(d, I({ attack: true, attackHeld: true }));
-  run(d, I({ attackHeld: true }), realFrames(0.5));
-  assert.equal(d.charging, false);
-  run(d, I());
-  assert.equal(d.state, 'attacking');
+  assert.equal(c.state, 'attacking');
+  assert.equal(c.mp, 100);
+});
+
+test('projectiles ignore the time freeze: a frozen caster\'s chariot keeps moving and still tramples', () => {
+  const f = Object.assign(at(300), { id: 'f', chariot: { id: 1, x0: 200, y: WORLD.floorY, dir: 1, age: 0 } });
+  const foe = Object.assign(at(500), { id: 'foe' });
+  timeFreeze(f.x, f.y, f);
+  assert.ok(f.freeze > 0);
+  const x0 = chariotX(f.chariot);
+  run(f, I(), Math.round(0.5 / SIM_DT));
+  assert.ok(f.freeze > 0 && Math.abs(chariotX(f.chariot) - x0 - 250) < 8, 'moved 250 px while frozen');
+  foe.freeze = 1; // a frozen victim is trampled too
+  run(f, I(), Math.round(0.3 / SIM_DT));
+  assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], new Set())[0]?.kind, 'chariot');
 });

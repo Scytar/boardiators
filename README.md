@@ -65,8 +65,8 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
 
   You can't turn around mid-swing. An attack pressed during another swing fires right after it. Timings and hitboxes are `ATTACKS` / `PHYS` in `src/arena/sim.js`.
 - **MP and the specials:** a dark blue **MP bar** under the arena, visible only to you. It starts at 10% and refills 2% per second, added in steps every 0.5 s. It is split into 3 sections.
-  - **Hold Attack** to charge (it starts after 0.2 s). A quick **tap** swings when you let go of the key, and a hold that charges never swings, so a skill only deals its own damage. With no MP, a long press swings on release too. Charging: the bar fills light blue from its left end, one section every 0.6 s, up to the MP you have. Walking, jumping and dashing don't interrupt it. You move at full speed while charging, and only you can tell you're charging: you get a blue glow at your feet, and other players see nothing.
-  - **Release** on the ground (not stunned): the number of sections charged picks the skill, and it costs **exactly** that many sections, never more. Releasing in the air, or with less than one section, costs nothing. Holding left or right as you release picks the side the skill goes.
+  - **Every press of Attack charges**, from the press and in any state. The press also swings at once whenever the fighter can, exactly as without MP; holding on afterwards keeps charging. Being hit stops it (let go to charge again). The bar fills light blue from its left end, one section every 0.6 s, up to the MP you have. Walking, jumping, dashing, swinging or taunting don't interrupt it. You move at full speed while charging, and only you can tell you're charging: you get a blue glow at your feet, and other players see nothing.
+  - **Release** on the ground, not stunned or knocked down and not in the middle of another skill (otherwise the charge fizzles for free): the number of sections charged picks the skill, and it costs **exactly** that many sections, never more. Releasing in the air, or with less than one section, costs nothing. Holding left or right as you release picks the side the skill goes.
   - **Channel buffer:** a section counts once it's **95%** charged (`MP.buffer`). So 32 MP is enough for the 1-section skill, and 99 MP for the full bar; the cast then takes what you have.
   - **1 section — the spin:** you stand still and spin your sword twice across both sides, for 1 damage. You can't be hit during the spin.
   - **2 sections — the sweep strike:**
@@ -128,7 +128,7 @@ Fighters are drawn from `assets/sprites/gladiator.png`. The sheet has one row pe
 | 15 | stuck: sword in the ground, pulling it out | 4 |
 | 16 | knocked-down: falling back, lying (held), pushing up, on one knee | 5 |
 
-The summoning pose reuses the taunt's raised-sword frames (row 7). The chariot itself is drawn with canvas paths, not from the sheet (`drawChariot` in `src/arena/render.js`).
+The summoning pose reuses the taunt's raised-sword frames (row 7). The golden chariot has its own sheet, `assets/sprites/chariot.png` (8 gallop frames, 204×126 each, already gold-toned from the reference art). `drawChariot` in `src/arena/render.js` makes it ethereal: it's translucent with a golden halo, a pulsing additive shine with a sweeping highlight, sparkles, and four delayed ghost copies (each a little later in time, so further back and in an older gallop pose). If the sheet can't load, a drawn version is used. Projectiles ignore the time freeze.
 
 Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 

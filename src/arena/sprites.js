@@ -90,6 +90,18 @@ const load = (src) =>
     img.src = src;
   });
 
+// The golden chariot: 8 gallop frames in a row (assets/sprites/chariot.png), already
+// gold-toned from the reference art. Facing right, wheels on the bottom edge.
+export const CHARIOT = { frames: 8, w: 204, h: 126, fps: 14 };
+export async function loadChariot(src = './assets/sprites/chariot.png') {
+  try {
+    return await load(`${src}?v=${VERSION}`);
+  } catch (err) {
+    console.warn('[sprites] no chariot sheet, using the drawn one', err);
+    return null;
+  }
+}
+
 /** Loads the sheet; resolves to { frameFor(color) → canvas } or null if it can't load. */
 export async function loadSprites(base = './assets/sprites/gladiator') {
   try {
