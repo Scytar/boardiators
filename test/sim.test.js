@@ -18,7 +18,7 @@ const secs = (s) => Math.round(s / (SIM_DT * TIME_SCALE)); // game seconds → f
 const at = (x, y = WORLD.floorY) => Object.assign(spawnFighter('a', 0), { x, y });
 
 test('the states exist (8 basic, attacks, specials, fallen)', () => {
-  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down', 'summoning'].sort());
+  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down', 'summoning', 'attacking-2', 'attacking-3'].sort());
 });
 
 test('idle ⇄ walking, facing follows the input', () => {
@@ -193,7 +193,7 @@ test('findHits: one hit per swing per victim, not through invulnerability', () =
   run(a, I(), secs(0.1));
   const seen = new Set();
   const all = [{ id: 'a', f: a }, { id: 'b', f: b }, { id: 'c', f: c }];
-  assert.deepEqual(findHits(all, seen), [{ by: 'a', victim: 'b', dir: 1, dmg: 1 }]);
+  assert.deepEqual(findHits(all, seen), [{ by: 'a', victim: 'b', dir: 1, ratio: 100, kind: 'chain' }]);
   assert.deepEqual(findHits(all, seen), [], 'same swing does not hit twice');
   run(a, I(), secs(1));
   run(a, I({ attack: true }));
@@ -280,7 +280,7 @@ test('MP: no skill in the air; the spin deals 1', () => {
   run(f, I());
   assert.equal(f.state, 'special');
   run(f, I(), secs(0.1));
-  assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], new Set())[0].dmg, 1);
+  assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], new Set())[0].ratio, 100);
   // charged, then jumped: releasing in the air does nothing and costs nothing
   const g = Object.assign(at(400), { mp: 100 });
   run(g, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.2));
@@ -408,7 +408,7 @@ test('sweep strike: release 2 sections (holding a direction picks the side) → 
   const sweep = findHits([{ id: 'f', f }, { id: 'foe', f: foe }], new Set());
   assert.equal(sweep.length, 1);
   assert.equal(sweep[0].kind, 'sweep');
-  assert.equal(sweep[0].dmg, 0);
+  assert.equal(sweep[0].ratio, 0);
   knockDown(foe, sweep[0].dir);
   assert.equal(foe.state, 'knocked-down');
   assert.equal(foe.invuln, 0, 'no mercy: the plunge has to land');
@@ -437,7 +437,7 @@ test('sweep strike: release 2 sections (holding a direction picks the side) → 
   assert.equal(f.state, 'stuck');
   assert.ok(pinHit, 'the plunge hit the foe');
   assert.equal(pinHit.kind, 'pin');
-  assert.equal(pinHit.dmg, 2);
+  assert.equal(pinHit.ratio, 200);
   pin(foe, pinHit.dir);
   assert.equal(foe.state, 'knocked-down');
   assert.ok(foe.invuln > 0);
@@ -515,7 +515,7 @@ test('golden chariot: ethereal, 500 real px/s straight across, through walls; tr
   const foe = Object.assign(at(chariotX(f.chariot) + 40), { id: 'foe' });
   const seen = new Set();
   const hits = findHits([{ id: 'f', f }, { id: 'foe', f: foe }], seen);
-  assert.deepEqual(hits.map((h) => [h.victim, h.dmg, h.kind, h.dir]), [['foe', 3, 'chariot', 1]]);
+  assert.deepEqual(hits.map((h) => [h.victim, h.ratio, h.kind, h.dir]), [['foe', 300, 'chariot', 1]]);
   assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], seen).length, 0, 'once per chariot');
   // it keeps going through the arena wall, then it's gone
   run(f, I(), realFrames(3));
@@ -606,4 +606,53 @@ test('projectiles ignore the time freeze: a frozen caster\'s chariot keeps movin
   foe.freeze = 1; // a frozen victim is trampled too
   run(f, I(), Math.round(0.3 / SIM_DT));
   assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], new Set())[0]?.kind, 'chariot');
+});
+
+test('3-hit combo: presses chain through the buffer; hits 1–2 flinch, the finisher launches', () => {
+  const a = Object.assign(at(400), { id: 'a', facing: 1 });
+  const v = Object.assign(at(400 + PHYS.width + 30), { id: 'v' });
+  const all = [{ id: 'a', f: a }, { id: 'v', f: v }];
+  const seen = new Set();
+  const states = [];
+  const hits = [];
+  const frame = (inp) => {
+    run(a, inp);
+    stepFighter(v, I());
+    states.push(a.state);
+    for (const h of findHits(all, seen)) {
+      hits.push(h.kind ?? 'full');
+      applyHit(v, h.dir, h.kind === 'chain');
+    }
+  };
+  frame(I({ attack: true }));
+  // press again early in the swing: buffered, it chains once the sweep's hit window ends
+  for (let i = 0; i < secs(0.05); i++) frame(I());
+  frame(I({ attack: true }));
+  for (let i = 0; i < secs(0.9); i++) frame(I());
+  assert.deepEqual([...new Set(states)], ['attacking', 'attacking-2', 'idle'], 'only two presses: two swings');
+  // a third press for the finisher, with the anticipation before it hits
+  const b = Object.assign(at(400), { id: 'b', facing: 1 });
+  const w = Object.assign(at(400 + PHYS.width + 30), { id: 'w' });
+  const all2 = [{ id: 'b', f: b }, { id: 'w', f: w }];
+  const seen2 = new Set();
+  const kinds = [];
+  let launched = false;
+  const tick = (inp) => {
+    run(b, inp);
+    stepFighter(w, I());
+    for (const h of findHits(all2, seen2)) {
+      kinds.push([h.kind ?? 'full', b.state]);
+      applyHit(w, h.dir, h.kind === 'chain');
+      if (h.kind === 'chain') assert.equal(w.grounded, true, 'a flinch does not launch');
+      if (h.kind === 'chain') assert.equal(w.invuln, 0, 'and gives no mercy');
+      if (!h.kind) launched = !w.grounded && w.invuln > 0;
+    }
+  };
+  tick(I({ attack: true }));
+  for (let i = 0; i < secs(0.1); i++) tick(I({ attack: true })); // mashing (buffer)
+  for (let i = 0; i < secs(1.2); i++) tick(I({ attack: true }));
+  assert.deepEqual(kinds.map((k) => k[0]), ['chain', 'chain', 'full'], JSON.stringify(kinds));
+  assert.deepEqual(kinds.map((k) => k[1]), ['attacking', 'attacking-2', 'attacking-3']);
+  assert.equal(launched, true, 'the finisher launches, with mercy');
+  assert.ok(PHYS.attack3Active[0] > 0.1, 'with an anticipation before it');
 });

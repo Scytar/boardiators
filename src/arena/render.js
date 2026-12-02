@@ -5,39 +5,60 @@
 //   const r = createRenderer(canvas);
 //   r.draw({ fighters: [{ f, player, me }], time })
 //
-// Each browser has its own Camera — its own point of view. Today the room fits
-// on screen, so the camera just frames the whole world ('fit'). When maps get
-// bigger, switch it to 'follow' and it will track your fighter (clamped to the
-// world's edges) — nothing else needs to change.
+// Each browser has its own Camera — its own point of view. A map says which
+// kind it needs (maps.js `camera`): 'fit' frames the whole world on screen;
+// 'follow' (the big maps) glides after your fighter, eased and clamped to the
+// world's edges, with zoom / smoothing / look-ahead tunable in debug mode
+// (CAMERA in sim.js).
 
-import { MAP, PHYS, MP, TIME_SCALE, ATTACKS, attackBox, chariotX } from './sim.js';
+import { heartsOf } from './stats.js';
+import { MAP, PHYS, MP, CAMERA, TIME_SCALE, ATTACKS, attackBox, chariotX, groundAt, platformY } from './sim.js';
 import { paintColosseum } from './colosseum.js';
+import { paintRuins, drawRuinsLight, drawRuinsFront } from './ruins.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
 import { loadSprites, loadChariot, CHARIOT, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
 
+const REF_W = 1280; // the classic view: what a 1280×720 map shows at zoom 1
+const REF_H = 720;
+
 export class Camera {
-  constructor(mode = 'fit') {
-    this.mode = mode; // 'fit' | 'follow'
-    this.cx = MAP.width / 2; // world point at the centre of the view
-    this.cy = MAP.height / 2;
+  constructor() {
+    this.mapId = null;
+    this.cx = 0; // world point at the centre of the view
+    this.cy = 0;
     this.zoom = 1; // screen px per world px
-    this.followZoom = 1.4;
+    this.last = null; // time of the previous frame (ms)
+    this.focus = null; // last fighter point we followed (kept while there's nobody to follow)
   }
-  /** Call every frame with the canvas size (CSS px) and the fighter to follow. */
-  update(viewW, viewH, target) {
-    if (this.mode === 'follow' && target) {
-      this.zoom = Math.max(this.followZoom * Math.min(viewW / MAP.width, viewH / MAP.height), Math.max(viewW / MAP.width, viewH / MAP.height));
-      const halfW = viewW / this.zoom / 2;
-      const halfH = viewH / this.zoom / 2;
-      const tx = Math.min(MAP.width - halfW, Math.max(halfW, target.x));
-      const ty = Math.min(MAP.height - halfH, Math.max(halfH, target.y - PHYS.height));
-      this.cx += (tx - this.cx) * 0.15; // ease, so it doesn't jerk
-      this.cy += (ty - this.cy) * 0.15;
-    } else {
+  /** Call every frame with the canvas size (CSS px), the fighter to follow and the clock (ms). */
+  update(viewW, viewH, target, time = 0) {
+    const dt = this.last === null ? 0 : Math.min(0.1, Math.max(0, (time - this.last) / 1000));
+    this.last = time;
+    const fresh = this.mapId !== MAP.id; // a new map: snap, don't glide across the world
+    if (fresh) this.mapId = MAP.id;
+    if (MAP.camera !== 'follow') {
       this.zoom = Math.min(viewW / MAP.width, viewH / MAP.height);
       this.cx = MAP.width / 2;
       this.cy = MAP.height / 2;
+      this.focus = null;
+      return;
     }
+    if (target) {
+      // look a little ahead of where you're going (smoothed with everything else)
+      this.focus = { x: target.x + (target.vx ?? 0) * CAMERA.lookAhead, y: target.y - PHYS.height };
+    }
+    const base = Math.min(viewW / REF_W, viewH / REF_H); // the classic view, fitted to the screen
+    const wantZoom = Math.max(CAMERA.zoom * base, viewW / MAP.width); // never show beyond the world's sides
+    const snap = fresh || dt === 0;
+    const k = (rate) => (snap ? 1 : 1 - Math.exp(-rate * dt)); // frame-rate independent easing
+    this.zoom += (wantZoom - this.zoom) * k(CAMERA.smoothing);
+    const halfW = viewW / this.zoom / 2;
+    const halfH = viewH / this.zoom / 2;
+    const f = this.focus ?? { x: MAP.width / 2, y: MAP.height / 2 };
+    const tx = halfW * 2 >= MAP.width ? MAP.width / 2 : Math.min(MAP.width - halfW, Math.max(halfW, f.x));
+    const ty = halfH * 2 >= MAP.height ? MAP.height / 2 : Math.min(MAP.height - halfH, Math.max(halfH, f.y));
+    this.cx += (tx - this.cx) * k(CAMERA.smoothing);
+    this.cy += (ty - this.cy) * k(CAMERA.smoothing * 0.7); // the height is a little lazier, so jumps don't bob the view
   }
   /** Apply world → screen transform to a 2D context. */
   apply(g, viewW, viewH) {
@@ -55,7 +76,9 @@ export const STATE_LABEL = {
   jumping: 'JUMPING',
   'jump-dashing': 'JUMP-DASHING',
   'hit-recovery': 'HIT-RECOVERY',
-  attacking: 'ATTACKING',
+  attacking: 'ATTACK 1',
+  'attacking-2': 'ATTACK 2',
+  'attacking-3': 'FINISHER',
   'jump-attacking': 'JUMP-ATTACK',
   'dash-attacking': 'DASH-ATTACK',
   special: 'SPECIAL',
@@ -71,7 +94,7 @@ export const STATE_LABEL = {
 
 export function createRenderer(canvas) {
   const g = canvas.getContext('2d');
-  const camera = new Camera('fit');
+  const camera = new Camera();
   let viewW = 0;
   let viewH = 0;
   let sprites = null;
@@ -95,7 +118,7 @@ export function createRenderer(canvas) {
 
   // The static part of each map is painted once into an offscreen canvas.
   const worldCache = new Map();
-  const PAINTERS = { colosseum: paintColosseum, 'holy-mountains': paintMountains };
+  const PAINTERS = { colosseum: paintColosseum, 'ruined-colosseum': paintRuins, 'holy-mountains': paintMountains };
   function drawWorld(time) {
     let img = worldCache.get(MAP.id);
     if (!img) worldCache.set(MAP.id, (img = (PAINTERS[MAP.id] ?? paintColosseum)(2)));
@@ -103,10 +126,13 @@ export function createRenderer(canvas) {
     if (MAP.id === 'colosseum') {
       drawTorch(MAP.left + 4, 380, time, 1);
       drawTorch(MAP.right - 4, 380, time, -1);
+    } else if (MAP.id === 'ruined-colosseum') {
+      drawRuinsLight(g, time, drawTorch);
     }
   }
   function drawWorldFront(time) {
     if (MAP.id === 'holy-mountains') drawMountainMist(g, time);
+    if (MAP.id === 'ruined-colosseum') drawRuinsFront(g, time);
   }
 
   /** A wall torch on a pillar's inner face, flickering. side: 1 = flame to the right of the wall. */
@@ -231,7 +257,7 @@ export function createRenderer(canvas) {
     if (f.state === 'fallen') {
       if (me) {
         const left = Math.max(1, Math.ceil(PHYS.respawnTime - f.t / TIME_SCALE)); // f.t is game time
-        text(`Fell into the abyss — back in ${left}…`, MAP.width / 2, MAP.height / 2, 30, '#fff');
+        text(`Fell into the abyss — back in ${left}…`, camera.cx, camera.cy, 30, '#fff');
       }
       return;
     }
@@ -341,6 +367,10 @@ export function createRenderer(canvas) {
   const SLASHES = {
     'jump-attacking': { from: -110, to: 75, r: 78, fwd: 8, up: 0.55 }, // top → bottom
     'dash-attacking': { from: 40, to: -120, r: 100, fwd: 22, up: 0.75 }, // bottom → top, huge
+    // the combo: two flat horizontal sweeps (ry = the arc's squashed height) and a top → bottom finisher
+    attacking: { from: 160, to: -10, r: 92, ry: 16, fwd: 6, up: 0.52 }, // behind → front, along the near side
+    'attacking-2': { from: -5, to: -165, r: 92, ry: 16, fwd: 6, up: 0.52 }, // front → behind, along the far side
+    'attacking-3': { from: -115, to: 80, r: 96, fwd: 10, up: 0.62 }, // top → bottom
   };
   function drawSlash(f, color) {
     const sl = SLASHES[f.state];
@@ -358,7 +388,7 @@ export function createRenderer(canvas) {
     const n = 36;
     for (let i = 0; i <= n; i++) {
       const a = ((start + ((end - start) * i) / n) * Math.PI) / 180;
-      pts.push([cx + f.facing * Math.cos(a) * sl.r, cy + Math.sin(a) * sl.r]);
+      pts.push([cx + f.facing * Math.cos(a) * sl.r, cy + Math.sin(a) * (sl.ry ?? sl.r)]);
     }
     g.save();
     g.lineCap = 'butt';
@@ -714,15 +744,180 @@ export function createRenderer(canvas) {
     text(STATE_LABEL[f.state] ?? f.state, f.x, y + h / 2 + 8, 13);
   }
 
+  // ---- Death: the body is launched by the killing blow, tumbles (the knocked-down frames), lands in
+  // a puff of dust, lies there, then goes grey and dissolves into wisps in the player's colour.
+  // Purely visual: the sim has already forgotten this fighter.
+  const corpses = [];
+  const DEATH = { lie: 1.3, fade: 1.1, launchX: 230, launchY: 330, gravity: 2600 };
+  let corpseClock = 0;
+
+  /** The surface a falling point lands on: the highest one at or below `fromY` (floor or a ledge). */
+  function surfaceBelow(x, fromY) {
+    let best = null;
+    const gr = groundAt(x);
+    if (gr && gr.y >= fromY - 1) best = gr.y;
+    for (let i = 0; i < MAP.platforms.length; i++) {
+      const py = platformY(i, x);
+      if (py !== null && py >= fromY - 1 && (best === null || py < best)) best = py;
+    }
+    return best;
+  }
+
+  function spawnCorpse({ x, y, facing, color, dir = 0, grounded = true }) {
+    const launch = dir || -facing; // flung away from the blow (from behind if we don't know)
+    corpses.push({
+      x, y, px: y, vx: launch * DEATH.launchX, vy: -DEATH.launchY * (grounded ? 1 : 0.5), facing, color, dir: launch,
+      born: performance.now(), landedAt: null, rot: 0, dust: [], wisps: [], flash: 1, wispsMade: false,
+    });
+  }
+
+  function drawCorpses(time) {
+    const dt = corpseClock ? Math.min(0.05, (time - corpseClock) / 1000) : 0;
+    corpseClock = time;
+    for (let i = corpses.length - 1; i >= 0; i--) {
+      const c = corpses[i];
+      const age = (time - c.born) / 1000;
+      // physics: a short ballistic arc, one small bounce, then a skid
+      if (c.landedAt === null) {
+        c.vy += DEATH.gravity * dt;
+        const prevY = c.y;
+        c.x = Math.min(MAP.right, Math.max(MAP.left, c.x + c.vx * dt));
+        c.y += c.vy * dt;
+        const floor = c.vy > 0 ? surfaceBelow(c.x, prevY) : null;
+        if (floor !== null && c.y >= floor) {
+          c.y = floor;
+          if (!c.bounced && c.vy > 240) {
+            c.bounced = true;
+            c.vy *= -0.28;
+            c.vx *= 0.6;
+          } else {
+            c.landedAt = time;
+          }
+          for (let k = 0; k < 9; k++) c.dust.push({ x: c.x + (Math.random() - 0.5) * 50, y: c.y - 2, vx: (Math.random() - 0.5) * 120, vy: -20 - Math.random() * 60, r: 5 + Math.random() * 7, life: 0.5 + Math.random() * 0.3, age: 0 });
+        }
+        c.rot = -c.dir * Math.min(age * 5, 1.1) * (c.vy < 0 ? 0.6 : 1);
+      } else {
+        c.vx *= 0.9;
+        c.x = Math.min(MAP.right, Math.max(MAP.left, c.x + c.vx * dt));
+        c.rot *= 0.55;
+      }
+      const lied = c.landedAt === null ? -1 : (time - c.landedAt) / 1000;
+      const fade = Math.max(0, (lied - DEATH.lie) / DEATH.fade); // 0 → 1 while it dissolves
+      if (fade > 0 && !c.wispsMade) {
+        c.wispsMade = true;
+        for (let k = 0; k < 18; k++) c.wisps.push({ x: c.x + (Math.random() - 0.5) * 70, y: c.y - 8 - Math.random() * 18, vx: (Math.random() - 0.5) * 30, vy: -40 - Math.random() * 80, r: 2 + Math.random() * 3, life: 1 + Math.random() * 0.9, age: 0 });
+      }
+      if (fade >= 1 && !c.wisps.length && !c.dust.length) {
+        corpses.splice(i, 1);
+        continue;
+      }
+      // shadow
+      if (fade < 1) {
+        g.fillStyle = `rgba(0,0,0,${0.25 * (1 - fade)})`;
+        g.beginPath();
+        g.ellipse(c.x, c.y + 2, PHYS.width * 0.7, 6, 0, 0, Math.PI * 2);
+        g.fill();
+        const frame = c.landedAt === null ? (age < 0.18 ? 0 : 1) : lied < 0.12 ? 1 : 2;
+        if (sprites) {
+          const sheet = sprites.sheetFor(c.color);
+          g.save();
+          g.imageSmoothingEnabled = false;
+          g.globalAlpha = 1 - fade;
+          g.translate(Math.round(c.x), Math.round(c.y));
+          g.rotate(c.rot);
+          g.scale(c.facing < 0 ? -SCALE : SCALE, SCALE);
+          g.filter = `grayscale(${Math.min(1, 0.35 + fade)}) brightness(${1 - 0.25 * (1 - fade)})`;
+          g.drawImage(sheet, frame * FRAME_W, 16 * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H);
+          g.restore();
+        } else {
+          g.fillStyle = `rgba(120,120,120,${1 - fade})`;
+          g.fillRect(c.x - 36, c.y - 24, 72, 24);
+        }
+        if (c.flash > 0) { // a flash of the fighter's colour at the moment of death
+          const t = Math.min(1, age / 0.3);
+          g.save();
+          g.globalCompositeOperation = 'lighter';
+          g.globalAlpha = (1 - t) * 0.7;
+          g.strokeStyle = c.color;
+          g.lineWidth = 6 * (1 - t) + 1;
+          g.beginPath();
+          g.arc(c.x, c.y - PHYS.height * 0.5, 18 + t * 70, 0, Math.PI * 2);
+          g.stroke();
+          g.restore();
+          if (t >= 1) c.flash = 0;
+        }
+      }
+      // dust and wisps
+      for (const list of [c.dust, c.wisps]) {
+        for (let k = list.length - 1; k >= 0; k--) {
+          const p = list[k];
+          p.age += dt;
+          if (p.age >= p.life) {
+            list.splice(k, 1);
+            continue;
+          }
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          const a = 1 - p.age / p.life;
+          if (list === c.dust) {
+            p.vy *= 0.97;
+            g.fillStyle = `rgba(210,185,140,${0.4 * a})`;
+            g.beginPath();
+            g.arc(p.x, p.y, p.r * (1 + (1 - a)), 0, Math.PI * 2);
+            g.fill();
+          } else {
+            p.vx += Math.sin(p.age * 6 + p.x) * 20 * dt;
+            g.save();
+            g.globalCompositeOperation = 'lighter';
+            g.fillStyle = c.color;
+            g.globalAlpha = 0.85 * a;
+            g.beginPath();
+            g.arc(p.x, p.y, p.r * (0.5 + a), 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = '#fff';
+            g.globalAlpha = 0.5 * a;
+            g.beginPath();
+            g.arc(p.x, p.y, p.r * 0.4, 0, Math.PI * 2);
+            g.fill();
+            g.restore();
+          }
+        }
+      }
+    }
+  }
+
+  // Floating damage numbers: { id, text, crit, born, x, y } (the last place the fighter was seen)
+  const popups = [];
+  const lastSeen = new Map(); // fighter id → [x, y above the head], so a popup can still appear over someone who just died
+  function drawPopups(order, time) {
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const p = popups[i];
+      const age = (time - p.born) / 1000;
+      const life = p.crit ? 1.5 : 1.1;
+      if (age > life) {
+        popups.splice(i, 1);
+        continue;
+      }
+      const fd = order.find((o) => o.player.id === p.id);
+      if (fd) [p.x, p.y] = [fd.f.x, fd.f.y - PHYS.height - 34];
+      const rise = 38 * (1 - (1 - age / life) ** 2);
+      g.globalAlpha = Math.min(1, (life - age) * 3);
+      const pop = 1 + 0.45 * Math.max(0, 1 - age * 7); // a quick pop when it appears
+      text(p.text, p.x + (p.crit ? 0 : 14), p.y - rise, (p.crit ? 36 : 20) * pop, p.crit ? '#ffd24a' : '#ff6b6b', 800);
+      g.globalAlpha = 1;
+    }
+  }
+
   // Name, health pips, chat balloon and the "you" marker
   function drawOverhead({ f, player, me, say }, y) {
     text(player.name, f.x, y - 30, 16, player.color);
-    const n = player.maxHp;
+    const n = heartsOf(player.maxHp); // one pip per heart (10 HP); a part of a heart still shows
+    const filled = heartsOf(player.hp);
     const pip = 9;
     const gap = 3;
     const total = n * pip + (n - 1) * gap;
     for (let i = 0; i < n; i++) {
-      g.fillStyle = i < player.hp ? '#e5484d' : 'rgba(255,255,255,0.2)';
+      g.fillStyle = i < filled ? '#e5484d' : 'rgba(255,255,255,0.2)';
       g.fillRect(f.x - total / 2 + i * (pip + gap), y - 16, pip, pip);
     }
     if (say) drawBalloon(say, f.x, y - (me ? 60 : 44));
@@ -738,6 +933,20 @@ export function createRenderer(canvas) {
 
   return {
     camera,
+    /** A fighter was eliminated: play the death over the spot (`dir`: the way the last blow pushed, -1/1). */
+    death(c) {
+      spawnCorpse(c);
+    },
+    /** Clears the corpses (a new match). */
+    clearCorpses() {
+      corpses.length = 0;
+    },
+    /** A floating number over a fighter (damage taken; `crit` for a critical hit). */
+    popup(id, amount, crit = false) {
+      const at = lastSeen.get(id);
+      if (at) popups.push({ id, text: crit ? `CRIT ${amount}!` : `-${amount}`, crit, born: performance.now(), x: at[0], y: at[1] });
+      if (popups.length > 30) popups.shift();
+    },
     /** Where the world is drawn on the canvas (CSS px), clipped to the canvas. */
     worldRect() {
       const x0 = Math.max(0, viewW / 2 - camera.cx * camera.zoom);
@@ -748,17 +957,22 @@ export function createRenderer(canvas) {
     },
     draw({ fighters, time = performance.now(), follow = null }) {
       resize();
-      camera.update(viewW, viewH, follow);
+      camera.update(viewW, viewH, follow, time);
       g.save();
       g.fillStyle = '#121016';
       g.fillRect(0, 0, viewW, viewH);
       camera.apply(g, viewW, viewH);
       drawWorld(time);
+      drawCorpses(time); // behind the living
       // Me last, so I'm always on top
       const order = [...fighters].sort((a, b) => Number(a.me) - Number(b.me));
-      for (const fd of order) drawFighter(fd, time);
+      for (const fd of order) {
+        lastSeen.set(fd.player.id, [fd.f.x, fd.f.y - PHYS.height - 34]);
+        drawFighter(fd, time);
+      }
       drawWaves(time);
       for (const fd of order) if (fd.f.chariot) drawChariot(fd.f.chariot, time); // ethereal: over everyone
+      drawPopups(order, time);
       drawWorldFront(time);
       g.restore();
     },

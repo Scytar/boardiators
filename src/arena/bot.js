@@ -40,6 +40,15 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
     mem.chargeT = (mem.chargeT ?? 0) + dt;
     return { ...NO_INPUT, attackHeld: true };
   }
+  // Keep the combo going: press attack again during hits 1 and 2 (once per swing, whatever the
+  // decision timer says), if the target is still in reach.
+  if ((me.state === 'attacking' || me.state === 'attacking-2') && mem.chained !== me.atkId) {
+    const t = nearest(me, others);
+    mem.chained = me.atkId;
+    if (t && Math.abs(t.x - me.x) < PHYS.attackReach + PHYS.width && Math.abs(t.y - me.y) < PHYS.height && rand() < (difficulty === 'hard' ? 0.9 : 0.6)) {
+      return { ...NO_INPUT, attack: true };
+    }
+  }
   if (mem.wait > 0) {
     // Between decisions: keep doing the same, but react to the terrain every frame.
     const out = { ...NO_INPUT };

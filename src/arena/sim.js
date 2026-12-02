@@ -80,6 +80,16 @@ export const PHYS = {
   attackTime: 0.34, // whole swing
   attackActive: [0.07, 0.17], // the window when it can hit
   attackReach: 60,
+  // The basic attack is a 3-hit combo. Hit 1: a horizontal sweep (above). Pressing attack
+  // during a swing (the attack buffer) chains the next one once the sweep's hit window is over.
+  // Hit 2: a horizontal sweep back. Hit 3: a short anticipation, then a sweep from top to bottom.
+  attack2Time: 0.34,
+  attack2Active: [0.06, 0.16],
+  attack3Time: 0.5,
+  attack3Active: [0.14, 0.26], // (the first 0.14 s are the anticipation)
+  comboLunge: 1.3, // the finisher steps this much further than hits 1 and 2
+  flinchRecovery: 0.3, // hits 1 and 2 only flinch the victim (no launch, no mercy), so the combo can follow up
+  flinchPush: 120, // px/s
   attackLunge: 140, // small forward step when swinging on the ground
   jumpAttackTime: 0.38, // jump attack: an overhead swing from top to bottom
   jumpAttackActive: [0.08, 0.21],
@@ -102,12 +112,10 @@ export const PHYS = {
   stuckTime: 0.5 * TIME_SCALE, // pulling the sword out of the ground: 0.5 real seconds, vulnerable
   knockedDownTime: 1.0, // swept: lying on the ground, no control (the last 0.25 s is getting up)
   pinnedAt: 0.45, // pinned by the plunge: lie there from this point of knockedDownTime
-  pinDamage: 2,
   // The golden chariot (3 MP sections): an ethereal projectile — no physics,
   // passes through walls — that rushes across the arena in front of the caster.
   summonTime: 0.25, // the caster's brief "sword up" pose
   chariotSpeed: 500, // REAL px/s (not slowed by the game pace)
-  chariotDamage: 3,
   chariotSize: [220, 110], // hitbox [width, height], centred on it, resting on the caster's feet line
   chariotBehind: 140, // it appears this far behind the caster
   knockback: [560, 460], // [sideways, upwards] px/s
@@ -192,6 +200,25 @@ export function farthestSpot(xs) {
 }
 
 // ------------------------------------------------------- State machine ---
+
+function comboStep(next, lungeK, time, chainAt) {
+  return {
+    enter(f, inp) {
+      if (f.state !== 'attacking' && inp?.x) f.facing = Math.sign(inp.x); // turn between swings
+      f.atkId++;
+      f.atkBuf = 0;
+      if (f.grounded) f.vx = f.facing * PHYS.attackLunge * (f.state === 'attacking-3' ? PHYS.comboLunge : 1);
+    },
+    update(f, inp, dt) {
+      if (f.grounded) f.vx = approach(f.vx, 0, PHYS.groundAccel * 0.25 * dt);
+      else f.vx = approach(f.vx, Math.sign(inp.x) * PHYS.walkSpeed * 0.6, PHYS.airAccel * dt);
+      // facing is locked for the whole swing
+      if (next && f.atkBuf > 0 && f.t >= chainAt() && f.grounded) return next;
+      if (f.t >= time()) return settle(f, inp);
+      return null;
+    },
+  };
+}
 
 const approach = (v, target, step) => (v < target ? Math.min(target, v + step) : Math.max(target, v - step));
 const face = (f, x) => {
@@ -443,20 +470,11 @@ export const STATES = {
     },
   },
 
-  attacking: {
-    enter(f) {
-      f.atkId++;
-      f.atkBuf = 0;
-      if (f.grounded) f.vx = f.facing * PHYS.attackLunge;
-    },
-    update(f, inp, dt) {
-      if (f.grounded) f.vx = approach(f.vx, 0, PHYS.groundAccel * 0.25 * dt);
-      else f.vx = approach(f.vx, Math.sign(inp.x) * PHYS.walkSpeed * 0.6, PHYS.airAccel * dt);
-      // facing is locked for the whole swing
-      if (f.t >= PHYS.attackTime) return settle(f, inp);
-      return null;
-    },
-  },
+  // The basic attack: three chained swings (see PHYS.attack2Time...). A press during one
+  // (buffered) starts the next as soon as its hit window is over; you can turn between swings.
+  attacking: comboStep('attacking-2', 1, () => PHYS.attackTime, () => PHYS.attackActive[1]),
+  'attacking-2': comboStep('attacking-3', 1, () => PHYS.attack2Time, () => PHYS.attack2Active[1]),
+  'attacking-3': comboStep(null, PHYS.comboLunge, () => PHYS.attack3Time, () => 0),
 
   taunting: {
     enter(f) {
@@ -488,7 +506,7 @@ export const STATES = {
     // Entered only through applyHit(). No control until it ends.
     update(f, inp, dt) {
       if (f.grounded) f.vx = approach(f.vx, 0, PHYS.groundAccel * 0.3 * dt);
-      if (f.t >= (f.heavy ? PHYS.heavyHitRecovery : PHYS.hitRecovery)) return settle(f, inp);
+      if (f.t >= (f.heavy ? PHYS.heavyHitRecovery : f.flinch ? PHYS.flinchRecovery : PHYS.hitRecovery)) return settle(f, inp);
       return null;
     },
   },
@@ -545,7 +563,25 @@ export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
  * centre is within `near` px of the caster's body centre (the caster too) is
  * frozen for `nearTime` real seconds; within `far` px, for `farTime`.
  */
+/**
+ * Each move's attack_ratio: the % of the damage it does (see arena/stats.js:
+ * damage = ratio × attack × 1/(100 + defense)). Keyed by the attacker's state;
+ * `pin` is the sweep strike's plunge, `chariot` the golden chariot.
+ */
+export const RATIO = {
+  attacking: 100, 'attacking-2': 100, 'attacking-3': 100, 'jump-attacking': 100, 'dash-attacking': 100,
+  special: 100, // the spin (it hits once per MP section spent)
+  pin: 200,
+  chariot: 300,
+};
+
 export const FREEZE = { near: 200, far: 400, nearTime: 1.2, farTime: 0.5 };
+
+/**
+ * The follow camera of big maps (render.js reads it; it lives here so the debug
+ * panel can tune it like everything else). `zoom` 1 = the classic 1280×720 view.
+ */
+export const CAMERA = { zoom: 1.15, smoothing: 5, lookAhead: 0.25 };
 
 /** Freezes fighter f if it's within reach of a special cast at (x, y) (feet). Returns the seconds applied (0 = out of reach). */
 export function timeFreeze(x, y, f) {
@@ -588,7 +624,7 @@ function stepMp(f, inp, dt) {
   f.mpTick += dt;
   while (f.mpTick >= MP.regenTick) {
     f.mpTick -= MP.regenTick;
-    f.mp = Math.min(MP.max, f.mp + MP.regenPerSec * MP.regenTick);
+    f.mp = Math.min(MP.max, f.mp + (f.mpRegen ?? MP.regenPerSec) * MP.regenTick); // the fighter's stat (set by the match), else the default
   }
   const held = Boolean(inp.attackHeld);
   if (!held) f.needRelease = false;
@@ -705,7 +741,10 @@ export const ATTACKS = {};
 /** (Re)builds ATTACKS from PHYS — at load, and after debug tuning changes PHYS. */
 export function rebuildAttacks() {
   Object.assign(ATTACKS, {
-  attacking: { time: PHYS.attackTime, active: PHYS.attackActive, fwd: [HW - 8, HW - 8 + PHYS.attackReach], up: 0.88, down: -0.26 }, // thrust
+  // the combo: two horizontal sweeps (they only flinch: kind 'chain'), then a top-to-bottom finisher
+  attacking: { time: PHYS.attackTime, active: PHYS.attackActive, fwd: [-12, HW - 8 + PHYS.attackReach + 16], up: 0.88, down: -0.1, kind: 'chain' },
+  'attacking-2': { time: PHYS.attack2Time, active: PHYS.attack2Active, fwd: [-12, HW - 8 + PHYS.attackReach + 16], up: 0.88, down: -0.1, kind: 'chain' },
+  'attacking-3': { time: PHYS.attack3Time, active: PHYS.attack3Active, fwd: [-14, HW - 8 + PHYS.attackReach + 34], up: 1.35, down: 0.05 },
   'jump-attacking': { time: PHYS.jumpAttackTime, active: PHYS.jumpAttackActive, fwd: [-14, 92], up: 1.3, down: 0.2 }, // wide, overhead to below the feet
   'dash-attacking': { time: PHYS.dashAttackTime, active: PHYS.dashAttackActive, fwd: [-20, 128], up: 1.75, down: 0.05 }, // huge
   special: { time: PHYS.specialTime, active: PHYS.specialActive, fwd: [-108, 108], up: 0.8, down: 0.05 }, // all around, across the x axis
@@ -735,18 +774,25 @@ export const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.
  * Hit while charging at least one full MP section: the charged MP is lost and
  * it's a heavy hit — longer stun, more mercy afterwards.
  */
-export function applyHit(f, dir) {
+export function applyHit(f, dir, flinch = false) {
   const heavy = f.charging && f.charge >= MP.section - 1e-6; // at least one full section charged
   if (heavy) f.mp = Math.max(0, f.mp - f.charge);
   Object.assign(f, { charge: 0, charging: false, holdT: 0, needRelease: true, freeze: 0 }); // a hit breaks a freeze
   enter(f, 'hit-recovery', NO_INPUT);
   f.heavy = heavy;
+  f.flinch = flinch && !heavy;
+  f.facing = -dir; // look at whoever hit you
+  if (f.flinch) {
+    // a combo's first hits: a short stagger on the spot, no launch, no mercy
+    f.vx = dir * PHYS.flinchPush;
+    f.invuln = 0;
+    return;
+  }
   const k = heavy ? 1.25 : 1;
   f.vx = dir * PHYS.knockback[0] * k;
   f.vy = -PHYS.knockback[1] * k;
   f.grounded = false;
   f.platform = -1;
-  f.facing = -dir; // look at whoever hit you
   f.invuln = heavy ? PHYS.heavyHitRecovery + PHYS.heavyInvulnerable : PHYS.invulnerable;
 }
 
@@ -769,14 +815,15 @@ export function pin(f, dir) {
   f.invuln = PHYS.invulnerable + (PHYS.knockedDownTime - PHYS.pinnedAt);
 }
 
-const canBeHit = (f) => !(f.invuln > 0 || f.state === 'hit-recovery' || f.state === 'fallen' || UNTARGETABLE.has(f.state));
+// (`chained`: the attacker is on hit 2 or 3 of a combo, which can follow a flinch)
+const canBeHit = (f, chained = false) => !(f.invuln > 0 || (f.state === 'hit-recovery' && !(chained && f.flinch)) || f.state === 'fallen' || UNTARGETABLE.has(f.state));
 
 /**
  * Swings that connect. `fighters`: [{ id, f }] (alive ones only).
  * `seen`: Set of "attacker:swing:victim" keys already counted (one swing
  * hits each victim once); new hits are added to it.
- * Returns [{ by, victim, dir, dmg, kind? }] (the special deals 1 damage per MP
- * section spent; kind 'sweep' knocks down for 0, kind 'pin' is the plunge, 2).
+ * Returns [{ by, victim, dir, ratio, kind? }]: `ratio` is the move's attack_ratio in %
+ * (RATIO; kind 'sweep' knocks down with ratio 0, 'pin' is the plunge, 'chariot' the chariot).
  */
 export function findHits(fighters, seen) {
   const hits = [];
@@ -784,13 +831,13 @@ export function findHits(fighters, seen) {
     const box = a.f.freeze > 0 ? null : attackBox(a.f); // a frozen swing doesn't cut
     if (!box) continue;
     for (const v of fighters) {
-      if (v.id === a.id || !canBeHit(v.f)) continue;
+      if (v.id === a.id || !canBeHit(v.f, a.f.state === 'attacking-2' || a.f.state === 'attacking-3')) continue;
       const key = `${a.id}:${a.f.atkId}:${v.id}`;
       if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
       seen.add(key);
       const kind = ATTACKS[a.f.state].kind;
-      const dmg = kind === 'sweep' ? 0 : kind === 'pin' ? PHYS.pinDamage : 1;
-      hits.push({ by: a.id, victim: v.id, dir: Math.sign(v.f.x - a.f.x) || a.f.facing, dmg, ...(kind ? { kind } : {}) });
+      const ratio = kind === 'sweep' ? 0 : kind === 'pin' ? RATIO.pin : RATIO[a.f.state] ?? 100;
+      hits.push({ by: a.id, victim: v.id, dir: Math.sign(v.f.x - a.f.x) || a.f.facing, ratio, ...(kind ? { kind } : {}) });
     }
   }
   // Chariots: each one tramples each fighter once, knocking them the way it runs.
@@ -803,7 +850,7 @@ export function findHits(fighters, seen) {
       const key = `${a.id}:c${c.id}:${v.id}`;
       if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
       seen.add(key);
-      hits.push({ by: a.id, victim: v.id, dir: c.dir, dmg: PHYS.chariotDamage, kind: 'chariot' });
+      hits.push({ by: a.id, victim: v.id, dir: c.dir, ratio: RATIO.chariot, kind: 'chariot' });
     }
   }
   return hits;
@@ -814,9 +861,9 @@ export function findHits(fighters, seen) {
 
 export function pack(f) {
   const r = (v) => Math.round(v * 10) / 10;
-  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, hv: f.heavy ? 1 : 0, fz: Math.round((f.freeze ?? 0) * 100) / 100, sp: f.spId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100, cr: f.chariot ? [r(f.chariot.x0), r(f.chariot.y), f.chariot.dir, Math.round(f.chariot.age * 1000) / 1000, f.chariot.id] : 0 };
+  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, hv: f.heavy ? 1 : 0, fk: f.flinch ? 1 : 0, fz: Math.round((f.freeze ?? 0) * 100) / 100, sp: f.spId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100, cr: f.chariot ? [r(f.chariot.x0), r(f.chariot.y), f.chariot.dir, Math.round(f.chariot.age * 1000) / 1000, f.chariot.id] : 0 };
 }
 
 export function unpack(o) {
-  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, heavy: Boolean(o.hv), freeze: o.fz ?? 0, spId: o.sp ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0, chariot: Array.isArray(o.cr) ? { x0: o.cr[0], y: o.cr[1], dir: o.cr[2] < 0 ? -1 : 1, age: o.cr[3], id: o.cr[4] } : null };
+  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, heavy: Boolean(o.hv), flinch: Boolean(o.fk), freeze: o.fz ?? 0, spId: o.sp ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0, chariot: Array.isArray(o.cr) ? { x0: o.cr[0], y: o.cr[1], dir: o.cr[2] < 0 ? -1 : 1, age: o.cr[3], id: o.cr[4] } : null };
 }

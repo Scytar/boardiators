@@ -1,4 +1,4 @@
-// Gladiator sprite sheet: one row per animation (17 rows), 128x96 frames, feet at the
+// Gladiator sprite sheet: one row per animation (19 rows), 128x96 frames, feet at the
 // bottom centre (64, 95). Frames are big so the thrust and the overhead swings fit. Art faces right; the renderer mirrors it for left.
 //
 //   assets/sprites/gladiator.png       the sprites
@@ -27,6 +27,9 @@ export const ANIMS = {
   'jump-dashing': { row: 5, durs: [0.05, 0.05, 0.06], loop: false },
   // frames 2–3 cover PHYS.attackActive (0.07–0.17 s): the thrust lands while the hit counts
   attacking: { row: 6, durs: [0.035, 0.035, 0.05, 0.05, 0.07, A - 0.24], loop: false },
+  // combo hit 2 (frames 2–3 = PHYS.attack2Active) and the finisher (0–1 = the anticipation, 2–3 = its hit window)
+  'attacking-2': { row: 17, durs: [0.03, 0.03, 0.05, 0.05, 0.07, PHYS.attack2Time - 0.23], loop: false },
+  'attacking-3': { row: 18, durs: [0.06, 0.08, 0.06, 0.06, 0.1, PHYS.attack3Time - 0.36], loop: false },
   taunting: { row: 7, durs: [0.12, 0.16, 0.18, 0.18, 0.18, 0.18], loop: false },
   // frames 2–3 cover PHYS.jumpAttackActive (0.08–0.21 s)
   'jump-attacking': { row: 8, durs: [0.05, 0.03, 0.06, 0.07, PHYS.jumpAttackTime - 0.21], loop: false },
@@ -51,7 +54,7 @@ export const ANIMS = {
 
 // Debug tuning can change how long moves last; the animations stretch to match.
 const TIMED_BY = {
-  dashing: 'dashTime', 'jump-dashing': 'dashTime', attacking: 'attackTime', taunting: 'tauntTime',
+  dashing: 'dashTime', 'jump-dashing': 'dashTime', attacking: 'attackTime', 'attacking-2': 'attack2Time', 'attacking-3': 'attack3Time', taunting: 'tauntTime',
   'jump-attacking': 'jumpAttackTime', 'dash-attacking': 'dashAttackTime', 'hit-recovery': 'hitRecovery',
   'hit-recovery-heavy': 'heavyHitRecovery', special: 'specialTime', sweeping: 'sweepTime', stuck: 'stuckTime',
   'knocked-down': 'knockedDownTime', summoning: 'summonTime',

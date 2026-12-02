@@ -12,6 +12,9 @@ import { makeRoomCode } from './net.js';
 import { sfx, unlockAudio, audioUnlocked, onAudioUnlock, setSfxVolume, setSfxMuted, sfxVolume, isSfxMuted } from './sfx.js';
 import { VERSION } from './version.js';
 import { startMusic, setMusicVolume, setMusicMuted, musicVolume, isMusicMuted, musicHardDream, musicToDream, musicToMain, musicDebug } from './music.js';
+import { heartsOf, buildStats, STAT_DEFS, BOT_HP } from './arena/stats.js';
+import { XP, loadProfile, saveProfile, addXp, movePoint, levelOf, pointsForLevel, pointsSpent, sanitizePoints } from './arena/progression.js';
+import { renderSheet } from './sheet.js';
 import { RULES, COLORS, Phase, playerById, notReady, colorOwners, countdownLeft, mapName } from './game.js';
 import { MAPS, MAP_IDS } from './arena/maps.js';
 import { startMatch } from './arena/match.js';
@@ -104,6 +107,7 @@ const app = new StateMachine({
         input.reset();
         c.match = startMatch({ session: c.session, input });
         c.overAt = c.session.state.phase === Phase.OVER ? performance.now() : 0;
+        renderer.clearCorpses();
         fighterStates.clear();
         frozeFor.clear();
         spunFor.clear();
@@ -506,6 +510,8 @@ $('#add-bot').addEventListener('click', () => dispatch({ type: 'addBot' }));
 $('#lobby-players').addEventListener('click', (e) => {
   const rm = e.target.closest('[data-remove-bot]');
   if (rm) dispatch({ type: 'removeBot', id: rm.dataset.removeBot });
+  const stats = e.target.closest('[data-bot-stats]');
+  if (stats) openBotDialog(stats.dataset.botStats);
   const diff = e.target.closest('[data-bot-diff]');
   if (diff) {
     const bot = playerById(S(), diff.dataset.botDiff);
@@ -581,13 +587,12 @@ function tickArena(draw) {
   m.pump();
   if (!draw) return;
   const myId = ctx.session.myId;
-  const maxHp = s.settings.maxHp;
   const view = m.view();
   const fighters = [];
   for (const v of view) {
     const p = playerById(s, v.id);
     if (!p?.alive) continue;
-    fighters.push({ f: v.f, player: { ...p, maxHp }, me: v.id === myId, say: balloonFor(s, p.id) });
+    fighters.push({ f: v.f, player: p, me: v.id === myId, say: balloonFor(s, p.id) });
     actionSounds(v.id, v.f);
   }
   renderer.draw({ fighters, follow: m.me() });
@@ -652,7 +657,8 @@ function actionSounds(id, f) {
   if (!was || was === f.state) return;
   if (f.state === 'jumping' && f.vy < -200 && was !== 'hit-recovery') sfx.jump();
   else if (f.state === 'dashing' || f.state === 'jump-dashing') sfx.dash();
-  else if (f.state === 'attacking') sfx.swing();
+  else if (f.state === 'attacking' || f.state === 'attacking-2') sfx.swing(0);
+  else if (f.state === 'attacking-3') sfx.swing(1);
   else if (f.state === 'jump-attacking') sfx.swing(1);
   else if (f.state === 'dash-attacking') sfx.swing(2);
   else if (f.state === 'sweeping') sfx.sweep();
@@ -736,7 +742,7 @@ function syncScreenEffects(s) {
   if (hp === null || shownHp === null || hp > shownHp) shownHp = hp;
   document.body.classList.toggle('eliminated', inMatch && shownHp === 0);
   if (performance.now() < hurtUntil) return;
-  setGlow(shownHp ? tierInfo(hurtTier(shownHp, s.settings.maxHp)).glow : 0, 0.8);
+  setGlow(shownHp ? tierInfo(hurtTier(shownHp, me.maxHp)).glow : 0, 0.8);
 }
 
 /** Keep #arena-fx exactly over the drawn arena (not the letterbox around it). */
@@ -772,6 +778,13 @@ function playStateSounds(prev, next) {
   if (left) sfx.playerLeave();
 
   if (prev.phase === Phase.PLAYING && next.phase !== Phase.LOBBY) playCombatSounds(prev, next);
+  awardXp(prev, next);
+  // floating damage numbers (gold and bigger for a critical hit)
+  const hit = next.lastHit;
+  if (hit && hit.seq > (prev.lastHit?.seq ?? 0) && hit.dmg > 0 && next.phase !== Phase.LOBBY) {
+    renderer.popup(hit.victim, hit.dmg, Boolean(hit.crit));
+    if (hit.crit) sfx.crit();
+  }
 
   if (next.phase === Phase.OVER && prev.phase === Phase.PLAYING && after.has(myId)) {
     setTimeout(next.winnerId === myId ? sfx.victory : sfx.defeat, 600);
@@ -787,14 +800,17 @@ function playCombatSounds(prev, next) {
   for (const p of next.players) {
     const b = before.get(p.id);
     if (!b || !p.connected) continue; // leaving isn't damage
-    if (b.alive && !p.alive) died = true;
+    if (b.alive && !p.alive) {
+      died = true;
+      playDeath(p, next);
+    }
     else if (p.hp < b.hp) hurt = true;
   }
   const myId = ctx.session?.myId;
-  const maxHp = next.settings.maxHp;
   const meBefore = before.get(myId);
   const meNow = next.players.find((p) => p.id === myId);
   const meHurt = meBefore?.alive && meNow?.alive && meNow.hp < meBefore.hp;
+  const maxHp = meNow?.maxHp ?? 1;
   const tier = meHurt ? hurtTier(meNow.hp, maxHp) : 0;
   if (died) sfx.death();
   else if (hurt) sfx.damage(tier); // the lower your health, the heavier your hits sound
@@ -817,15 +833,16 @@ function showScreen(name) {
 function render() {
   const s = S();
   updateDebugUi(s);
+  if (s) syncLoadout(s);
   if (!s) return;
   if (app.state === 'lobby') renderLobby(s);
   if (app.state === 'game') renderGame(s);
   syncScreenEffects(s);
 }
 
-const hearts = (hp, max) => '♥'.repeat(Math.max(0, hp)) + '♡'.repeat(Math.max(0, max - hp));
+const hearts = (hp, max) => '♥'.repeat(heartsOf(hp)) + '♡'.repeat(Math.max(0, heartsOf(max) - heartsOf(hp)));
 
-function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots, maxHp } = {}) {
+function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots } = {}) {
   const li = document.createElement('li');
   li.classList.toggle('dead', Boolean(inGame && !p.alive));
   const dot = document.createElement('span');
@@ -834,13 +851,15 @@ function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots, maxHp } = {})
   const name = document.createElement('span');
   name.className = 'pname';
   name.textContent = p.name;
+  if (p.level > 1) name.append(Object.assign(document.createElement('small'), { className: 'lv', textContent: `Lv ${p.level}` }));
   li.append(dot, name);
   if (inGame) {
     const hp = document.createElement('span');
     hp.className = 'hp';
     hp.style.color = p.color;
-    hp.textContent = hearts(p.hp, maxHp);
-    hp.setAttribute('aria-label', `${p.hp} of ${maxHp} health`);
+    hp.textContent = hearts(p.hp, p.maxHp);
+    hp.title = `${p.hp} / ${p.maxHp} HP`;
+    hp.setAttribute('aria-label', `${p.hp} of ${p.maxHp} health`);
     li.append(hp);
   }
   const tag = document.createElement('span');
@@ -862,6 +881,14 @@ function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots, maxHp } = {})
     diff.title = 'Bot difficulty (tap to change). Hard reacts faster and dodges';
     diff.textContent = p.difficulty === 'hard' ? 'Hard' : 'Normal';
     li.append(diff);
+    const st = document.createElement('button');
+    st.type = 'button';
+    st.className = 'ghost small bot-stats' + (p.bonus && Object.keys(p.bonus).length ? ' on' : '');
+    st.dataset.botStats = p.id;
+    st.title = 'Set this bot\'s attributes';
+    st.setAttribute('aria-label', `Attributes of ${p.name}`);
+    st.textContent = '📊';
+    li.append(st);
     const rm = document.createElement('button');
     rm.type = 'button';
     rm.className = 'remove-bot';
@@ -918,6 +945,7 @@ function renderLobby(s) {
 
   // Players
   const list = $('#lobby-players');
+  syncSavedBots(s);
   list.replaceChildren(...s.players.map((p) => playerItem(p, { me: session.myId, lobby: true, hostId: s.hostId, canRemoveBots: host })));
   $('#add-bot').hidden = !host;
   $('#add-bot').disabled = s.players.length >= RULES.maxPlayers;
@@ -952,7 +980,6 @@ function renderGame(s) {
   const { session } = ctx;
   const meId = session.myId;
   const me = playerById(s, meId);
-  const maxHp = s.settings.maxHp;
   $('#mode-tag').textContent = mapName(s);
 
   // Top HUD: everyone's health
@@ -964,7 +991,8 @@ function renderGame(s) {
       const nm = document.createElement('b');
       nm.textContent = p.name;
       const hp = document.createElement('i');
-      hp.textContent = hearts(p.hp, maxHp);
+      hp.textContent = hearts(p.hp, p.maxHp);
+      el.title = `${p.hp} / ${p.maxHp} HP`;
       el.append(nm, hp);
       return el;
     }),
@@ -974,7 +1002,7 @@ function renderGame(s) {
   // Panel (only when open)
   if (!panel.hidden) {
     $('#game-code').textContent = session.roomCode;
-    $('#game-players').replaceChildren(...s.players.map((p) => playerItem(p, { me: meId, inGame: true, hostId: s.hostId, maxHp })));
+    $('#game-players').replaceChildren(...s.players.map((p) => playerItem(p, { me: meId, inGame: true, hostId: s.hostId })));
     const log = $('#log');
     log.replaceChildren(
       ...s.log.map((line) => {
@@ -1004,42 +1032,194 @@ function clamp(v, lo, hi) {
 }
 
 let toastTimer;
+// ---------------------------------------------------- Bot attributes ---
+// The host's 📊 button on a bot: a modal with the bot's final stats.
+
+const botDialog = $('#bot-dialog');
+var botEditing = null;
+
+function botFieldDefs(hearts) {
+  return [
+    ...STAT_DEFS.map(([key, label, , min, max, step, def]) => ({ key, label, min, max, step, def })),
+    { key: 'health', label: 'Health (HP)', min: BOT_HP[0], max: BOT_HP[1], step: 5, def: hearts * 10 },
+  ];
+}
+
+function openBotDialog(id) {
+  const s = S();
+  const bot = s && playerById(s, id);
+  if (!bot?.bot) return;
+  botEditing = id;
+  $('#bot-title').textContent = `🤖 ${bot.name}: attributes`;
+  const stats = buildStats(s.settings.maxHp, {}, bot.bonus ?? {});
+  const box = $('#bot-fields');
+  box.replaceChildren(
+    ...botFieldDefs(s.settings.maxHp).map((d) => {
+      const row = document.createElement('label');
+      row.className = 'bot-field';
+      const name = document.createElement('span');
+      name.textContent = d.label;
+      const input = document.createElement('input');
+      Object.assign(input, { type: 'number', min: d.min, max: d.max, step: d.step, value: String(Number(stats[d.key].toPrecision(6))) });
+      input.dataset.key = d.key;
+      input.dataset.def = d.def;
+      const mark = () => row.classList.toggle('changed', Math.abs(Number(input.value) - d.def) > 1e-9);
+      input.addEventListener('input', mark);
+      mark();
+      row.append(name, input);
+      return row;
+    }),
+  );
+  botDialog.showModal();
+}
+
+$('#bot-reset').addEventListener('click', () => {
+  for (const input of $('#bot-fields').querySelectorAll('input')) {
+    input.value = input.dataset.def;
+    input.dispatchEvent(new Event('input'));
+  }
+});
+$('#bot-apply').addEventListener('click', () => {
+  const values = {};
+  let custom = false;
+  for (const input of $('#bot-fields').querySelectorAll('input')) {
+    values[input.dataset.key] = Number(input.value);
+    if (Math.abs(Number(input.value) - Number(input.dataset.def)) > 1e-9) custom = true;
+  }
+  dispatch({ type: 'botStats', id: botEditing, values });
+  // remembered in this (the host's) browser: the next time a bot with this slot is added, it gets them
+  const saved = loadBotPresets();
+  if (custom) saved[botEditing] = values;
+  else delete saved[botEditing];
+  safeStorage('set', BOT_KEY, JSON.stringify(saved));
+  syncedBots.set(botEditing, JSON.stringify(values));
+  botDialog.close();
+});
+
+// The host's saved bot attributes (bd-bots in localStorage), by bot slot (bot-1, bot-2, ...).
+const BOT_KEY = 'bd-bots';
+var syncedBots = new Map(); // bot id → the saved values already sent to the room
+function loadBotPresets() {
+  try {
+    const v = JSON.parse(safeStorage('get', BOT_KEY));
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Host, in the lobby: a bot that was just added gets the attributes saved for its slot. */
+function syncSavedBots(s) {
+  if (!ctx.session?.isHost || s.phase !== Phase.LOBBY) return;
+  const saved = loadBotPresets();
+  const ids = new Set(s.players.filter((p) => p.bot).map((p) => p.id));
+  for (const id of [...syncedBots.keys()]) if (!ids.has(id)) syncedBots.delete(id); // removed: a new one with this slot starts over
+  for (const id of ids) {
+    const values = saved[id];
+    if (!values || typeof values !== 'object') continue;
+    const key = JSON.stringify(values);
+    if (syncedBots.get(id) === key) continue;
+    syncedBots.set(id, key);
+    dispatch({ type: 'botStats', id, values });
+  }
+}
+
+// ------------------------------------------------------- Character sheet ---
+// Your profile (XP and how you spent your points) lives in this browser. In the
+// lobby it is sent to the room as a `loadout`, which the room re-checks.
+
+var profile = loadProfile((k) => safeStorage('get', k));
+var lastLoadoutAt = 0;
+const sheetDialog = $('#sheet-dialog');
+
+function setProfile(next) {
+  profile = next;
+  saveProfile((k, v) => safeStorage('set', k, v), profile);
+  updateSheetUi();
+  lastLoadoutAt = 0; // send it to the room right away
+  if (sheetDialog.open) drawSheet();
+}
+
+function drawSheet() {
+  const s = S();
+  renderSheet($('#sheet-body'), profile, {
+    hearts: s?.settings?.maxHp ?? RULES.hpDefault,
+    onMove: (stat, delta) => setProfile(movePoint(profile, stat, delta)),
+    onReset: () => setProfile({ ...profile, points: {} }),
+  });
+}
+
+function updateSheetUi() {
+  const { level } = levelOf(profile.xp);
+  const free = pointsForLevel(level) - pointsSpent(profile.points);
+  for (const b of document.querySelectorAll('.sheet-open')) b.textContent = free > 0 ? `📜 Character (${free})` : '📜 Character';
+}
+
+for (const b of document.querySelectorAll('.sheet-open')) {
+  b.addEventListener('click', () => {
+    drawSheet();
+    sheetDialog.showModal();
+  });
+}
+updateSheetUi();
+
+/** In the lobby: tell the room my level and points when they differ from what it has. */
+function syncLoadout(s) {
+  if (!ctx.session || s.phase !== Phase.LOBBY) return;
+  const me = playerById(s, ctx.session.myId);
+  if (!me || performance.now() - lastLoadoutAt < 800) return;
+  const { level } = levelOf(profile.xp);
+  const points = sanitizePoints(profile.points, level);
+  if (me.level === level && JSON.stringify(me.points ?? {}) === JSON.stringify(points)) return;
+  lastLoadoutAt = performance.now();
+  dispatch({ type: 'loadout', level, points });
+}
+
+/** Starts the death animation of a fighter who was just eliminated (not for one who fell into a pit). */
+function playDeath(p, next) {
+  const v = ctx.match?.view().find((x) => x.id === p.id);
+  const hit = next.lastHit;
+  if (!v || (hit?.victim === p.id && hit.fall)) return;
+  const dir = hit?.victim === p.id ? hit.dir : 0;
+  renderer.death({ x: v.f.x, y: v.f.y, facing: v.f.facing, color: p.color, dir, grounded: v.f.grounded });
+}
+
+/** XP for what I did between two states: damage dealt, kills, finishing, winning. */
+function awardXp(prev, next) {
+  const myId = ctx.session?.myId;
+  if (!myId || next.players.length < 2) return;
+  let gain = 0;
+  const hit = next.lastHit;
+  if (hit && hit.seq > (prev.lastHit?.seq ?? 0) && hit.by === myId && hit.dmg > 0) {
+    gain += hit.dmg * XP.perDamage;
+    const was = prev.players.find((p) => p.id === hit.victim);
+    const is = next.players.find((p) => p.id === hit.victim);
+    if (was?.alive && is && !is.alive) gain += XP.kill;
+  }
+  if (prev.phase === Phase.PLAYING && next.phase === Phase.OVER && prev.players.some((p) => p.id === myId)) {
+    gain += XP.match + (next.winnerId === myId ? XP.win : 0);
+  }
+  if (!gain) return;
+  const r = addXp(profile, gain);
+  setProfile(r.profile);
+  if (r.levelsGained > 0) {
+    sfx.charged(3);
+    toast(`Level up! Level ${levelOf(profile.xp).level}: ${r.levelsGained * 3} new attribute points (📜 Character)`);
+  }
+}
+
 // ------------------------------------------------------------ Debug mode ---
-// The host types ↑ ↑ ↓ ↓ ← → ← → attack taunt (WASD works too: W W S S A D A D J K)
-// to unlock a 🛠 button that edits every gameplay value (arena/tuning.js). The
+// The host always has a 🛠 button that edits every gameplay value (arena/tuning.js). The
 // values go into the room state and every browser uses them from the next
 // match on; meanwhile everyone sees a warning.
 
-const KONAMI = 'UUDDLRLRAT';
-const KEY_TOKEN = { ArrowUp: 'U', KeyW: 'U', ArrowDown: 'D', KeyS: 'D', ArrowLeft: 'L', KeyA: 'L', ArrowRight: 'R', KeyD: 'R', KeyJ: 'A', KeyK: 'T' };
-var konamiKeys = ''; // (var: render() may run before this line on startup)
-var debugUnlocked = false;
 const debugDialog = $('#debug-dialog');
-
-addEventListener(
-  'keydown',
-  (e) => {
-    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-    const el = document.activeElement;
-    if (el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return;
-    const tok = KEY_TOKEN[e.code];
-    if (!tok || !ctx.session?.isHost) return;
-    konamiKeys = (konamiKeys + tok).slice(-KONAMI.length);
-    if (konamiKeys !== KONAMI) return;
-    konamiKeys = '';
-    debugUnlocked = true;
-    sfx.charged(3);
-    toast('🛠 Debug mode unlocked');
-    updateDebugUi(S());
-  },
-  { capture: true },
-);
 
 const fmt = (v) => String(Number(v.toPrecision(6)));
 
 function updateDebugUi(s) {
   const inRoom = Boolean(s && ctx.session && app.state !== 'title');
-  $('#debug-btn').hidden = !(debugUnlocked && inRoom && ctx.session.isHost);
+  $('#debug-btn').hidden = !(inRoom && ctx.session.isHost);
   if (!$('#debug-btn').hidden) $('#debug-btn').title = `Debug: gameplay values${tuningCount(s.tuning) ? ` (${tuningCount(s.tuning)} changed)` : ''}`;
   // the warnings, for everyone
   const playing = inRoom && app.state === 'game' ? tuningCount(s.matchTuning) : 0;

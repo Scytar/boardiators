@@ -41,7 +41,7 @@ test('lobby: seats, cap at 4, host-only start, everyone at full health', () => {
   const g = started(4);
   assert.equal(g.phase, Phase.PLAYING);
   assert.equal(g.matchId, 1);
-  assert.ok(g.players.every((p) => p.alive && p.hp === RULES.hpDefault));
+  assert.ok(g.players.every((p) => p.alive && p.hp === RULES.hpDefault * 10 && p.maxHp === p.hp && p.stats.health === p.hp), 'HP: 10 per heart');
 });
 
 test('state is never mutated in place', () => {
@@ -56,8 +56,8 @@ test('hits: host-only referee, 1 damage, knockback direction recorded', () => {
   assert.match(err(s, { type: 'hit', by: 'b', victim: 'host', dir: 1 }, 'b'), /host/);
   assert.match(err(s, { type: 'hit', by: 'host', victim: 'host', dir: 1 }, 'host'), /Invalid/);
   s = hit(s, 'b', 'host', -1);
-  assert.equal(P(s, 'host').hp, RULES.hpDefault - 1);
-  assert.deepEqual(s.lastHit, { seq: 1, by: 'b', victim: 'host', dir: -1, hp: RULES.hpDefault - 1 });
+  assert.equal(P(s, 'host').hp, RULES.hpDefault * 10 - 10);
+  assert.deepEqual(s.lastHit, { seq: 1, by: 'b', victim: 'host', dir: -1, hp: RULES.hpDefault * 10 - 10, dmg: 10 });
   s = hit(s, 'b', 'host', 7);
   assert.equal(s.lastHit.seq, 2);
   assert.equal(s.lastHit.dir, 1, 'direction is normalised to ±1');
@@ -83,7 +83,7 @@ test('health hits 0 → eliminated; last one standing wins; restart resets', () 
   assert.equal(s.winnerId, 'c');
   s = ok(s, { type: 'restart' }, 'host');
   assert.equal(s.phase, Phase.LOBBY);
-  assert.ok(s.players.every((p) => p.alive && p.hp === 2 && (p.id === 'host' || !p.ready)));
+  assert.ok(s.players.every((p) => p.alive && p.hp === 20 && (p.id === 'host' || !p.ready)));
 });
 
 test('leaving mid-match eliminates; the last one left wins', () => {
@@ -100,7 +100,8 @@ test('settings: host-only, health clamped 1–10, changing it un-readies players
   s = ok(s, { type: 'settings', patch: { maxHp: 99 } }, 'host');
   assert.equal(s.settings.maxHp, RULES.hpMax);
   assert.equal(P(s, 'b').ready, false);
-  assert.equal(P(s, 'b').hp, RULES.hpMax);
+  assert.equal(P(s, 'b').hp, RULES.hpMax * 10);
+  assert.equal(P(s, 'b').maxHp, RULES.hpMax * 10);
   s = ok(s, { type: 'settings', patch: { maxHp: 0 } }, 'host');
   assert.equal(s.settings.maxHp, RULES.hpMin);
   s = ok(allReady(s), { type: 'start' }, 'host');
@@ -189,17 +190,22 @@ test("'hit' with dmg: the special deals 1–3 (clamped)", async () => {
   ok({ type: 'ready', ready: true }, 'h');
   ok({ type: 'start' });
   const t = s.startsAt + 1;
-  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 2 }, 'h', t);
-  assert.equal(s.players.find((p) => p.id === 'b').hp, 8);
-  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 99 }, 'h', t);
-  assert.equal(s.players.find((p) => p.id === 'b').hp, 5, 'at most 3');
+  const hpB = () => s.players.find((p) => p.id === 'b').hp;
+  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 20 }, 'h', t);
+  assert.equal(hpB(), 80);
+  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 15, crit: true }, 'h', t);
+  assert.equal(hpB(), 65);
+  assert.deepEqual([s.lastHit.dmg, s.lastHit.crit], [15, true]);
   ok({ type: 'hit', by: 'h', victim: 'b', dir: 1 }, 'h', t);
-  assert.equal(s.players.find((p) => p.id === 'b').hp, 4, 'default 1');
-  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 3, kind: 'sweep' }, 'h', t);
-  assert.equal(s.players.find((p) => p.id === 'b').hp, 4, 'a sweep never damages');
+  assert.equal(hpB(), 55, 'default: one heart');
+  assert.equal(s.lastHit.crit, undefined);
+  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 30, kind: 'sweep' }, 'h', t);
+  assert.equal(hpB(), 55, 'a sweep never damages');
   assert.equal(s.lastHit.kind, 'sweep');
-  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 2, kind: 'pin' }, 'h', t);
-  assert.equal(s.players.find((p) => p.id === 'b').hp, 2, 'the plunge: 2');
+  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 20, kind: 'pin' }, 'h', t);
+  assert.equal(hpB(), 35, 'the plunge: 2 hearts');
   assert.equal(s.lastHit.kind, 'pin');
+  ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 1e9 }, 'h', t);
+  assert.equal(hpB(), 0, 'absurd damage is capped, and kills');
   assert.ok(RULES);
 });

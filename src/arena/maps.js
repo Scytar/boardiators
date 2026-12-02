@@ -12,6 +12,8 @@
 //   pitY       falling below this y means you fell into a pit (null: no pits).
 //   left/right side walls (inner faces).
 //   spawns     start x for seats 0–3 (y is found on the ground below).
+//   camera     'fit' (default: the whole map on screen) or 'follow' (a big map:
+//              the camera tracks your fighter, see Camera in render.js).
 //
 // Scenery that doesn't touch the players (the "blue" rocks of Holy Mountains)
 // lives with the art, in mountains.js.
@@ -22,6 +24,7 @@ export const MAPS = Object.freeze({
     name: 'Colosseum',
     width: 1280,
     height: 720,
+    camera: 'fit',
     left: 76,
     right: 1204,
     ground: [[[0, 675], [1280, 675]]],
@@ -33,11 +36,38 @@ export const MAPS = Object.freeze({
     pitY: null,
     spawns: [154, 1126, 448, 832],
   },
+  // The Colosseum, twice as wide and in ruins: the camera follows you here.
+  // Same height and floor as the Colosseum; two rubble mounds you can walk over
+  // (gentle slopes), a fallen slab leaning on each side, and the broken ledges.
+  'ruined-colosseum': {
+    id: 'ruined-colosseum',
+    name: 'Ruined Colosseum',
+    width: 2560,
+    height: 720,
+    camera: 'follow',
+    left: 76,
+    right: 2484,
+    ground: [
+      [[0, 675], [880, 675], [950, 645], [1030, 638], [1105, 675], [1455, 675], [1530, 646], [1610, 640], [1685, 675], [2560, 675]],
+    ],
+    platforms: [
+      [[170, 500], [470, 500]], // low left ledge
+      [[600, 400], [880, 400]], // broken balcony (left)
+      [[930, 520], [1160, 468]], // a fallen slab, leaning
+      [[1060, 300], [1500, 300]], // the high middle
+      [[1400, 468], [1630, 520]], // a fallen slab, leaning
+      [[1680, 400], [1960, 400]], // broken balcony (right)
+      [[2090, 500], [2390, 500]], // low right ledge
+    ],
+    pitY: null,
+    spawns: [250, 2310, 740, 1820],
+  },
   'holy-mountains': {
     id: 'holy-mountains',
     name: 'Holy Mountains',
     width: 1280,
     height: 720,
+    camera: 'fit',
     left: 0,
     right: 1280,
     ground: [

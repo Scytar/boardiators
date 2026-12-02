@@ -29,6 +29,8 @@ test('jump and dash attack animations line up with their active windows', () => 
   for (const [state, time, [a0, a1], cols] of [
     ['jump-attacking', PHYS.jumpAttackTime, PHYS.jumpAttackActive, [2, 3]],
     ['dash-attacking', PHYS.dashAttackTime, PHYS.dashAttackActive, [1, 2, 3]],
+    ['attacking-2', PHYS.attack2Time, PHYS.attack2Active, [2, 3]],
+    ['attacking-3', PHYS.attack3Time, PHYS.attack3Active, [2, 3]],
   ]) {
     const total = ANIMS[state].durs.reduce((a, b) => a + b, 0);
     assert.ok(Math.abs(total - time) < 1e-9, state);

@@ -36,8 +36,7 @@ test('applyTuning changes the physics (and derived hitboxes/animations); {} rest
   applyTuning({ 'PHYS.gravity': 1000, 'PHYS.attackReach': 120, 'PHYS.knockback.1': 900, 'PACE.timeScale': 1, 'MP.secondsPerSection': 1.5, 'FREEZE.nearTime': 3, 'BOT.hard': 0.5, 'PHYS.attackTime': PHYS.attackTime * 2 });
   rebuildAnims();
   assert.equal(PHYS.gravity, 1000);
-  assert.equal(ATTACKS.attacking.fwd[1] - ATTACKS.attacking.fwd[0], 120, 'hitbox rebuilt');
-  assert.notEqual(reach, 120);
+  assert.equal(ATTACKS.attacking.fwd[1] - ATTACKS.attacking.fwd[0], reach + 60, 'hitbox rebuilt (reach 60 → 120)');
   assert.deepEqual(PHYS.knockback, [560, 900]);
   assert.equal(sim.TIME_SCALE, 1);
   assert.ok(Math.abs(MP.chargePerSec - MP.section / 1.5) < 1e-9);
@@ -71,5 +70,5 @@ test('reducer: only the host tunes; the match starts with a copy; pit damage use
   ok({ type: 'tuning', values: { 'RULES.fallDamage': 1 } });
   assert.equal(s.matchTuning['RULES.fallDamage'], 4);
   ok({ type: 'fall', victim: 'b' }, 'h', s.startsAt + 1);
-  assert.equal(s.players.find((p) => p.id === 'b').hp, RULES.hpDefault - 4);
+  assert.equal(s.players.find((p) => p.id === 'b').hp, RULES.hpDefault * 10 - 40);
 });

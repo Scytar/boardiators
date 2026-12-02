@@ -37,6 +37,7 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
 
 - The host picks the **arena** in the lobby:
   - **Colosseum:** a stone archway walled in by its two pillars, a sand floor, and three one-way platforms. The two low ones are on the left and right; the high one in the middle is out of jump reach from the floor, so you climb to it from a low one.
+  - **Ruined Colosseum:** the Colosseum twice as wide (2560 × 720, same height and floor) and long abandoned: no crowd, cracked stone everywhere, arches collapsed, pieces of the walls missing, rubble, weeds, sun shafts and drifting dust. Two rubble mounds on the floor are walkable (gentle slopes), two fallen slabs lean against the wall, and the ledges are broken. Because it doesn't fit on screen, it uses the **follow camera**: it glides after your fighter, looks a little ahead of where you're running, stays inside the arena, and zooms so that 1× shows what the old Colosseum showed (a bit closer by default). Zoom, smoothing and look-ahead are in the 🛠 editor under *Camera (big maps)*.
   - **Holy Mountains:** three cliffs with two bottomless pits between them, and three one-way ledges on top of the pale rocks. Cliffs are solid. You can walk up and down their slopes, but anything steeper than 45° is a wall you slide down. **Falling into a pit costs 2 health.** After 3 s you come back on the safe ground farthest from everyone else, invulnerable for 1 s.
 - On any platform you can jump up through it, stand on it, and drop down from it (**S** / **↓**).
 - Maps are data in `src/arena/maps.js`: solid `ground` polylines, one-way `platforms`, `pitY`, side walls and spawn spots. The physics read them in `src/arena/sim.js`. The art is in `src/arena/colosseum.js` and `src/arena/mountains.js`, painted once into an offscreen canvas; the torches and clouds animate live.
@@ -59,7 +60,7 @@ The server uses whatever is in `certs/`. Other devices will still warn unless yo
 
 - **Dash** works on the ground and once per jump in the air (**jump-dash**); landing gives the air dash back. It has a short cooldown.
 - **Attack** depends on what you're doing:
-  - **On the ground:** a quick thrust in front of you.
+  - **On the ground:** a **3-hit combo**. Press attack for a horizontal sweep, and press again during the swing (the input buffer remembers a press for a moment, so you don't have to be exact) for a second horizontal sweep back the other way. A third press gives a very short anticipation (the sword goes up) and then a sweep from top to bottom. Each swing leaves a trail in your colour, like the jump and dash attacks. You can turn between swings. Hits 1 and 2 only make the victim flinch on the spot (a short stagger, no launch and no mercy time) so the next swing can connect; the finisher knocks them back as a normal hit. Each hit deals 1. Pressing attack also charges MP as always.
   - **In the air (jump attack):** an overhead swing from top to bottom. Its hitbox is wide, from above your head to below your feet.
   - **During a dash (dash attack, on the ground or in the air):** a huge swing from bottom to top that keeps the dash's momentum. Then comes a long recovery (0.8 s in all) you can't cancel, so a miss leaves you open.
 
@@ -90,7 +91,7 @@ Every fighter runs its own state machine (`STATES` in `src/arena/sim.js`), and e
 idle ⇄ walking ──jump──▶ jumping ──dash──▶ jump-dashing ──▶ jumping
   │        │                │                                 
   │        └──double tap──▶ dashing ──(ends)──▶ idle / walking / jumping
-  ├──attack──▶ attacking ──(ends)──▶ idle / walking / jumping
+  ├──attack──▶ attacking ─(press)─▶ attacking-2 ─(press)─▶ attacking-3 ──(each ends)──▶ idle / walking / jumping
   │   jumping ──attack──▶ jump-attacking · dashing / jump-dashing ──attack──▶ dash-attacking
   ├──hold attack, release with 1 MP section (grounded)──▶ special ──(ends)──▶ idle
   ├──hold attack, release with 2 sections──▶ sweeping ─▶ leaping ─▶ plunging ─▶ stuck ─▶ idle
@@ -116,7 +117,7 @@ Fighters are drawn from `assets/sprites/gladiator.png`. The sheet has one row pe
 | 3 | jump-up (rising) | 2 |
 | 4 | jump-fall | 2 |
 | 5 | jump-dashing | 3 |
-| 6 | attacking: wind-up, thrust (frames 2–3 are when the hit counts), recover | 6 |
+| 6 | attacking (combo 1): sword behind, horizontal sweep to the front (frames 2–3 hit), recover | 6 |
 | 7 | taunting | 6 |
 | 8 | jump-attacking: wind-up, overhead, down (frames 2–3 hit), follow-through | 5 |
 | 9 | dash-attacking: low wind-up, rising swing (frames 1–3 hit), long recovery | 6 |
@@ -127,6 +128,8 @@ Fighters are drawn from `assets/sprites/gladiator.png`. The sheet has one row pe
 | 14 | plunging: point down at the top (held through the freeze), the dive | 2 |
 | 15 | stuck: sword in the ground, pulling it out | 4 |
 | 16 | knocked-down: falling back, lying (held), pushing up, on one knee | 5 |
+| 17 | attacking-2 (combo 2): backhand sweep, front to behind (frames 2–3 hit) | 6 |
+| 18 | attacking-3 (combo finisher): anticipation (frames 0–1), top-to-bottom sweep (frames 2–3 hit), recover | 6 |
 
 The summoning pose reuses the taunt's raised-sword frames (row 7). The golden chariot has its own sheet, `assets/sprites/chariot.png` (8 gallop frames, 204×126 each, already gold-toned from the reference art). `drawChariot` in `src/arena/render.js` makes it ethereal: it's translucent with a golden halo, a pulsing additive shine with a sweeping highlight, sparkles, and four delayed ghost copies (each a little later in time, so further back and in an older gallop pose). If the sheet can't load, a drawn version is used. Projectiles ignore the time freeze.
 
@@ -136,16 +139,54 @@ Frame timings live in `ANIMS` in `src/arena/sprites.js`.
 
 ## Lobby
 
-- **Arena:** Colosseum or Holy Mountains. Only the host can change it.
+- **Arena:** Colosseum, Ruined Colosseum or Holy Mountains. Only the host can change it.
 - **Health:** 1–10 per fighter (default 5). Only the host can change it, and changing it resets everyone's Ready.
 - **Colours:** pick one of 10. Each colour belongs to one player at a time.
 - **Bots:** the host can add bots (🤖 Add bot). They're always ready. Tap **Normal/Hard** to switch difficulty and ✕ to remove one.
 
+## Stats and damage
+
+Every fighter has stats (`src/arena/stats.js`), stored per player in the room state and fixed when a match starts. Today everyone gets the same base stats; character progression will add per-player bonuses on top (`p.bonus`).
+
+| Stat | Base | Meaning |
+|---|---|---|
+| attack | 100 | the character's attack number |
+| defense | 0 | the victim's defense number |
+| health | 50 HP | the lobby's health setting × 10 HP (one heart = 10 HP) |
+| healthRegen | 0 HP/s | health regained per second (the host ticks it once a second; fractions add up) |
+| mpRegen | 2 MP/s | MP bar regained per second |
+| critChance | 5 % | chance a hit is critical |
+| critMult | 150 % | damage of a critical hit |
+
+**Damage = attack_ratio × attack × 1 / (100 + defense)**, in hearts (× 10 for HP), rounded, at least 1 HP. The *attack_ratio* is each move's own percentage of the damage (`RATIO` in `sim.js`, editable per move in 🛠): ground attack hits 1, 2 and the finisher 100%, jump attack 100%, dash attack 100%, each spin hit 100%, the sweep strike's plunge 200%, the golden chariot 300%. At base stats a swing is 100% × 100 / 100 = 1 heart = 10 HP, exactly as before. **A critical hit deals 150% of the damage** (`critMult`, tunable). Because defense sits in the denominator it has diminishing returns (100 absorbs half, 300 three quarters, and it never reaches 100%), so stacking it is not worth it: attack, crit, health and regeneration compete with it. Pits ignore defense (2 hearts = 20 HP).
+
+The host's referee works the damage out (`match.js`) and sends it with the hit; the reducer only applies it (`hit` action: `dmg` in HP, `crit`; the sim only reports each hit's `ratio`). A floating number shows each hit (gold and bigger for a crit), the hearts round up (27 HP shows 3 hearts, and hovering a chip shows the exact HP). Every stat is in the 🛠 editor under *Stats (every fighter)*.
+
+## Character sheet and progression
+
+The **📜 Character** button (main menu and lobby; it shows how many points you have to spend) opens your character sheet: your level and XP, the six attributes with **+ / −** buttons, what that means in a fight ("a swing deals 11 HP, 17 on a crit"), and eight empty equipment slots waiting for items: **head, body, arms** (wearables), **hands** (weapons and shields), **legs, feet** and **two accessories**. The slot list is `EQUIPMENT_SLOTS` in `src/arena/progression.js`; the profile already keeps an `equipment` map (slot → item id) for when items arrive.
+
+- **XP:** 1 per HP of damage you deal, 30 per kill, 20 for finishing a match, 60 for winning. Level 2 needs 100 XP and each next level 50 more (max level 30). Each level gives **3 attribute points**, up to 25 per attribute.
+- **What a point buys:** attack +5, defense +5, health +5 HP, health regen +0.1 HP/s, MP regen +0.2 MP/s, critical chance +1%. Points can be taken back for free (Reset points).
+- **Where it lives:** your profile (XP and spent points) is saved in this browser (`localStorage`, `src/arena/progression.js`). In the lobby it is sent to the room as a `loadout` action, and the room re-checks it (known attributes, per-attribute cap, total within what the claimed level gives) and stores the stat bonuses on your player. Matches use them from the next start, on top of the base stats (and the debug tuning). The lobby shows each player's level.
+- **Not trusted yet:** the level is claimed by each browser, so a modified client could claim more. That is fine for friends; real protection would need a server.
+- Bots have no sheet and fight with the base stats.
+
+## Bot attributes
+
+In the lobby the host has a **📊** button on every bot. It opens a modal with the bot's final stats (attack, defense, health in HP, health regen, MP regen, critical chance and damage); changed fields are highlighted, and **Defaults** puts them back. The room stores them as bonuses over the base stats (the `botStats` action, host and lobby only, values clamped), so they combine with the debug tuning.
+
+They are **saved in the host's browser** (`bd-bots` in `localStorage`, by bot slot: `bot-1`, `bot-2`, ...). Every room the host creates from then on, a bot added to that slot comes with the saved attributes, match after match, until the host sets them back to the defaults. A bot with a 📊 button highlighted in gold has custom attributes.
+
+## Death animation
+
+When a fighter is eliminated (not when they fall into a pit, that has its own message) their body plays a short death built from the existing sprites, drawn behind the living (`renderer.death` in `src/arena/render.js`): the killing blow launches it away from the attacker; it tumbles through the knocked-down frames, bounces once and lands in a puff of dust with a ring of the fighter's colour; it lies there for 1.3 s, then goes grey and dissolves upward into wisps in the player's colour. It is purely visual and every player sees it. The sim has already removed the fighter, so it never blocks anyone.
+
 ## Debug mode
 
-The host can tune every gameplay number at run time. In the room or during a match, the host types the code **↑ ↑ ↓ ↓ ← → ← → J K** (attack, then taunt; **W W S S A D A D J K** works too). A 🛠 button appears for the host only, until the page is reloaded.
+The host can tune every gameplay number at run time. The host always has a 🛠 button (in the room and during a match) that opens the editor. Only the host sees it.
 
-- 🛠 opens an editor with every value, grouped: pace, movement, dash, each attack, getting hit, pits, MP, the spin, the sweep strike, the time freeze and bot reaction times. Changed values are highlighted, and each one has a ↺ to restore its default. **Reset all** goes back to the normal game.
+- 🛠 opens an editor with every value, grouped: pace, movement, dash, each attack, getting hit, pits, MP, the spin, the sweep strike, the time freeze, the camera and bot reaction times. Changed values are highlighted, and each one has a ↺ to restore its default. **Reset all** goes back to the normal game.
 - **Apply to next match** stores the values in the room. A match that is already running keeps its values; from the next match on, every browser in the room uses the new ones.
 - **Everyone is warned.** In the lobby, all players see a notice that the next match uses custom values. During such a match, a striped **DEBUG MODE** banner sits at the bottom of the arena. The room log also records each change.
 - Units: "game s" are slowed by the game speed (real seconds = game s ÷ speed), "real s" are not. Animations stretch to match tuned move durations.

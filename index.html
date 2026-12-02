@@ -5,32 +5,36 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#16151b" />
     <title>Boardiators</title>
-    <link rel="stylesheet" href="styles.css?v=0.25.0" />
+    <link rel="stylesheet" href="styles.css?v=0.31.0" />
     <!-- Cache busting: every file is loaded as "file?v=VERSION", so after an update the
          browser can never mix new and old files. Keep VERSION in sync with src/version.js
          (npm test checks it, and that every file in src/ is listed). -->
     <script type="importmap">
       {
         "imports": {
-          "./src/app.js": "./src/app.js?v=0.25.0",
-          "./src/fsm.js": "./src/fsm.js?v=0.25.0",
-          "./src/game.js": "./src/game.js?v=0.25.0",
-          "./src/music.js": "./src/music.js?v=0.25.0",
-          "./src/net.js": "./src/net.js?v=0.25.0",
-          "./src/net-config.js": "./src/net-config.js?v=0.25.0",
-          "./src/session.js": "./src/session.js?v=0.25.0",
-          "./src/sfx.js": "./src/sfx.js?v=0.25.0",
-          "./src/version.js": "./src/version.js?v=0.25.0",
-          "./src/arena/bot.js": "./src/arena/bot.js?v=0.25.0",
-          "./src/arena/input.js": "./src/arena/input.js?v=0.25.0",
-          "./src/arena/match.js": "./src/arena/match.js?v=0.25.0",
-          "./src/arena/render.js": "./src/arena/render.js?v=0.25.0",
-          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.25.0",
-          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.25.0",
-          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.25.0",
-          "./src/arena/maps.js": "./src/arena/maps.js?v=0.25.0",
-          "./src/arena/tuning.js": "./src/arena/tuning.js?v=0.25.0",
-          "./src/arena/sim.js": "./src/arena/sim.js?v=0.25.0"
+          "./src/app.js": "./src/app.js?v=0.31.0",
+          "./src/fsm.js": "./src/fsm.js?v=0.31.0",
+          "./src/game.js": "./src/game.js?v=0.31.0",
+          "./src/music.js": "./src/music.js?v=0.31.0",
+          "./src/net.js": "./src/net.js?v=0.31.0",
+          "./src/net-config.js": "./src/net-config.js?v=0.31.0",
+          "./src/session.js": "./src/session.js?v=0.31.0",
+          "./src/sfx.js": "./src/sfx.js?v=0.31.0",
+          "./src/version.js": "./src/version.js?v=0.31.0",
+          "./src/arena/bot.js": "./src/arena/bot.js?v=0.31.0",
+          "./src/arena/input.js": "./src/arena/input.js?v=0.31.0",
+          "./src/arena/match.js": "./src/arena/match.js?v=0.31.0",
+          "./src/arena/render.js": "./src/arena/render.js?v=0.31.0",
+          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.31.0",
+          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.31.0",
+          "./src/arena/ruins.js": "./src/arena/ruins.js?v=0.31.0",
+          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.31.0",
+          "./src/arena/maps.js": "./src/arena/maps.js?v=0.31.0",
+          "./src/arena/progression.js": "./src/arena/progression.js?v=0.31.0",
+          "./src/sheet.js": "./src/sheet.js?v=0.31.0",
+          "./src/arena/stats.js": "./src/arena/stats.js?v=0.31.0",
+          "./src/arena/tuning.js": "./src/arena/tuning.js?v=0.31.0",
+          "./src/arena/sim.js": "./src/arena/sim.js?v=0.31.0"
         }
       }
     </script>
@@ -58,6 +62,7 @@
             <input id="join-code" maxlength="5" placeholder="CODE" aria-label="Room code" />
             <button id="join">Join room</button>
           </div>
+          <button class="ghost sheet-open" type="button">📜 Character</button>
         </div>
 
         <label class="check">
@@ -104,6 +109,7 @@
         <p id="lobby-hint" class="hint"></p>
         <div class="row">
           <button id="leave-lobby" class="ghost">Leave</button>
+          <button class="ghost sheet-open" type="button">📜 Character</button>
           <button id="ready" class="primary">I'm ready</button>
           <button id="start" class="primary">Start game</button>
         </div>
@@ -228,6 +234,27 @@
           <button type="button" id="debug-reset" class="ghost small">Reset all</button>
           <button value="cancel" class="ghost">Cancel</button>
           <button type="button" id="debug-apply" class="primary">Apply to next match</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="sheet-dialog" class="modal sheet-modal" aria-labelledby="sheet-title">
+      <form method="dialog">
+        <h2 id="sheet-title">📜 Character sheet</h2>
+        <div id="sheet-body" class="sheet-body"></div>
+        <button class="primary" value="close">Done</button>
+      </form>
+    </dialog>
+
+    <dialog id="bot-dialog" class="modal bot-modal" aria-labelledby="bot-title">
+      <form method="dialog" id="bot-form">
+        <h2 id="bot-title">🤖 Bot attributes</h2>
+        <p class="hint">Set the bot's final stats for the next match. Defaults are what a new gladiator has. Health is in HP (10 per heart).</p>
+        <div id="bot-fields" class="bot-fields"></div>
+        <div class="row">
+          <button type="button" id="bot-reset" class="ghost small">Defaults</button>
+          <button value="cancel" class="ghost">Cancel</button>
+          <button type="button" id="bot-apply" class="primary">Apply</button>
         </div>
       </form>
     </dialog>

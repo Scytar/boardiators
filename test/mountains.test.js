@@ -96,7 +96,7 @@ test("'fall' action: 2 damage, host only, can eliminate", () => {
   const later = s.startsAt + 1;
   assert.ok(reduce(s, { type: 'fall', victim: 'b' }, 'b', later).error, 'clients cannot report falls');
   ok({ type: 'fall', victim: 'b' }, 'h', later);
-  assert.equal(s.players.find((p) => p.id === 'b').hp, 1);
+  assert.equal(s.players.find((p) => p.id === 'b').hp, 10, 'a pit takes 2 hearts = 20 HP');
   assert.equal(s.lastHit.fall, true);
   ok({ type: 'fall', victim: 'b' }, 'h', later);
   assert.equal(s.players.find((p) => p.id === 'b').alive, false);

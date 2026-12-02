@@ -12,7 +12,9 @@
 // Falling into a pit becomes a 'fall' action the same way.
 
 import { MAPS, MAP_IDS, DEFAULT_MAP } from './arena/maps.js';
-import { sanitizeTuning, tuningCount, fallDamageFor } from './arena/tuning.js';
+import { sanitizeTuning, tuningCount, fallDamageFor, statOverridesFor } from './arena/tuning.js';
+import { buildStats, HP_PER_HEART, STAT_DEFS, BOT_HP } from './arena/stats.js';
+import { sanitizePoints, bonusFromPoints, MAX_LEVEL } from './arena/progression.js';
 
 // All tunable numbers live here.
 export const RULES = Object.freeze({
@@ -134,7 +136,7 @@ const handlers = {
     const c = [COLORS[seat], ...COLORS].find((x) => !owners.has(x.id));
     s.players.push({
       id: sender, name: cleanName, seat, colorId: c.id, color: c.hex, colorName: c.name,
-      connected: true, ready: false, alive: true, hp: s.settings.maxHp,
+      connected: true, ready: false, alive: true, ...vitals(s.settings.maxHp),
     });
     s.players.sort((a, b) => a.seat - b.seat);
     log(s, `${cleanName} entered the arena`);
@@ -216,9 +218,48 @@ const handlers = {
     if (changed) {
       for (const p of s.players) {
         p.ready = Boolean(p.bot); // everyone re-confirms the new rules
-        p.hp = next.maxHp;
+        Object.assign(p, vitals(next.maxHp, {}, p.bonus));
       }
     }
+  },
+
+  // ---- character sheet: how I spent my attribute points (lobby only; arena/progression.js) ----
+  // The client says its level and its points; the room re-checks them (per-stat caps, total
+  // within what that level gives) and turns them into stat bonuses for the next match.
+  loadout(s, { points, level }, sender) {
+    if (s.phase !== Phase.LOBBY) return 'The character sheet is locked during a game';
+    const p = playerById(s, sender);
+    if (!p || p.bot) return 'Invalid loadout';
+    const lv = clamp(Math.round(Number(level)) || 1, 1, MAX_LEVEL);
+    p.level = lv;
+    p.points = sanitizePoints(points, lv);
+    p.bonus = bonusFromPoints(p.points);
+    Object.assign(p, vitals(s.settings.maxHp, {}, p.bonus));
+  },
+
+  // ---- bots (host only, lobby): the host sets a bot's attributes ----
+  // `values` are the final stats the host wants (attack, defense, health in HP, ...); the room
+  // keeps them as bonuses over the base stats, like a player's progression.
+  botStats(s, { id, values }, sender) {
+    if (sender !== s.hostId) return 'Only the host can set bot attributes';
+    if (s.phase !== Phase.LOBBY) return 'Attributes are locked during a game';
+    const p = playerById(s, id);
+    if (!p?.bot) return 'Not a bot';
+    if (!values || typeof values !== 'object') return 'Invalid attributes';
+    const bonus = {};
+    for (const [key, , , min, max, , def] of STAT_DEFS) {
+      const n = Number(values[key]);
+      if (!Number.isFinite(n)) continue;
+      const d = Math.round((clamp(n, min, max) - def) * 1000) / 1000;
+      if (d) bonus[key] = d;
+    }
+    const hp = Number(values.health);
+    if (Number.isFinite(hp)) {
+      const d = clamp(Math.round(hp), BOT_HP[0], BOT_HP[1]) - s.settings.maxHp * HP_PER_HEART;
+      if (d) bonus.health = d;
+    }
+    p.bonus = bonus;
+    Object.assign(p, vitals(s.settings.maxHp, {}, bonus));
   },
 
   // ---- debug mode: the host changes gameplay values for the next match ----
@@ -255,8 +296,10 @@ const handlers = {
     if (s.players.length < RULES.minPlayers) return `Need at least ${RULES.minPlayers} players`;
     const waiting = notReady(s);
     if (waiting.length) return `Waiting for ${waiting.map((p) => p.name).join(', ')} to be ready`;
-    for (const p of s.players) Object.assign(p, { alive: true, hp: s.settings.maxHp });
-    Object.assign(s, { phase: Phase.PLAYING, startsAt: now + RULES.countdownMs, matchId: s.matchId + 1, winnerId: null, lastHit: null, matchTuning: { ...(s.tuning ?? {}) } });
+    const matchTuning = { ...(s.tuning ?? {}) };
+    // everyone's stats for this match: the base stats (debug-tuned) plus their progression bonus (p.bonus, from their loadout)
+    for (const p of s.players) Object.assign(p, { alive: true }, vitals(s.settings.maxHp, statOverridesFor(matchTuning), p.bonus));
+    Object.assign(s, { phase: Phase.PLAYING, startsAt: now + RULES.countdownMs, matchId: s.matchId + 1, winnerId: null, lastHit: null, matchTuning });
     log(s, 'Let the games begin!');
   },
 
@@ -264,25 +307,27 @@ const handlers = {
     if (sender !== s.hostId) return 'Only the host can restart';
     if (s.phase !== Phase.OVER) return 'Game is not over';
     s.players = s.players.filter((p) => p.connected);
-    for (const p of s.players) Object.assign(p, { alive: true, hp: s.settings.maxHp, ready: Boolean(p.bot) });
+    for (const p of s.players) Object.assign(p, { alive: true, ...vitals(s.settings.maxHp, {}, p.bonus), ready: Boolean(p.bot) });
     Object.assign(s, { phase: Phase.LOBBY, winnerId: null, lastHit: null, startsAt: 0 });
     log(s, 'Back to the lobby');
   },
 
   // ---- match: the host's arena reports a sword hit (host only) ----
   // kind: 'sweep' (knocked down, no damage) or 'pin' (the sweep strike's plunge).
-  hit(s, { by, victim, dir, dmg = 1, kind }, sender, now) {
+  // dmg: whole HP, already worked out by the referee from attack, defense and crit (see arena/stats.js).
+  hit(s, { by, victim, dir, dmg = HP_PER_HEART, crit = false, kind }, sender, now) {
     if (sender !== s.hostId) return 'Only the host referees hits';
     if (s.phase !== Phase.PLAYING) return 'Not playing';
     if (now < s.startsAt) return 'Not started';
     const a = playerById(s, by);
     const v = playerById(s, victim);
     if (!a?.alive || !v?.alive || a.id === v.id) return 'Invalid hit';
-    const k = ['sweep', 'pin', 'chariot'].includes(kind) ? kind : undefined;
-    const damage = k === 'sweep' ? 0 : Math.max(1, Math.min(3, Math.round(Number(dmg)) || 1)); // the spin: 1 per MP section; the plunge: 2
+    const k = ['sweep', 'pin', 'chariot', 'chain'].includes(kind) ? kind : undefined;
+    const damage = k === 'sweep' ? 0 : clamp(Math.round(Number(dmg)) || 1, 1, MAX_HIT);
+    const isCrit = damage > 0 && crit === true;
     v.hp = Math.max(0, v.hp - damage);
     const seq = (s.lastHit?.seq ?? 0) + 1;
-    s.lastHit = { seq, by: a.id, victim: v.id, dir: dir < 0 ? -1 : 1, hp: v.hp, ...(k ? { kind: k } : {}) };
+    s.lastHit = { seq, by: a.id, victim: v.id, dir: dir < 0 ? -1 : 1, hp: v.hp, dmg: damage, ...(isCrit ? { crit: true } : {}), ...(k ? { kind: k } : {}) };
     if (k === 'sweep') {
       log(s, `${a.name} swept ${v.name} off their feet`);
       return;
@@ -291,8 +336,23 @@ const handlers = {
       log(s, `${a.name} slew ${v.name}!`);
       eliminate(s, v);
     } else {
-      const how = k === 'pin' ? `${a.name} skewered ${v.name}` : k === 'chariot' ? `${a.name}'s golden chariot trampled ${v.name}` : damage > 1 ? `${a.name}'s spin hit ${v.name}` : `${a.name} hit ${v.name}`;
-      log(s, `${how}${damage > 1 ? ` for ${damage}` : ''} (${v.hp}♥ left)`);
+      const how = k === 'pin' ? `${a.name} skewered ${v.name}` : k === 'chariot' ? `${a.name}'s golden chariot trampled ${v.name}` : `${a.name} hit ${v.name}`;
+      log(s, `${isCrit ? 'CRITICAL! ' : ''}${how} for ${damage} (${v.hp}/${v.maxHp} HP left)`);
+    }
+  },
+
+  // ---- match: the host's arena ticks health regeneration once a second (host only) ----
+  regen(s, _a, sender, now) {
+    if (sender !== s.hostId) return 'Only the host referees regeneration';
+    if (s.phase !== Phase.PLAYING) return 'Not playing';
+    if (now < s.startsAt) return 'Not started';
+    for (const p of s.players) {
+      const rate = p.stats?.healthRegen ?? 0;
+      if (!p.alive || rate <= 0 || p.hp >= p.maxHp) continue;
+      p.regenAcc = (p.regenAcc ?? 0) + rate; // fractions of an HP add up
+      const whole = Math.floor(p.regenAcc);
+      p.regenAcc -= whole;
+      p.hp = Math.min(p.maxHp, p.hp + whole);
     }
   },
 
@@ -303,17 +363,26 @@ const handlers = {
     if (now < s.startsAt) return 'Not started';
     const v = playerById(s, victim);
     if (!v?.alive) return 'Invalid fall';
-    v.hp = Math.max(0, v.hp - fallDamageFor(s.matchTuning, RULES.fallDamage));
+    const damage = fallDamageFor(s.matchTuning, RULES.fallDamage) * HP_PER_HEART; // pits ignore defense
+    v.hp = Math.max(0, v.hp - damage);
     const seq = (s.lastHit?.seq ?? 0) + 1;
-    s.lastHit = { seq, by: null, victim: v.id, dir: 0, hp: v.hp, fall: true };
+    s.lastHit = { seq, by: null, victim: v.id, dir: 0, hp: v.hp, dmg: damage, fall: true };
     if (v.hp <= 0) {
       log(s, `${v.name} fell to their doom!`);
       eliminate(s, v);
     } else {
-      log(s, `${v.name} fell into the abyss (${v.hp}♥ left)`);
+      log(s, `${v.name} fell into the abyss for ${damage} (${v.hp}/${v.maxHp} HP left)`);
     }
   },
 };
+
+const MAX_HIT = 9999;
+
+/** A fighter's health and stats at full health. `hearts`: the lobby's health setting; `values`: stat overrides. */
+function vitals(hearts, values = {}, bonus = {}) {
+  const stats = buildStats(hearts, values, bonus);
+  return { hp: stats.health, maxHp: stats.health, stats, regenAcc: 0 };
+}
 
 /** Display name of the room's arena. */
 export const mapName = (s) => (MAPS[s.settings.map] ?? MAPS[DEFAULT_MAP]).name;

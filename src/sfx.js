@@ -246,6 +246,14 @@ export const sfx = {
     if (tier >= 2) tone(55, { at: 0.05, dur: 0.3 + (tier - 2) * 0.2, type: 'sine', vol: 0.5 }); // low thump
     if (tier >= 3) tone(55, { at: 0.42, dur: 0.25, type: 'sine', vol: 0.4 }); // ...and a heartbeat
   },
+  /** A critical hit, layered over the normal hit sound: a crunch, a crack and a bright ring. */
+  crit: () => {
+    noise({ dur: 0.07, vol: 0.7, freq: 7000 }); // the crack
+    noise({ at: 0.015, dur: 0.22, vol: 0.55, freq: 1400 }); // the crunch
+    tone(95, { dur: 0.25, type: 'sawtooth', vol: 0.35, slideTo: 40 }); // a heavy thud
+    tone(1320, { at: 0.02, dur: 0.22, type: 'square', vol: 0.12, slideTo: 880 });
+    tone(2640, { at: 0.03, dur: 0.35, type: 'triangle', vol: 0.18 }); // the ring
+  },
   block: () => {
     tone(1800, { dur: 0.12, type: 'triangle', vol: 0.3 });
     tone(2700, { dur: 0.1, type: 'sine', vol: 0.2 });

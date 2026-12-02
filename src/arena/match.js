@@ -25,6 +25,7 @@
 //   m.onState(state)      call for every new game state
 //   m.stop()
 
+import { computeDamage } from './stats.js';
 import { SIM_DT, TIME_SCALE, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, timeFreeze, applyHit, knockDown, pin, findHits, pack, unpack, PHYS } from './sim.js';
 import { botInput } from './bot.js';
 import { applyTuning } from './tuning.js';
@@ -63,6 +64,7 @@ export function startMatch({ session, input }) {
   const mercyUntil = new Map(); // referee: victim id → host time until they can be hit again
   const seenFalls = new Map(); // referee: fighter id → last fallId turned into damage
   const seenSpecials = new Map(); // fighter id → last special (spId) whose freeze I've applied
+  let nextRegen = 0; // referee: host time of the next health-regeneration tick
   let acc = 0;
   let last = performance.now();
   let steps = 0;
@@ -83,6 +85,7 @@ export function startMatch({ session, input }) {
     for (const [id, L] of locals) {
       if (!alive(id)) continue;
       const inp = L.bot ? (frozen || L.f.freeze > 0 ? null : botInput(L.f, fightersFor(id), L.mem, L.difficulty, SIM_DT)) : myInput;
+      L.f.mpRegen = player(id)?.stats?.mpRegen; // each fighter's own MP regeneration stat
       stepFighter(L.f, inp, SIM_DT, frozen);
       if (L.f.state === 'fallen' && L.f.t >= PHYS.respawnTime * TIME_SCALE) { // f.t is game time; respawnTime is real seconds
         respawnFighter(L.f, farthestSpot(fightersFor(id).filter((f) => f.state !== 'fallen').map((f) => f.x)));
@@ -111,9 +114,15 @@ export function startMatch({ session, input }) {
     for (const hit of findHits(bodies, seenSwings)) {
       if ((mercyUntil.get(hit.victim) ?? 0) > now) continue;
       // a sweep gives no mercy (the plunge has to land); the pin's lasts while they lie there
-      const mercy = hit.kind === 'sweep' ? 0 : hit.kind === 'pin' ? PHYS.invulnerable + PHYS.knockedDownTime - PHYS.pinnedAt : PHYS.invulnerable;
+      const mercy = hit.kind === 'sweep' || hit.kind === 'chain' ? 0 : hit.kind === 'pin' ? PHYS.invulnerable + PHYS.knockedDownTime - PHYS.pinnedAt : PHYS.invulnerable;
       if (mercy) mercyUntil.set(hit.victim, now + (mercy * 1000) / TIME_SCALE);
-      session.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg: hit.dmg, kind: hit.kind });
+      // attack_ratio × attack × 1/(100 + defense), see arena/stats.js
+      const { dmg, crit } = computeDamage(hit.ratio, player(hit.by)?.stats, player(hit.victim)?.stats);
+      session.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg, crit, kind: hit.kind });
+    }
+    if (now >= nextRegen) { // health regeneration ticks once a second
+      nextRegen = now + 1000;
+      if (session.state.players.some((p) => p.alive && p.hp < p.maxHp && (p.stats?.healthRegen ?? 0) > 0)) session.dispatch({ type: 'regen' });
     }
     if (seenSwings.size > 500) seenSwings.clear(); // old swings are long over
     for (const b of bodies) {
@@ -191,7 +200,7 @@ export function startMatch({ session, input }) {
       if (h && h.seq > lastHitSeq) {
         lastHitSeq = h.seq;
         const L = locals.get(h.victim);
-        if (L && !h.fall) (h.kind === 'sweep' ? knockDown : h.kind === 'pin' ? pin : applyHit)(L.f, h.dir);
+        if (L && !h.fall) (h.kind === 'sweep' ? knockDown : h.kind === 'pin' ? pin : (f, d) => applyHit(f, d, h.kind === 'chain'))(L.f, h.dir);
       }
     },
     /** My own fighter (null when spectating). */
