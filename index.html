@@ -5,36 +5,48 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#16151b" />
     <title>Boardiators</title>
-    <link rel="stylesheet" href="styles.css?v=0.31.0" />
+    <link rel="stylesheet" href="styles.css?v=0.39.0" />
     <!-- Cache busting: every file is loaded as "file?v=VERSION", so after an update the
          browser can never mix new and old files. Keep VERSION in sync with src/version.js
          (npm test checks it, and that every file in src/ is listed). -->
     <script type="importmap">
       {
         "imports": {
-          "./src/app.js": "./src/app.js?v=0.31.0",
-          "./src/fsm.js": "./src/fsm.js?v=0.31.0",
-          "./src/game.js": "./src/game.js?v=0.31.0",
-          "./src/music.js": "./src/music.js?v=0.31.0",
-          "./src/net.js": "./src/net.js?v=0.31.0",
-          "./src/net-config.js": "./src/net-config.js?v=0.31.0",
-          "./src/session.js": "./src/session.js?v=0.31.0",
-          "./src/sfx.js": "./src/sfx.js?v=0.31.0",
-          "./src/version.js": "./src/version.js?v=0.31.0",
-          "./src/arena/bot.js": "./src/arena/bot.js?v=0.31.0",
-          "./src/arena/input.js": "./src/arena/input.js?v=0.31.0",
-          "./src/arena/match.js": "./src/arena/match.js?v=0.31.0",
-          "./src/arena/render.js": "./src/arena/render.js?v=0.31.0",
-          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.31.0",
-          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.31.0",
-          "./src/arena/ruins.js": "./src/arena/ruins.js?v=0.31.0",
-          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.31.0",
-          "./src/arena/maps.js": "./src/arena/maps.js?v=0.31.0",
-          "./src/arena/progression.js": "./src/arena/progression.js?v=0.31.0",
-          "./src/sheet.js": "./src/sheet.js?v=0.31.0",
-          "./src/arena/stats.js": "./src/arena/stats.js?v=0.31.0",
-          "./src/arena/tuning.js": "./src/arena/tuning.js?v=0.31.0",
-          "./src/arena/sim.js": "./src/arena/sim.js?v=0.31.0"
+          "./src/app.js": "./src/app.js?v=0.39.0",
+          "./src/fsm.js": "./src/fsm.js?v=0.39.0",
+          "./src/game.js": "./src/game.js?v=0.39.0",
+          "./src/music.js": "./src/music.js?v=0.39.0",
+          "./src/hub.js": "./src/hub.js?v=0.39.0",
+          "./src/room.js": "./src/room.js?v=0.39.0",
+          "./src/loopback.js": "./src/loopback.js?v=0.39.0",
+          "./src/server-config.js": "./src/server-config.js?v=0.39.0",
+          "./src/session.js": "./src/session.js?v=0.39.0",
+          "./src/account.js": "./src/account.js?v=0.39.0",
+          "./src/netmonitor.js": "./src/netmonitor.js?v=0.39.0",
+          "./src/expedition-ui.js": "./src/expedition-ui.js?v=0.39.0",
+          "./src/sfx.js": "./src/sfx.js?v=0.39.0",
+          "./src/version.js": "./src/version.js?v=0.39.0",
+          "./src/arena/bot.js": "./src/arena/bot.js?v=0.39.0",
+          "./src/arena/input.js": "./src/arena/input.js?v=0.39.0",
+          "./src/arena/netmatch.js": "./src/arena/netmatch.js?v=0.39.0",
+          "./src/arena/authority.js": "./src/arena/authority.js?v=0.39.0",
+          "./src/arena/inputcodec.js": "./src/arena/inputcodec.js?v=0.39.0",
+          "./src/arena/render.js": "./src/arena/render.js?v=0.39.0",
+          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.39.0",
+          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.39.0",
+          "./src/arena/ruins.js": "./src/arena/ruins.js?v=0.39.0",
+          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.39.0",
+          "./src/arena/maps.js": "./src/arena/maps.js?v=0.39.0",
+          "./src/arena/progression.js": "./src/arena/progression.js?v=0.39.0",
+          "./src/sheet.js": "./src/sheet.js?v=0.39.0",
+          "./src/arena/items.js": "./src/arena/items.js?v=0.39.0",
+          "./src/arena/power.js": "./src/arena/power.js?v=0.39.0",
+          "./src/arena/campaign.js": "./src/arena/campaign.js?v=0.39.0",
+          "./src/arena/grove.js": "./src/arena/grove.js?v=0.39.0",
+          "./src/arena/expeditions.js": "./src/arena/expeditions.js?v=0.39.0",
+          "./src/arena/stats.js": "./src/arena/stats.js?v=0.39.0",
+          "./src/arena/tuning.js": "./src/arena/tuning.js?v=0.39.0",
+          "./src/arena/sim.js": "./src/arena/sim.js?v=0.39.0"
         }
       }
     </script>
@@ -51,23 +63,34 @@
         </div>
         <p class="tagline">Four gladiators. One arena. Last one standing wins.</p>
 
+        <div id="account" class="account" hidden>
+          <div id="google-btn"></div>
+          <p id="account-hint" class="hint">Sign in to keep your character on the server. Guests can play too.</p>
+          <div id="account-user" class="account-user" hidden>
+            <span>👤 <b id="account-name"></b></span>
+            <button id="signout" class="ghost" type="button">Sign out</button>
+          </div>
+        </div>
+
         <label class="field">
           <span>Your name</span>
           <input id="name" maxlength="16" autocomplete="nickname" placeholder="Gladiator" />
         </label>
 
         <div class="menu-actions">
-          <button id="create" class="primary">Create room</button>
+          <button id="quick-join" class="primary">⚡ Quick join</button>
+          <button id="create">Create room</button>
           <div class="join-row">
             <input id="join-code" maxlength="5" placeholder="CODE" aria-label="Room code" />
             <button id="join">Join room</button>
           </div>
           <button class="ghost sheet-open" type="button">📜 Character</button>
+          <button id="expedition-open" class="ghost" type="button" hidden>🧭 Expeditions</button>
         </div>
 
         <label class="check">
           <input type="checkbox" id="local-mode" />
-          <span>Offline test mode <small>(tabs in this browser only)</small></span>
+          <span>Offline mode <small>(play against bots, no server needed)</small></span>
         </label>
 
         <p class="version" id="version"></p>
@@ -87,12 +110,32 @@
 
         <div class="settings" id="settings">
           <label class="setting">
+            <span class="setting-label">Mode</span>
+            <select id="mode-select">
+              <option value="arena">⚔ Arena (everyone against everyone)</option>
+              <option value="campaign">🌳 Campaign (co-op against creatures)</option>
+            </select>
+          </label>
+          <label class="setting" id="arena-setting">
             <span class="setting-label">Arena</span>
             <select id="map-select"></select>
           </label>
+          <label class="setting campaign-setting" hidden>
+            <span class="setting-label">Mission</span>
+            <select id="mission-select"></select>
+          </label>
+          <label class="setting campaign-setting" hidden>
+            <span class="setting-label">Difficulty</span>
+            <select id="difficulty-select"></select>
+          </label>
+          <p id="campaign-note" class="hint small-text" hidden></p>
           <label class="setting">
             <span class="setting-label">Health <b id="hp-val"></b></span>
             <input type="range" id="hp-input" step="1" />
+          </label>
+          <label class="setting setting-switch">
+            <span class="setting-label">🔒 Private room <small>(hidden from Quick join)</small></span>
+            <input type="checkbox" id="private-input" role="switch" />
           </label>
           <p id="settings-note" class="hint small-text"></p>
           <p id="debug-notice" class="debug-notice" hidden></p>
@@ -125,6 +168,7 @@
             <div id="hurt-vignette" class="hurt-vignette"></div>
           </div>
           <div id="hud" class="hud-top"></div>
+          <div id="campaign-hud" class="campaign-hud" role="status" hidden></div>
           <!-- Everyone sees this while a match runs with debug-tuned gameplay values -->
           <div id="debug-banner" class="debug-banner" role="status" hidden></div>
           <!-- Your MP (only you see it): 3 sections; the lighter part is what you're charging -->
@@ -221,6 +265,8 @@
     <button id="chat-btn" class="chat-btn" type="button" aria-label="Open chat (T)" title="Chat (T)">💬<b id="chat-unread" class="chat-unread" hidden></b></button>
     <div id="chat-peek" class="chat-peek" aria-hidden="true"></div>
 
+    <div id="net-monitor" class="net-monitor" data-level="wait" role="status" aria-live="off" hidden><span class="net-dot"></span><b id="net-text">…</b></div>
+
     <button id="settings-btn" class="settings-btn open-audio" type="button" aria-label="Audio settings" title="Audio settings">⚙</button>
     <!-- Debug mode (host only, unlocked with ↑ ↑ ↓ ↓ ← → ← → J K) -->
     <button id="debug-btn" class="debug-btn" type="button" aria-label="Debug: gameplay values" title="Debug: gameplay values" hidden>🛠</button>
@@ -242,6 +288,14 @@
       <form method="dialog">
         <h2 id="sheet-title">📜 Character sheet</h2>
         <div id="sheet-body" class="sheet-body"></div>
+        <button class="primary" value="close">Done</button>
+      </form>
+    </dialog>
+
+    <dialog id="expedition-dialog" class="modal sheet-modal" aria-labelledby="expedition-title">
+      <form method="dialog">
+        <h2 id="expedition-title">🧭 Expeditions</h2>
+        <div id="expedition-body" class="sheet-body"></div>
         <button class="primary" value="close">Done</button>
       </form>
     </dialog>

@@ -51,10 +51,10 @@ test('XP adds up and reports level-ups; the profile survives bad storage', () =>
   const r = addXp({ xp: 90, points: {} }, 270);
   assert.equal(r.profile.xp, 360);
   assert.equal(r.levelsGained, 2); // 100 → L2, +150 → L3 (250), 360 is inside L3
-  assert.deepEqual(sanitizeProfile({ xp: -5, points: { attack: 9 } }), { xp: 0, points: {}, equipment: {} });
+  assert.deepEqual(sanitizeProfile({ xp: -5, points: { attack: 9 } }), { xp: 0, gold: 0, points: {}, equipment: {} });
   const store = {};
   saveProfile((k, v) => (store[k] = v), { xp: 130, points: { attack: 1 } });
-  assert.deepEqual(loadProfile((k) => store[k]), { xp: 130, points: { attack: 1 }, equipment: {} });
+  assert.deepEqual(loadProfile((k) => store[k]), { xp: 130, gold: 0, points: { attack: 1 }, equipment: {} });
   assert.deepEqual(loadProfile(() => 'not json'), defaultProfile());
   assert.deepEqual(loadProfile(() => null), defaultProfile());
 });

@@ -21,6 +21,8 @@ import { lineY } from './maps.js';
 const HW = PHYS.width / 2;
 
 export const BOT_REACT = { normal: 0.32, hard: 0.14 }; // seconds between decisions
+// `difficulty` can also be a number: the seconds between decisions (the campaign's enemies, see arena/campaign.js).
+const isHard = (d) => d === 'hard' || (typeof d === 'number' && d <= 0.5);
 
 export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, rand = Math.random) {
   mem.wait = (mem.wait ?? 0) - dt;
@@ -45,7 +47,7 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   if ((me.state === 'attacking' || me.state === 'attacking-2') && mem.chained !== me.atkId) {
     const t = nearest(me, others);
     mem.chained = me.atkId;
-    if (t && Math.abs(t.x - me.x) < PHYS.attackReach + PHYS.width && Math.abs(t.y - me.y) < PHYS.height && rand() < (difficulty === 'hard' ? 0.9 : 0.6)) {
+    if (t && Math.abs(t.x - me.x) < PHYS.attackReach + PHYS.width && Math.abs(t.y - me.y) < PHYS.height && rand() < (isHard(difficulty) ? 0.9 : 0.6)) {
       return { ...NO_INPUT, attack: true };
     }
   }
@@ -59,7 +61,7 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
     terrain(me, mem, out);
     return { ...out, x: mem.x ?? 0, down: Boolean(mem.down), jumpHeld: mem.hold > 0 };
   }
-  mem.wait = (BOT_REACT[difficulty] ?? BOT_REACT.normal) * (0.75 + rand() * 0.5);
+  mem.wait = (typeof difficulty === 'number' ? difficulty : BOT_REACT[difficulty] ?? BOT_REACT.normal) * (0.75 + rand() * 0.5);
 
   const target = nearest(me, others);
   if (!target || me.state === 'hit-recovery' || me.state === 'fallen') {
@@ -109,17 +111,17 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
 
   // Hard bots dodge a swing that's coming at them.
   mem.attackNext = false;
-  if (difficulty === 'hard' && target.state in ATTACKS && adx < reach * 1.4 && !out.attack && rand() < 0.6) {
+  if (isHard(difficulty) && target.state in ATTACKS && adx < reach * 1.4 && !out.attack && rand() < 0.6) {
     if (me.grounded && rand() < 0.5) {
       out.jump = true;
       mem.hold = 0.3;
     } else if (clearPath(me, -dir)) out.dash = -dir;
-  } else if (!busy && !out.attack && me.dashCd <= 0 && adx > reach && adx < 230 && Math.abs(dy) < PHYS.height && clearPath(me, dir) && rand() < (difficulty === 'hard' ? 0.35 : 0.15)) {
+  } else if (!busy && !out.attack && me.dashCd <= 0 && adx > reach && adx < 230 && Math.abs(dy) < PHYS.height && clearPath(me, dir) && rand() < (isHard(difficulty) ? 0.35 : 0.15)) {
     out.dash = dir; // dash attack: dash in now, swing on the next frame
     mem.x = dir;
     mem.attackNext = true;
     mem.wait = Math.min(mem.wait, 0.1);
-  } else if (adx > 480 && me.dashCd <= 0 && !busy && clearPath(me, dir) && rand() < (difficulty === 'hard' ? 0.45 : 0.25)) {
+  } else if (adx > 480 && me.dashCd <= 0 && !busy && clearPath(me, dir) && rand() < (isHard(difficulty) ? 0.45 : 0.25)) {
     out.dash = dir; // close the distance quickly
   }
 
@@ -128,7 +130,7 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   const sections = chargedSections(me.mp ?? 0);
   const level = Math.abs(dy) < PHYS.height;
   if (sections >= 1 && me.grounded && !busy && !out.attack && level) {
-    const hard = difficulty === 'hard';
+    const hard = isHard(difficulty);
     let k = 0;
     if (sections >= 3 && adx < 900 && rand() < (hard ? 0.25 : 0.12)) k = 3;
     else if (sections >= 2 && adx < 120 && rand() < (hard ? 0.3 : 0.15)) k = 2;

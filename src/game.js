@@ -15,6 +15,8 @@ import { MAPS, MAP_IDS, DEFAULT_MAP } from './arena/maps.js';
 import { sanitizeTuning, tuningCount, fallDamageFor, statOverridesFor } from './arena/tuning.js';
 import { buildStats, HP_PER_HEART, STAT_DEFS, BOT_HP } from './arena/stats.js';
 import { sanitizePoints, bonusFromPoints, MAX_LEVEL } from './arena/progression.js';
+import { ITEM_STATS } from './arena/items.js';
+import { MISSIONS, MISSION_IDS, DEFAULT_MISSION, DIFFICULTY_IDS, ENEMY_KINDS, BOSS_SUMMONS, stageOf, stageCount, isBossStage, enemyBonus, GATHER_MS } from './arena/campaign.js';
 
 // All tunable numbers live here.
 export const RULES = Object.freeze({
@@ -57,7 +59,7 @@ export function createGame(hostId) {
   return {
     phase: Phase.LOBBY,
     hostId,
-    settings: { maxHp: RULES.hpDefault, map: DEFAULT_MAP },
+    settings: { maxHp: RULES.hpDefault, map: DEFAULT_MAP, private: false, mode: 'arena', mission: DEFAULT_MISSION, difficulty: 'normal' }, // private: hidden from Quick join (the code still works). mode: 'arena' (PvP) or 'campaign' (PvE, see arena/campaign.js)
     tuning: {}, // debug mode: gameplay values the host changed ({ path: number }, see arena/tuning.js)
     matchTuning: {}, // ...and the ones the current/last match runs with (copied at start)
     players: [],
@@ -65,6 +67,7 @@ export function createGame(hostId) {
     startsAt: 0, // host time when fighters may move (after the countdown)
     matchId: 0, // increments per match, so the arena can tell matches apart
     winnerId: null,
+    campaign: null, // campaign mode: { missionId, difficulty, stage, stages, map, wave, waves, enemies: [{ id, kind, name, color, hp, maxHp, alive, stats }], nextEnemy, phase, gatherAt, waypoint, summons } — see startCampaign
     lastHit: null, // { seq, by, victim, dir, hp } — the arena applies the knockback
     log: [],
     chat: [], // { seq, by, name, color, text, at } — last RULES.chatHistory messages
@@ -98,6 +101,11 @@ export function uniqueName(s, name) {
 }
 
 export const playerById = (s, id) => s.players.find((p) => p.id === id);
+/** A player or, in the campaign, an enemy (enemy ids start with "e"). Enemies look like players: id, name, color, hp, maxHp, alive, stats. */
+export const entityById = (s, id) => playerById(s, id) ?? s.campaign?.enemies.find((e) => e.id === id);
+export const isEnemyId = (id) => typeof id === 'string' && id[0] === 'e';
+/** The minimum number of players to start: a campaign can be played alone. */
+export const minPlayersFor = (s) => (s.settings.mode === 'campaign' ? 1 : RULES.minPlayers);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 /** Lobby: who still has to press Ready (the host doesn't need to). */
@@ -197,6 +205,15 @@ const handlers = {
       if (p.alive) eliminate(s, p);
     }
     log(s, `${p.name} left`);
+    if (sender === s.hostId) {
+      // The room belongs to whoever is still here: the longest-seated connected human takes over.
+      const next = s.players.find((x) => x.connected && !x.bot);
+      s.hostId = next ? next.id : null;
+      if (next) {
+        next.ready = true; // the host never has to press Ready
+        log(s, `${next.name} is now the host`);
+      }
+    }
   },
 
   settings(s, { patch }, sender) {
@@ -213,8 +230,24 @@ const handlers = {
       if (!MAP_IDS.includes(patch.map)) return 'Unknown arena';
       next.map = patch.map;
     }
-    const changed = JSON.stringify(next) !== JSON.stringify(s.settings);
+    if ('private' in patch) next.private = patch.private === true;
+    if ('mode' in patch) {
+      if (patch.mode !== 'arena' && patch.mode !== 'campaign') return 'Unknown game mode';
+      next.mode = patch.mode;
+    }
+    if ('mission' in patch) {
+      if (!MISSIONS[patch.mission]?.available) return 'That mission is not ready yet';
+      next.mission = patch.mission;
+    }
+    if ('difficulty' in patch) {
+      if (!DIFFICULTY_IDS.includes(patch.difficulty)) return 'Unknown difficulty';
+      next.difficulty = patch.difficulty;
+    }
+    // Who can find the room is not a rule of the game: it doesn't make everyone re-confirm Ready.
+    const changed = next.maxHp !== s.settings.maxHp || next.map !== s.settings.map || next.mode !== s.settings.mode || next.mission !== s.settings.mission || next.difficulty !== s.settings.difficulty;
+    const visibilityChanged = next.private !== Boolean(s.settings.private);
     s.settings = next;
+    if (visibilityChanged) log(s, next.private ? 'The room is now private' : 'The room is now public');
     if (changed) {
       for (const p of s.players) {
         p.ready = Boolean(p.bot); // everyone re-confirms the new rules
@@ -233,7 +266,24 @@ const handlers = {
     const lv = clamp(Math.round(Number(level)) || 1, 1, MAX_LEVEL);
     p.level = lv;
     p.points = sanitizePoints(points, lv);
-    p.bonus = bonusFromPoints(p.points);
+    p.pointBonus = bonusFromPoints(p.points);
+    p.bonus = mergeBonus(p.pointBonus, p.gear);
+    Object.assign(p, vitals(s.settings.maxHp, {}, p.bonus));
+  },
+
+  // ---- lobby: the room (never a player's browser) says what a signed-in player's worn items add ----
+  gear(s, { id, bonus }, sender) {
+    if (sender !== s.hostId) return 'Only the room sets gear';
+    if (s.phase !== Phase.LOBBY) return 'The character sheet is locked during a game';
+    const p = playerById(s, id);
+    if (!p || p.bot) return 'Invalid gear';
+    const gear = {};
+    for (const k of ITEM_STATS) {
+      const v = Number(bonus?.[k]);
+      if (Number.isFinite(v) && v > 0) gear[k] = Math.min(v, 5000);
+    }
+    p.gear = gear;
+    p.bonus = mergeBonus(p.pointBonus ?? bonusFromPoints(p.points), gear);
     Object.assign(p, vitals(s.settings.maxHp, {}, p.bonus));
   },
 
@@ -293,14 +343,17 @@ const handlers = {
   start(s, _a, sender, now) {
     if (sender !== s.hostId) return 'Only the host can start';
     if (s.phase !== Phase.LOBBY) return 'Already started';
-    if (s.players.length < RULES.minPlayers) return `Need at least ${RULES.minPlayers} players`;
+    if (s.players.length < minPlayersFor(s)) return `Need at least ${minPlayersFor(s)} player${minPlayersFor(s) > 1 ? 's' : ''}`;
     const waiting = notReady(s);
     if (waiting.length) return `Waiting for ${waiting.map((p) => p.name).join(', ')} to be ready`;
     const matchTuning = { ...(s.tuning ?? {}) };
     // everyone's stats for this match: the base stats (debug-tuned) plus their progression bonus (p.bonus, from their loadout)
     for (const p of s.players) Object.assign(p, { alive: true }, vitals(s.settings.maxHp, statOverridesFor(matchTuning), p.bonus));
-    Object.assign(s, { phase: Phase.PLAYING, startsAt: now + RULES.countdownMs, matchId: s.matchId + 1, winnerId: null, lastHit: null, matchTuning });
-    log(s, 'Let the games begin!');
+    Object.assign(s, { phase: Phase.PLAYING, startsAt: now + RULES.countdownMs, matchId: s.matchId + 1, winnerId: null, lastHit: null, matchTuning, campaign: null });
+    if (s.settings.mode === 'campaign') {
+      startCampaign(s);
+      log(s, `${MISSIONS[s.settings.mission].name} (${s.settings.difficulty}): fight your way through!`);
+    } else log(s, 'Let the games begin!');
   },
 
   restart(s, _a, sender) {
@@ -308,7 +361,7 @@ const handlers = {
     if (s.phase !== Phase.OVER) return 'Game is not over';
     s.players = s.players.filter((p) => p.connected);
     for (const p of s.players) Object.assign(p, { alive: true, ...vitals(s.settings.maxHp, {}, p.bonus), ready: Boolean(p.bot) });
-    Object.assign(s, { phase: Phase.LOBBY, winnerId: null, lastHit: null, startsAt: 0 });
+    Object.assign(s, { phase: Phase.LOBBY, winnerId: null, lastHit: null, startsAt: 0, campaign: null });
     log(s, 'Back to the lobby');
   },
 
@@ -319,9 +372,11 @@ const handlers = {
     if (sender !== s.hostId) return 'Only the host referees hits';
     if (s.phase !== Phase.PLAYING) return 'Not playing';
     if (now < s.startsAt) return 'Not started';
-    const a = playerById(s, by);
-    const v = playerById(s, victim);
+    const a = entityById(s, by);
+    const v = entityById(s, victim);
     if (!a?.alive || !v?.alive || a.id === v.id) return 'Invalid hit';
+    if (s.campaign && isEnemyId(a.id) === isEnemyId(v.id)) return 'No friendly fire';
+    if (s.campaign && s.campaign.phase !== 'fight' && s.campaign.phase !== 'clear') return 'Not fighting';
     const k = ['sweep', 'pin', 'chariot', 'chain'].includes(kind) ? kind : undefined;
     const damage = k === 'sweep' ? 0 : clamp(Math.round(Number(dmg)) || 1, 1, MAX_HIT);
     const isCrit = damage > 0 && crit === true;
@@ -334,7 +389,8 @@ const handlers = {
     }
     if (v.hp <= 0) {
       log(s, `${a.name} slew ${v.name}!`);
-      eliminate(s, v);
+      if (isEnemyId(v.id)) v.alive = false;
+      else eliminate(s, v);
     } else {
       const how = k === 'pin' ? `${a.name} skewered ${v.name}` : k === 'chariot' ? `${a.name}'s golden chariot trampled ${v.name}` : `${a.name} hit ${v.name}`;
       log(s, `${isCrit ? 'CRITICAL! ' : ''}${how} for ${damage} (${v.hp}/${v.maxHp} HP left)`);
@@ -376,22 +432,132 @@ const handlers = {
   },
 };
 
+// ---- campaign (host = the room's referee; see arena/authority.js for who dispatches what) ----
+Object.assign(handlers, {
+  /** The current wave is dead and another is next. */
+  pveNextWave(s, _a, sender) {
+    if (sender !== s.hostId) return 'Only the room runs the campaign';
+    const c = s.campaign;
+    if (!c || c.phase !== 'fight' || c.enemies.some((e) => e.alive) || c.wave + 1 >= c.waves) return 'No next wave';
+    c.wave++;
+    spawnWave(s);
+  },
+  /** The last enemy of the stage is dead: the boss stage wins the mission, any other lights up the sign. */
+  pveClear(s, _a, sender) {
+    if (sender !== s.hostId) return 'Only the room runs the campaign';
+    const c = s.campaign;
+    if (!c || c.phase !== 'fight' || c.enemies.some((e) => e.alive) || c.wave + 1 < c.waves) return 'Not cleared';
+    const mission = MISSIONS[c.missionId];
+    if (isBossStage(mission, c.stage)) {
+      c.phase = 'victory';
+      s.phase = Phase.OVER;
+      s.winnerId = null;
+      log(s, `${mission.name} is cleared!`);
+    } else {
+      c.phase = 'clear';
+      c.gatherAt = 0;
+      log(s, 'Stage clear! Gather at the sign.');
+    }
+  },
+  /** The party is (not) all standing at the sign: `at` is when the 3 s countdown ends (host time), or 0 to cancel it. */
+  pveGather(s, { at }, sender) {
+    if (sender !== s.hostId) return 'Only the room runs the campaign';
+    if (s.campaign?.phase !== 'clear') return 'Nothing to gather for';
+    s.campaign.gatherAt = Number(at) > 0 ? Number(at) : 0;
+  },
+  /** On to the next stage: new map, new enemies, the fallen get back up. */
+  pveAdvance(s, _a, sender, now) {
+    if (sender !== s.hostId) return 'Only the room runs the campaign';
+    const c = s.campaign;
+    if (c?.phase !== 'clear') return 'Not cleared';
+    const mission = MISSIONS[c.missionId];
+    c.stage++;
+    Object.assign(c, { map: stageOf(mission, c.stage).map, wave: 0, waves: stageOf(mission, c.stage).waves.length, enemies: [], phase: 'fight', gatherAt: 0, summons: 0, waypoint: MAPS[stageOf(mission, c.stage).map].waypoint });
+    spawnWave(s);
+    for (const p of s.players) if (p.connected) Object.assign(p, { alive: true, hp: Math.max(p.hp, Math.ceil(p.maxHp * (p.alive ? 0.5 : 0.5))) }); // everybody gets up with at least half health
+    s.startsAt = now + 1500; // a moment to look around
+    log(s, `${stageOf(mission, c.stage).title}`);
+  },
+  /** The boss calls for help. */
+  pveSummon(s, _a, sender) {
+    if (sender !== s.hostId) return 'Only the room runs the campaign';
+    const c = s.campaign;
+    if (c?.phase !== 'fight') return 'Not fighting';
+    const next = BOSS_SUMMONS_ORDER[c.summons ?? 0];
+    if (!next) return 'No more summons';
+    c.summons = (c.summons ?? 0) + 1;
+    for (const kind of next.kinds) addEnemy(s, kind);
+    log(s, 'The Grove Warden calls its creatures!');
+  },
+  /** A fallen player gets back up (a teammate is still standing). */
+  pveRevive(s, { id }, sender) {
+    if (sender !== s.hostId) return 'Only the room runs the campaign';
+    const p = playerById(s, id);
+    if (!s.campaign || !p || p.alive || !p.connected || !s.players.some((x) => x.alive)) return 'Cannot revive';
+    Object.assign(p, { alive: true, hp: Math.ceil(p.maxHp / 2) });
+    log(s, `${p.name} gets back up`);
+  },
+});
+
+function startCampaign(s) {
+  const mission = MISSIONS[s.settings.mission] ?? MISSIONS[DEFAULT_MISSION];
+  const stage = stageOf(mission, 0);
+  s.campaign = {
+    missionId: mission.id, difficulty: s.settings.difficulty, stage: 0, stages: stageCount(mission), map: stage.map,
+    wave: 0, waves: stage.waves.length, enemies: [], nextEnemy: 1, phase: 'fight', gatherAt: 0, summons: 0,
+    waypoint: MAPS[stage.map].waypoint, size: s.players.length, // the party's size, fixed for the whole mission
+  };
+  spawnWave(s);
+}
+
+function addEnemy(s, kind) {
+  const c = s.campaign;
+  const k = ENEMY_KINDS[kind];
+  const stats = buildStats(0, {}, enemyBonus(kind, c.difficulty, c.size));
+  c.enemies.push({ id: `e${c.nextEnemy++}`, kind, name: k.name, color: k.color, boss: Boolean(k.boss), connected: true, alive: true, hp: stats.health, maxHp: stats.health, stats });
+}
+
+/** Puts the current wave's enemies in (and forgets the dead ones of earlier waves). */
+function spawnWave(s) {
+  const c = s.campaign;
+  const stage = stageOf(MISSIONS[c.missionId], c.stage);
+  c.enemies = c.enemies.filter((e) => e.alive);
+  for (const kind of stage.waves[c.wave]) addEnemy(s, kind);
+}
+const BOSS_SUMMONS_ORDER = BOSS_SUMMONS;
+
 const MAX_HIT = 9999;
 
 /** A fighter's health and stats at full health. `hearts`: the lobby's health setting; `values`: stat overrides. */
+/** Two stat-bonus objects added together. */
+function mergeBonus(a = {}, b = {}) {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) out[k] = Math.round(((out[k] ?? 0) + v) * 1000) / 1000;
+  return out;
+}
+
 function vitals(hearts, values = {}, bonus = {}) {
   const stats = buildStats(hearts, values, bonus);
   return { hp: stats.health, maxHp: stats.health, stats, regenAcc: 0 };
 }
 
 /** Display name of the room's arena. */
-export const mapName = (s) => (MAPS[s.settings.map] ?? MAPS[DEFAULT_MAP]).name;
+export const mapName = (s) => (MAPS[s.campaign?.map ?? s.settings.map] ?? MAPS[DEFAULT_MAP]).name;
 
 // ------------------------------------------------------------- Mechanics ---
 
 function eliminate(s, victim) {
   Object.assign(victim, { alive: false, hp: 0 });
   const alive = s.players.filter((p) => p.alive);
+  if (s.campaign) { // a team: the mission is lost when nobody is left standing
+    if (!alive.length && s.phase === Phase.PLAYING) {
+      s.phase = Phase.OVER;
+      s.winnerId = null;
+      s.campaign.phase = 'defeat';
+      log(s, 'The party has fallen… the mission starts over.');
+    }
+    return;
+  }
   if (alive.length <= 1) {
     s.phase = Phase.OVER;
     s.winnerId = alive[0]?.id ?? null;

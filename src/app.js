@@ -3,27 +3,34 @@
 //   - session.js talks to the network,
 //   - game.js owns the room rules (players, health, winner),
 //   - arena/ runs the side-view fight: sim.js (physics + each fighter's state
-//     machine), match.js (sync), input.js (keys/touch), render.js (canvas),
+//     machine), netmatch.js (prediction), input.js (keys/touch), render.js (canvas),
 //   - sfx.js / music.js play sounds, triggered by changes in the state.
 
 import { StateMachine } from './fsm.js';
-import { hostSession, joinSession } from './session.js';
-import { makeRoomCode } from './net.js';
+import { connect, wsTransport } from './session.js';
+import { loopbackTransport } from './loopback.js';
+import { createAccount } from './account.js';
+import { describeConnection } from './netmonitor.js';
 import { sfx, unlockAudio, audioUnlocked, onAudioUnlock, setSfxVolume, setSfxMuted, sfxVolume, isSfxMuted } from './sfx.js';
 import { VERSION } from './version.js';
 import { startMusic, setMusicVolume, setMusicMuted, musicVolume, isMusicMuted, musicHardDream, musicToDream, musicToMain, musicDebug } from './music.js';
 import { heartsOf, buildStats, STAT_DEFS, BOT_HP } from './arena/stats.js';
 import { XP, loadProfile, saveProfile, addXp, movePoint, levelOf, pointsForLevel, pointsSpent, sanitizePoints } from './arena/progression.js';
 import { renderSheet } from './sheet.js';
-import { RULES, COLORS, Phase, playerById, notReady, colorOwners, countdownLeft, mapName } from './game.js';
+import { EXPEDITIONS } from './arena/expeditions.js';
+import { itemName, MATERIALS } from './arena/items.js';
+import { renderExpeditions, tickTimers } from './expedition-ui.js';
+import { RULES, COLORS, Phase, playerById, entityById, notReady, colorOwners, countdownLeft, mapName, minPlayersFor } from './game.js';
+import { MISSIONS, MISSION_IDS, DIFFICULTIES, DIFFICULTY_IDS, GATHER_MS, stageOf, stageCount, isBossStage, lockedReason, missionLocked, difficultyLocked, missionReward } from './arena/campaign.js';
 import { MAPS, MAP_IDS } from './arena/maps.js';
-import { startMatch } from './arena/match.js';
+import { startNetMatch } from './arena/netmatch.js';
 import { createInput } from './arena/input.js';
 import { createRenderer } from './arena/render.js';
 import { MP, chargedSections } from './arena/sim.js';
 import { TUNABLES, sanitizeTuning, tuningCount } from './arena/tuning.js';
 
 const $ = (sel) => document.querySelector(sel);
+const account = createAccount(); // Google sign-in + the server-side profile (account.js)
 
 const params = new URLSearchParams(location.search);
 $('#name').value = safeStorage('get', 'bd-name') ?? '';
@@ -38,7 +45,7 @@ const ctx = {
   session: null,
   attempt: 0, // increments per connection attempt so a cancelled one can't sneak back in
   prev: null, // previous game state, for sound effects
-  match: null, // the running arena (arena/match.js) while in a game
+  match: null, // the running arena (arena/netmatch.js) while in a game
   overAt: 0, // when the match ended (the result card waits a moment)
   chat: { session: null, seen: 0, heard: 0, open: false }, // seen = read up to seq; heard = sound played up to seq
   touchOn: storedTouch === null ? matchMedia('(pointer: coarse)').matches : storedTouch === '1',
@@ -69,10 +76,12 @@ const app = new StateMachine({
     connecting: {
       enter: (c, { kind, code, name, mode }) => {
         showScreen('connecting');
-        $('#connecting-text').textContent = kind === 'host' ? 'Creating room…' : `Joining room ${code}…`;
+        $('#connecting-text').textContent = kind === 'host' ? 'Creating room…' : kind === 'quick' ? 'Looking for a room…' : `Joining room ${code}…`;
         const attempt = ++c.attempt;
-        const start = kind === 'host' ? hostSession : joinSession;
-        start({ code, name, mode }).then(
+        // Offline mode runs the server in this page; otherwise a WebSocket to the game server.
+        const lag = Number(params.get('lag')) || 0; // ?lag=80 fakes 80 ms each way in offline mode (to feel the netcode)
+        const transport = mode === 'local' ? Promise.resolve(loopbackTransport({ latency: lag, jitter: lag / 4 })) : wsTransport();
+        transport.then((t) => connect(t, { room: kind === 'host' ? 'new' : kind === 'quick' ? 'quick' : code, name, token: mode === 'local' ? null : account.token })).then(
           (session) => {
             if (attempt !== c.attempt) return session.leave(); // user cancelled meanwhile
             c.session = session;
@@ -105,7 +114,7 @@ const app = new StateMachine({
         placeChat('game');
         setPanel(false);
         input.reset();
-        c.match = startMatch({ session: c.session, input });
+        c.match = startNetMatch({ session: c.session, input });
         c.overAt = c.session.state.phase === Phase.OVER ? performance.now() : 0;
         renderer.clearCorpses();
         fighterStates.clear();
@@ -151,6 +160,23 @@ function wireSession(session) {
     if (app.state === 'lobby' && state.phase !== Phase.LOBBY) app.send('GAME_STARTED');
     else if (app.state === 'game' && state.phase === Phase.LOBBY) app.send('BACK_TO_LOBBY');
     else render();
+  };
+  session.onXp = ({ gained, gold, profile: p, item, items, materials, campaign }) => {
+    const before = levelOf(profile.xp).level;
+    account.profile = p;
+    profile = p;
+    for (const it of items ?? (item ? [item] : [])) account.items = [...account.items, it];
+    for (const [m, n] of Object.entries(materials ?? {})) account.materials = { ...account.materials, [m]: (account.materials?.[m] ?? 0) + n };
+    if (campaign?.progress) account.campaign = campaign.progress;
+    if (materials) toast(Object.entries(materials).map(([m, n]) => `+${n} ${MATERIALS[m].name}`).join(', '));
+    updateSheetUi();
+    if (sheetDialog.open) drawSheet();
+    toast(`+${gained} XP, +${gold} 🪙${item ? `. Found: ${itemName(item)}!` : ''}`);
+    const gainedLevels = levelOf(p.xp).level - before;
+    if (gainedLevels > 0) {
+      sfx.charged(3);
+      toast(`Level up! Level ${levelOf(p.xp).level}: ${gainedLevels * 3} new attribute points (📜 Character)`);
+    }
   };
   session.onError = (msg) => toast(msg);
   session.onClosed = (reason) => app.send('DISCONNECTED', reason);
@@ -450,9 +476,10 @@ function readName() {
   safeStorage('set', 'bd-name', name);
   return name;
 }
-const netMode = () => ($('#local-mode').checked ? 'local' : 'p2p');
+const netMode = () => ($('#local-mode').checked ? 'local' : 'server');
 
-$('#create').onclick = () => app.send('CREATE', { kind: 'host', code: makeRoomCode(), name: readName(), mode: netMode() });
+$('#quick-join').onclick = () => app.send('JOIN', { kind: 'quick', code: null, name: readName(), mode: netMode() }); // a public room with a free place, or a new one
+$('#create').onclick = () => app.send('CREATE', { kind: 'host', code: null, name: readName(), mode: netMode() });
 $('#join').onclick = () => {
   const code = $('#join-code').value.trim().toUpperCase();
   if (code.length !== 5) return toast('Enter the 5-letter room code');
@@ -493,11 +520,34 @@ $('#copy-link-game').onclick = copyInvite;
 const mapSelect = $('#map-select');
 for (const id of MAP_IDS) mapSelect.append(new Option(MAPS[id].name, id));
 mapSelect.addEventListener('change', () => dispatch({ type: 'settings', patch: { map: mapSelect.value } }));
+
+// ---- campaign settings (lobby) ----
+const modeSelect = $('#mode-select');
+const missionSelect = $('#mission-select');
+const difficultySelect = $('#difficulty-select');
+modeSelect.addEventListener('change', () => dispatch({ type: 'settings', patch: { mode: modeSelect.value } }));
+missionSelect.addEventListener('change', () => dispatch({ type: 'settings', patch: { mission: missionSelect.value } }));
+difficultySelect.addEventListener('change', () => dispatch({ type: 'settings', patch: { difficulty: difficultySelect.value } }));
+
+/** What I have cleared: the account's, or (guests, offline) this browser's. */
+const CAMPAIGN_KEY = 'bd-campaign';
+function campaignProgress() {
+  if (account.user) return account.campaign ?? {};
+  try { return JSON.parse(safeStorage('get', CAMPAIGN_KEY) ?? '{}') || {}; } catch { return {}; }
+}
+function rememberClear(missionId, difficulty) {
+  const p = campaignProgress();
+  (p[missionId] ??= {})[difficulty] = true;
+  safeStorage('set', CAMPAIGN_KEY, JSON.stringify(p));
+}
 const hpInput = $('#hp-input');
 Object.assign(hpInput, { min: RULES.hpMin, max: RULES.hpMax });
 const fmtHp = (v) => `${v} ♥`;
 hpInput.addEventListener('input', () => ($('#hp-val').textContent = fmtHp(hpInput.value)));
 hpInput.addEventListener('change', () => dispatch({ type: 'settings', patch: { maxHp: Number(hpInput.value) } }));
+
+const privateInput = $('#private-input');
+privateInput.addEventListener('change', () => dispatch({ type: 'settings', patch: { private: privateInput.checked } }));
 
 // Colour picker
 $('#colors').addEventListener('click', (e) => {
@@ -590,16 +640,49 @@ function tickArena(draw) {
   const view = m.view();
   const fighters = [];
   for (const v of view) {
-    const p = playerById(s, v.id);
+    const p = entityById(s, v.id);
     if (!p?.alive) continue;
     fighters.push({ f: v.f, player: p, me: v.id === myId, say: balloonFor(s, p.id) });
     actionSounds(v.id, v.f);
   }
-  renderer.draw({ fighters, follow: m.me() });
+  const c = s.campaign;
+  let sign = null;
+  if (c?.waypoint) {
+    const mates = fighters.filter((fd) => !fd.player.id.startsWith('e'));
+    sign = { lit: c.phase === 'clear', gather: c.gatherAt ? 1 - clamp((c.gatherAt - ctx.session.now()) / GATHER_MS, 0, 1) : 0, here: mates.filter((fd) => Math.abs(fd.f.x - c.waypoint.x) <= c.waypoint.w / 2).length, total: mates.length };
+  }
+  renderer.draw({ fighters, follow: m.me(), sign });
+  updateCampaignHud(s);
   placeArenaFx();
   updateMpBar(m.me(), playerById(s, myId));
   updateCountdown(s);
   if (s.phase === Phase.OVER && ctx.overAt && performance.now() - ctx.overAt > 900 && $('#over').hidden) render();
+}
+
+/** Campaign HUD: stage, enemies left, the sign's instructions. */
+let campaignHudText = '';
+function updateCampaignHud(s) {
+  const c = s.campaign;
+  const el = $('#campaign-hud');
+  if (!c || s.phase === Phase.OVER) {
+    if (!el.hidden) el.hidden = true;
+    return;
+  }
+  const mission = MISSIONS[c.missionId];
+  const stage = stageOf(mission, c.stage);
+  const foes = c.enemies.filter((e) => e.alive);
+  const boss = foes.find((e) => e.boss);
+  const where = isBossStage(mission, c.stage) ? 'Boss' : `Stage ${c.stage + 1}/${c.stages - 1}`;
+  let line = `${where} · ${stage.title} · ${DIFFICULTIES[c.difficulty].name}`;
+  if (c.phase === 'fight') line += ` · Wave ${c.wave + 1}/${c.waves} · Enemies left: ${foes.length}`;
+  else if (c.gatherAt) line += ` · Moving on in ${Math.max(0, Math.ceil((c.gatherAt - ctx.session.now()) / 1000))}…`;
+  else line += ' · ✔ Clear! Everyone gather at the sign ➜';
+  if (boss) line += ` · ${boss.name}: ${Math.round((boss.hp / boss.maxHp) * 100)}%`;
+  if (line !== campaignHudText) {
+    campaignHudText = line;
+    el.textContent = line;
+  }
+  el.hidden = false;
 }
 
 /** Your MP bar: dark blue = MP, lighter blue = the part being charged. Only you see it. */
@@ -787,7 +870,7 @@ function playStateSounds(prev, next) {
   }
 
   if (next.phase === Phase.OVER && prev.phase === Phase.PLAYING && after.has(myId)) {
-    setTimeout(next.winnerId === myId ? sfx.victory : sfx.defeat, 600);
+    setTimeout(next.winnerId === myId || next.campaign?.phase === 'victory' ? sfx.victory : sfx.defeat, 600);
     musicToDream();
   }
 }
@@ -824,6 +907,19 @@ function playCombatSounds(prev, next) {
 }
 
 // ----------------------------------------------------------- Rendering ---
+
+// Ping badge (top right): shown whenever we are in a room.
+const netMonitor = $('#net-monitor');
+function updateNetMonitor() {
+  const session = ctx.session;
+  netMonitor.hidden = !session;
+  if (!session) return;
+  const d = describeConnection(session, Date.now());
+  netMonitor.dataset.level = d.level;
+  netMonitor.title = d.title;
+  $('#net-text').textContent = d.text;
+}
+setInterval(updateNetMonitor, 500);
 
 function showScreen(name) {
   document.querySelectorAll('.screen').forEach((el) => el.classList.toggle('active', el.dataset.screen === name));
@@ -906,6 +1002,37 @@ function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots } = {}) {
   return li;
 }
 
+function renderCampaignSettings(s, host) {
+  const camp = s.settings.mode === 'campaign';
+  modeSelect.disabled = !host;
+  if (document.activeElement !== modeSelect) modeSelect.value = s.settings.mode;
+  $('#arena-setting').hidden = camp;
+  for (const el of document.querySelectorAll('.campaign-setting')) el.hidden = !camp;
+  $('#campaign-note').hidden = !camp;
+  if (!camp) return;
+  const progress = campaignProgress();
+  const level = levelOf(profile.xp).level;
+  missionSelect.replaceChildren(...MISSION_IDS.map((id) => {
+    const m = MISSIONS[id];
+    const why = missionLocked(m, level, progress);
+    return new Option(`${m.icon} ${m.name}${why ? ` 🔒 ${m.available ? why : 'coming soon'}` : ''}`, id, false, id === s.settings.mission);
+  }));
+  difficultySelect.replaceChildren(...DIFFICULTY_IDS.map((id) => {
+    const d = DIFFICULTIES[id];
+    const why = difficultyLocked(s.settings.mission, id, progress);
+    const o = new Option(`${d.name}${why ? ' 🔒' : ''} — enemies act every ${d.react}s${d.stats > 1 ? `, ×${d.stats} stats` : ''}, ×${d.rewards} rewards`, id, false, id === s.settings.difficulty);
+    o.title = why ?? '';
+    return o;
+  }));
+  missionSelect.disabled = difficultySelect.disabled = !host;
+  missionSelect.value = s.settings.mission;
+  difficultySelect.value = s.settings.difficulty;
+  const m = MISSIONS[s.settings.mission];
+  const why = lockedReason(s.settings.mission, s.settings.difficulty, level, progress);
+  $('#campaign-note').textContent = `${m.blurb} ${m.stages.length} stages + a boss: clear them in one go. Enemy health grows with the party (×1, ×1.2, ×1.6, ×2). Recommended: level ${m.minLevel}, Power ${EXP_POWER(m.expedition)}.${why && host ? ` 🔒 ${why}.` : ''}`;
+}
+const EXP_POWER = (id) => EXPEDITIONS[id - 1]?.power ?? '?';
+
 function renderLobby(s) {
   const { session } = ctx;
   const host = session.isHost;
@@ -913,8 +1040,11 @@ function renderLobby(s) {
   $('#lobby-code').textContent = session.roomCode;
 
   // Settings
+  renderCampaignSettings(s, host);
   mapSelect.disabled = !host;
   if (document.activeElement !== mapSelect) mapSelect.value = s.settings.map;
+  privateInput.disabled = !host;
+  privateInput.checked = Boolean(s.settings.private);
   hpInput.disabled = !host;
   if (document.activeElement !== hpInput) {
     hpInput.value = s.settings.maxHp;
@@ -958,16 +1088,18 @@ function renderLobby(s) {
 
   // Buttons + hint
   const waiting = notReady(s);
-  const enough = s.players.length >= RULES.minPlayers;
+  const enough = s.players.length >= minPlayersFor(s);
   $('#start').hidden = !host;
-  $('#start').disabled = !enough || waiting.length > 0;
+  const locked = s.settings.mode === 'campaign' && !account.user ? lockedReason(s.settings.mission, s.settings.difficulty, levelOf(profile.xp).level, campaignProgress()) : null;
+  $('#start').disabled = !enough || waiting.length > 0 || Boolean(locked);
+  $('#start').title = locked ?? '';
   $('#ready').hidden = host;
   $('#ready').textContent = me?.ready ? 'Not ready' : "I'm ready";
   $('#ready').classList.toggle('primary', !me?.ready);
   $('#ready').classList.toggle('ghost', Boolean(me?.ready));
   $('#lobby-hint').textContent = host
     ? !enough
-      ? `Share the code or add a bot. Need at least ${RULES.minPlayers} players.`
+      ? `Share the code or add a bot. Need at least ${minPlayersFor(s)} player${minPlayersFor(s) > 1 ? 's' : ''}.`
       : waiting.length
         ? `Waiting for ${waiting.map((p) => p.name).join(', ')} to be ready…`
         : 'Everyone is ready!'
@@ -980,7 +1112,7 @@ function renderGame(s) {
   const { session } = ctx;
   const meId = session.myId;
   const me = playerById(s, meId);
-  $('#mode-tag').textContent = mapName(s);
+  $('#mode-tag').textContent = s.campaign ? `${MISSIONS[s.campaign.missionId].name} · ${DIFFICULTIES[s.campaign.difficulty].name}` : mapName(s);
 
   // Top HUD: everyone's health
   $('#hud').replaceChildren(
@@ -1019,7 +1151,8 @@ function renderGame(s) {
   $('#over').hidden = !over;
   if (over) {
     const winner = playerById(s, s.winnerId);
-    $('#over-title').textContent = !winner ? 'Nobody survived' : winner.id === meId ? 'You are the champion! 🏆' : `${winner.name} is the champion`;
+    if (s.campaign) $('#over-title').textContent = s.campaign.phase === 'victory' ? `${MISSIONS[s.campaign.missionId].name} cleared! 🏆` : 'The party has fallen… the mission starts over';
+    else $('#over-title').textContent = !winner ? 'Nobody survived' : winner.id === meId ? 'You are the champion! 🏆' : `${winner.name} is the champion`;
     $('#restart').hidden = !session.isHost;
     $('#over-hint').textContent = session.isHost ? '' : 'Waiting for the host…';
   }
@@ -1128,16 +1261,84 @@ function syncSavedBots(s) {
 // Your profile (XP and how you spent your points) lives in this browser. In the
 // lobby it is sent to the room as a `loadout`, which the room re-checks.
 
-var profile = loadProfile((k) => safeStorage('get', k));
+var profile = loadProfile((k) => safeStorage('get', k)); // guests: this browser. Signed in: the server's copy (see adoptProfile)
 var lastLoadoutAt = 0;
 const sheetDialog = $('#sheet-dialog');
 
 function setProfile(next) {
   profile = next;
-  saveProfile((k, v) => safeStorage('set', k, v), profile);
+  if (account.user) pushProfile();
+  else saveProfile((k, v) => safeStorage('set', k, v), profile);
   updateSheetUi();
   lastLoadoutAt = 0; // send it to the room right away
   if (sheetDialog.open) drawSheet();
+}
+
+// Signed in: how I spend my points is saved on the server (which checks it against my XP),
+// and only then does the room hear about it (it reads my level and points from the database).
+let pushTimer = 0;
+function pushProfile() {
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(async () => {
+    try {
+      profile = await account.saveProfile(profile);
+    } catch (e) {
+      toast(`Could not save your character: ${e.message}`);
+    }
+    updateSheetUi();
+    if (sheetDialog.open) drawSheet();
+    if (ctx.session && S()?.phase === Phase.LOBBY) dispatch({ type: 'loadout', level: levelOf(profile.xp).level, points: profile.points });
+  }, 400);
+}
+
+/** The profile to use right now: the account's when signed in, otherwise this browser's. */
+function adoptProfile() {
+  profile = account.user ? account.profile : loadProfile((k) => safeStorage('get', k));
+  updateSheetUi();
+  if (sheetDialog.open) drawSheet();
+}
+
+// ---- the sign-in box on the menu ----
+function updateAccountUi() {
+  $('#account').hidden = !account.available && !account.user;
+  $('#google-btn').hidden = Boolean(account.user);
+  $('#account-hint').hidden = Boolean(account.user);
+  $('#account-user').hidden = !account.user;
+  $('#expedition-open').hidden = !account.user;
+  if (account.user) {
+    $('#account-name').textContent = account.user.name;
+    $('#name').placeholder = account.user.name.slice(0, 16);
+  } else {
+    $('#name').placeholder = 'Gladiator';
+    account.renderButton($('#google-btn'));
+  }
+}
+account.onChange = () => {
+  adoptProfile();
+  updateAccountUi();
+  if (account.user) toast(`Signed in as ${account.user.name}`);
+};
+account.onError = (m) => toast(m);
+$('#signout').onclick = () => account.signOut();
+account.init().then(() => {
+  adoptProfile();
+  updateAccountUi();
+});
+
+let sheetTab = 'char'; // 'char' | 'bag' | 'shop' (signed in)
+
+/** Items, gold and gear are decided by the server: ask, show its answer, and tell the room (it reads my worn items from the database). */
+async function itemAction(fn) {
+  try {
+    await fn();
+    profile = account.profile;
+    sfx.click?.();
+  } catch (e) {
+    toast(e.message);
+  }
+  updateSheetUi();
+  drawSheet();
+  if (ctx.session && S()?.phase === Phase.LOBBY) dispatch({ type: 'loadout', level: levelOf(profile.xp).level, points: profile.points });
 }
 
 function drawSheet() {
@@ -1146,8 +1347,56 @@ function drawSheet() {
     hearts: s?.settings?.maxHp ?? RULES.hpDefault,
     onMove: (stat, delta) => setProfile(movePoint(profile, stat, delta)),
     onReset: () => setProfile({ ...profile, points: {} }),
+    inv: account.user
+      ? {
+          items: account.items,
+          tab: sheetTab,
+          onTab: (t) => { sheetTab = t; drawSheet(); },
+          onEquip: (id, slot) => itemAction(() => account.equip(id, slot)),
+          onUnequip: (slot) => itemAction(() => account.unequip(slot)),
+          onUpgrade: (id) => itemAction(() => account.upgrade(id)),
+          onSell: (id) => itemAction(() => account.sell(id)),
+          onBuy: (def) => itemAction(() => account.buy(def)),
+          onCraft: (def) => itemAction(() => account.craft(def)),
+          onEnchant: (id, e) => itemAction(() => account.enchant(id, e)),
+          materials: account.materials,
+        }
+      : null,
   });
 }
+
+// ---- expeditions (signed in) ----
+const expDialog = $('#expedition-dialog');
+let stopTicks = () => {};
+function drawExpeditions() {
+  renderExpeditions($('#expedition-body'), { level: levelOf(profile.xp).level, power: account.power?.power ?? 0, expedition: account.expedition, materials: account.materials, now: account.serverNow() }, {
+    start: (id, h) => expAction(() => account.startExpedition(id, h), 'Your gladiator sets out!'),
+    claim: () => expAction(async () => {
+      const r = await account.claimExpedition();
+      const m = r.reward;
+      toast(`Collected ${m.qty} ${MATERIALS[m.material].name} and ${m.gold} gold`);
+    }),
+    abandon: () => expAction(() => account.abandonExpedition(), 'Expedition called off'),
+  });
+  stopTicks();
+  stopTicks = tickTimers($('#expedition-body'), () => account.serverNow(), drawExpeditions);
+}
+async function expAction(fn, msg) {
+  try {
+    await fn();
+    profile = account.profile;
+    if (msg) toast(msg);
+  } catch (e) {
+    toast(e.message);
+  }
+  updateSheetUi();
+  drawExpeditions();
+}
+$('#expedition-open').addEventListener('click', () => {
+  drawExpeditions();
+  expDialog.showModal();
+});
+expDialog.addEventListener('close', () => stopTicks());
 
 function updateSheetUi() {
   const { level } = levelOf(profile.xp);
@@ -1184,9 +1433,22 @@ function playDeath(p, next) {
   renderer.death({ x: v.f.x, y: v.f.y, facing: v.f.facing, color: p.color, dir, grounded: v.f.grounded });
 }
 
+/** A guest (offline) who wins a mission: XP only (gold, minerals and items need an account), and the clear is remembered in this browser. */
+function awardCampaignGuest(prev, next) {
+  if (prev.phase !== Phase.PLAYING || next.phase !== Phase.OVER || next.campaign.phase !== 'victory') return;
+  rememberClear(next.campaign.missionId, next.campaign.difficulty);
+  const xp = missionReward(MISSIONS[next.campaign.missionId], next.campaign.difficulty).xp;
+  const r = addXp(profile, xp);
+  setProfile(r.profile);
+  toast(`Mission cleared! +${xp} XP. Sign in to also earn gold, minerals and items.`);
+  if (r.levelsGained > 0) toast(`Level up! Level ${levelOf(profile.xp).level}`);
+}
+
 /** XP for what I did between two states: damage dealt, kills, finishing, winning. */
 function awardXp(prev, next) {
   const myId = ctx.session?.myId;
+  if (account.user) return; // signed in: the server awards XP (session.onXp)
+  if (next.campaign) return awardCampaignGuest(prev, next);
   if (!myId || next.players.length < 2) return;
   let gain = 0;
   const hit = next.lastHit;
@@ -1340,6 +1602,6 @@ function safeStorage(op, key, value) {
 }
 
 // Debugging in the console: bd.app.state, bd.ctx.session.state, bd.match().view()
-window.bd = { app, ctx, sfx, music: musicDebug, match: () => ctx.match };
+window.bd = { app, ctx, account, sfx, music: musicDebug, match: () => ctx.match };
 
 document.getElementById('version').textContent = `v${VERSION}`;

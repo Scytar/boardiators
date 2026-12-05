@@ -1,124 +1,98 @@
-// Session = the network protocol between host and clients.
+// Session = the client's connection to a room on the game server.
 //
-// Authoritative-host model:
-//   client --{t:'action', action}--> host
-//   host runs reduce(); if valid, broadcasts --{t:'state', state}--> everyone
-//   if invalid, replies only to the sender --{t:'error', message}-->
+//   client --{t:'hello'}--> server, which answers --{t:'welcome'}-->, then keeps
+//   sending --{t:'state', state}-->  (lobby, hits, health: game.js) on every change
+//   and  --{t:'snap', …}-->  30×/s while a match runs (the arena: arena/netmatch.js).
+//   client --{t:'action', action}--> asks for a change; the server's reducer
+//   decides and answers everybody with the new state (or the asker with an error).
+//   client --{t:'in', f:[[seq, bits]…]}--> its inputs, one frame per simulation step.
 //
-// Clients never change game state themselves; they just render what the host
-// sends. The host's own player goes through exactly the same path, so the host
-// has no special shortcuts that could make its game diverge.
+// The same session works over any transport — a WebSocket to the server, or the
+// in-page loopback (loopback.js) for offline play. A transport is
+//   { send(obj), close(), onmessage(obj), onclose(reason) }
 //
-// Both session kinds expose the same interface to the UI:
-//   { myId, isHost, roomCode, state, dispatch(action), leave(),
-//     onState(state), onError(message), onClosed(reason),
-//     sendArena(msg), onArena(msg, fromId) }
-//
-// The arena (movement) has its own fast, lossy-tolerant stream next to the
-// reliable game state: clients send {t:'me'} ~30×/s, the host relays
-// {t:'arena'} snapshots of everyone ~30×/s. See arena/match.js.
+// Interface for the UI:
+//   { myId, isHost, roomCode, state, dispatch(action), leave(), now(),
+//     onState(state), onError(message), onClosed(reason), onSnap(msg),
+//     sendInputs(frames), local }
 
-import { createGame, reduce, RULES } from './game.js';
-import { createHostTransport, createClientTransport } from './net.js';
 import { VERSION } from './version.js';
+import { serverUrl } from './server-config.js';
 
-const HOST_ID = 'host';
-const isBot = (id) => typeof id === 'string' && id.startsWith('bot-');
 const noop = () => {};
 
-export async function hostSession({ code, name, mode }) {
-  const transport = await createHostTransport(code, mode);
-  const session = {
-    myId: HOST_ID,
-    isHost: true,
-    roomCode: code,
-    state: createGame(HOST_ID),
-    onState: noop,
-    onError: noop,
-    onClosed: noop,
-    onArena: noop,
-  };
-  session.sendArena = (msg) => transport.broadcast(msg);
-
-  // The host's clock is THE clock: every action is stamped with it, so the
-  // rules stay deterministic and nobody can fake their own cooldown.
-  session.now = () => Date.now();
-
-  const apply = (action, senderId) => {
-    const result = reduce(session.state, action, senderId, Date.now());
-    if (result.error) {
-      if (isBot(senderId)) return false;
-      if (senderId === HOST_ID) session.onError(result.error);
-      else transport.send(senderId, { t: 'error', message: result.error });
-      return false;
+/** A WebSocket to the game server → transport. */
+export function wsTransport(url = serverUrl()) {
+  return new Promise((resolve, reject) => {
+    if (!url) return reject(new Error('No game server is configured (see src/server-config.js)'));
+    let ws;
+    try {
+      ws = new WebSocket(url);
+    } catch {
+      return reject(new Error(`Bad server address: ${url}`));
     }
-    session.state = result.state;
-    transport.broadcast({ t: 'state', state: session.state });
-    session.onState(session.state);
-    return true;
-  };
-
-  transport.onPeerJoin = (peerId) => {
-    if (session.state.players.length >= RULES.maxPlayers || session.state.phase !== 'lobby') {
-      const why = session.state.phase !== 'lobby' ? 'Game already in progress' : 'Room is full';
-      transport.send(peerId, { t: 'rejected', message: why });
-      transport.kick(peerId);
-      return;
-    }
-    transport.send(peerId, { t: 'welcome', playerId: peerId, version: VERSION });
-  };
-
-  transport.onMessage = (peerId, msg) => {
-    if (msg?.t === 'ping') transport.send(peerId, { t: 'pong', c: msg.c, h: Date.now() });
-    else if (msg?.t === 'me' && msg.f && typeof msg.f === 'object') session.onArena(msg, peerId);
-    else if (msg?.t === 'action' && msg.action && typeof msg.action === 'object' && !['hit', 'fall', 'regen'].includes(msg.action.type) && !isBot(peerId)) {
-      apply(msg.action, peerId);
-    }
-  };
-
-  transport.onPeerLeave = (peerId) => {
-    if (session.state.players.some((p) => p.id === peerId)) apply({ type: 'leave' }, peerId);
-  };
-
-  session.dispatch = (action) => apply(action, HOST_ID);
-  session.leave = () => {
-    transport.broadcast({ t: 'closed', message: 'The host closed the room' });
-    setTimeout(() => transport.close(), 100);
-  };
-
-  apply({ type: 'join', name }, HOST_ID);
-  return session;
+    const t = { onmessage: noop, onclose: noop };
+    let opened = false;
+    const timer = setTimeout(() => ws.close(), 8000);
+    ws.onopen = () => {
+      opened = true;
+      clearTimeout(timer);
+      resolve(Object.assign(t, { send: (m) => ws.readyState === 1 && ws.send(JSON.stringify(m)), close: () => ws.close() }));
+    };
+    ws.onmessage = (e) => {
+      try {
+        t.onmessage(JSON.parse(e.data));
+      } catch (err) {
+        console.warn('[net] bad message', err);
+      }
+    };
+    ws.onclose = () => {
+      clearTimeout(timer);
+      if (opened) t.onclose('Disconnected from the server');
+      else reject(new Error('Could not reach the game server'));
+    };
+  });
 }
 
-export async function joinSession({ code, name, mode }) {
-  const transport = await createClientTransport(code, mode);
+/**
+ * Join (room = a 5-letter code) or create (room = 'new') a room on the server
+ * behind `transport`. Resolves once the server has welcomed us and sent the first state.
+ */
+export async function connect(transport, { room, name, token = null, clock = Date.now }) {
   const session = {
     myId: null,
-    isHost: false,
-    roomCode: code,
+    roomCode: null,
     state: null,
     onState: noop,
     onError: noop,
     onClosed: noop,
-    onArena: noop,
+    onSnap: noop,
+    onXp: noop, // signed in: the server gave you XP for the match (msg.gained, msg.profile)
+    local: Boolean(transport.local),
   };
-  session.sendArena = (msg) => transport.send(msg);
+  Object.defineProperty(session, 'room', { get: () => transport.room ?? null, enumerable: true }); // the in-page Room (offline play only)
+  Object.defineProperty(session, 'isHost', { get: () => session.state?.hostId === session.myId, enumerable: true });
 
-  // Clock sync (NTP-style): estimate host time = local time + offset, using the
-  // ping with the smallest round trip (least affected by network jitter).
+  // Clock sync (NTP-style): server time = local time + offset, using the ping with
+  // the smallest round trip (least affected by jitter).
   let offset = 0;
   let bestRtt = Infinity;
-  session.now = () => Date.now() + offset;
-  const ping = () => transport.send({ t: 'ping', c: Date.now() });
+  session.rtt = 0; // smoothed round trip, ms
+  session.jitter = 0; // how much it varies, ms
+  session.lastPongAt = 0; // local clock time of the last answer (a long silence = the connection stalled)
+  session.now = () => clock() + offset;
+  const ping = () => transport.send({ t: 'ping', c: clock() });
   const onPong = ({ c, h }) => {
-    const rtt = Date.now() - c;
+    const rtt = clock() - c;
+    session.jitter = session.lastPongAt ? session.jitter * 0.7 + Math.abs(rtt - session.rtt) * 0.3 : 0;
+    session.rtt = session.lastPongAt ? session.rtt * 0.7 + rtt * 0.3 : rtt;
+    session.lastPongAt = clock();
     if (rtt <= bestRtt) {
       bestRtt = rtt;
-      offset = h + rtt / 2 - Date.now();
+      offset = h + rtt / 2 - clock();
     }
   };
   let pinger = null;
-
   let ended = false;
   const end = (reason) => {
     if (ended) return;
@@ -128,49 +102,46 @@ export async function joinSession({ code, name, mode }) {
     session.onClosed(reason);
   };
 
-  // Resolve only once the host has accepted us AND sent a first state,
-  // so the UI never has to render a half-initialized session.
   const joined = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Host did not respond')), 8000);
-    transport.onMessage = (msg) => {
+    const timer = setTimeout(() => reject(new Error('The server did not respond')), 8000);
+    const fail = (message) => {
+      clearTimeout(timer);
+      reject(new Error(message));
+    };
+    transport.onmessage = (msg) => {
       switch (msg?.t) {
         case 'welcome':
-          if (msg.version !== VERSION) {
-            // Different game versions can't play together (rules and messages differ).
-            clearTimeout(timer);
-            transport.close();
-            reject(new Error(`The host is on ${msg.version ? `v${msg.version}` : 'an older version'} and you're on v${VERSION}. Both of you: reload the page (Ctrl+F5 / Cmd+Shift+R) to get the latest version.`));
-            return;
-          }
+          if (msg.version !== VERSION) return fail(`The server is on ${msg.version ? `v${msg.version}` : 'an older version'} and you're on v${VERSION}. Reload the page (Ctrl+F5 / Cmd+Shift+R) to get the latest version.`);
           session.myId = msg.playerId;
-          transport.send({ t: 'action', action: { type: 'join', name } });
+          session.roomCode = msg.code;
+          offset = msg.now - clock(); // rough until the first pong
           ping();
           pinger = setInterval(() => {
-            bestRtt *= 1.1; // let old samples age out slowly
+            bestRtt *= 1.05; // let old samples age out slowly
             ping();
-          }, 4000);
+          }, 1000); // once a second: the ping badge, the clock sync and the stall detection all live off this
           break;
         case 'pong':
           onPong(msg);
           break;
-        case 'arena':
-          session.onArena(msg, HOST_ID);
+        case 'sping':
+          transport.send({ t: 'spong', c: msg.c });
+          break;
+        case 'snap':
+          session.onSnap(msg);
+          break;
+        case 'xp':
+          session.onXp(msg);
           break;
         case 'rejected':
-          clearTimeout(timer);
-          transport.close();
-          reject(new Error(msg.message));
+          fail(msg.message);
           break;
         case 'error':
-          if (!session.state) {
-            clearTimeout(timer);
-            transport.close();
-            reject(new Error(msg.message));
-          } else session.onError(msg.message);
+          if (!session.state) fail(msg.message);
+          else session.onError(msg.message);
           break;
         case 'state':
-          // Drop out-of-order snapshots.
-          if (session.state && msg.state.version <= session.state.version) return;
+          if (session.state && msg.state.version <= session.state.version) return; // out of order
           session.state = msg.state;
           if (session.myId && session.state.players.some((p) => p.id === session.myId)) {
             clearTimeout(timer);
@@ -183,21 +154,24 @@ export async function joinSession({ code, name, mode }) {
           break;
       }
     };
-    transport.onClose = (reason) => {
+    transport.onclose = (reason) => {
       clearTimeout(timer);
       reject(new Error(reason));
       end(reason);
     };
   });
+  transport.send({ t: 'hello', version: VERSION, name, room, ...(token ? { token } : {}) });
   try {
     await joined;
   } catch (e) {
+    ended = true;
     clearInterval(pinger);
     transport.close();
     throw e;
   }
 
   session.dispatch = (action) => transport.send({ t: 'action', action });
+  session.sendInputs = (frames) => transport.send({ t: 'in', f: frames });
   session.leave = () => {
     ended = true;
     clearInterval(pinger);

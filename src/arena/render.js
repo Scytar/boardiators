@@ -16,6 +16,7 @@ import { MAP, PHYS, MP, CAMERA, TIME_SCALE, ATTACKS, attackBox, chariotX, ground
 import { paintColosseum } from './colosseum.js';
 import { paintRuins, drawRuinsLight, drawRuinsFront } from './ruins.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
+import { paintGrove, drawSign } from './grove.js';
 import { loadSprites, loadChariot, CHARIOT, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
 
 const REF_W = 1280; // the classic view: what a 1280×720 map shows at zoom 1
@@ -121,7 +122,7 @@ export function createRenderer(canvas) {
   const PAINTERS = { colosseum: paintColosseum, 'ruined-colosseum': paintRuins, 'holy-mountains': paintMountains };
   function drawWorld(time) {
     let img = worldCache.get(MAP.id);
-    if (!img) worldCache.set(MAP.id, (img = (PAINTERS[MAP.id] ?? paintColosseum)(2)));
+    if (!img) worldCache.set(MAP.id, (img = MAP.theme === 'grove' ? paintGrove(MAP, 2) : (PAINTERS[MAP.id] ?? paintColosseum)(2)));
     g.drawImage(img, 0, 0, MAP.width, MAP.height);
     if (MAP.id === 'colosseum') {
       drawTorch(MAP.left + 4, 380, time, 1);
@@ -911,6 +912,14 @@ export function createRenderer(canvas) {
   // Name, health pips, chat balloon and the "you" marker
   function drawOverhead({ f, player, me, say }, y) {
     text(player.name, f.x, y - 30, 16, player.color);
+    if (typeof player.id === 'string' && player.id[0] === 'e') { // an enemy: a health bar instead of hearts
+      const w = player.boss ? 130 : 56;
+      g.fillStyle = 'rgba(0,0,0,0.55)';
+      g.fillRect(f.x - w / 2 - 1, y - 18, w + 2, 9);
+      g.fillStyle = player.boss ? '#c0392b' : '#e5484d';
+      g.fillRect(f.x - w / 2, y - 17, w * Math.max(0, Math.min(1, player.hp / player.maxHp)), 7);
+      return;
+    }
     const n = heartsOf(player.maxHp); // one pip per heart (10 HP); a part of a heart still shows
     const filled = heartsOf(player.hp);
     const pip = 9;
@@ -955,7 +964,7 @@ export function createRenderer(canvas) {
       const y1 = Math.min(viewH, viewH / 2 + (MAP.height - camera.cy) * camera.zoom);
       return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
     },
-    draw({ fighters, time = performance.now(), follow = null }) {
+    draw({ fighters, time = performance.now(), follow = null, sign = null }) {
       resize();
       camera.update(viewW, viewH, follow, time);
       g.save();
@@ -963,6 +972,7 @@ export function createRenderer(canvas) {
       g.fillRect(0, 0, viewW, viewH);
       camera.apply(g, viewW, viewH);
       drawWorld(time);
+      if (sign && MAP.waypoint) drawSign(g, MAP.waypoint, groundAt(MAP.waypoint.x)?.y ?? 675, sign, time);
       drawCorpses(time); // behind the living
       // Me last, so I'm always on top
       const order = [...fighters].sort((a, b) => Number(a.me) - Number(b.me));

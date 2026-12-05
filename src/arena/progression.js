@@ -8,11 +8,14 @@
 // points your level gives) and turns it into stat bonuses (`bonusFromPoints`).
 
 export const POINTS_PER_LEVEL = 3;
-export const MAX_LEVEL = 30;
+export const MAX_LEVEL = 40; // equipment goes up to level 40 (arena/items.js)
 export const MAX_POINTS_PER_STAT = 25;
 
 /** XP rewards. */
 export const XP = { perDamage: 1, kill: 30, match: 20, win: 60 }; // perDamage: per HP of damage you deal
+
+/** Gold rewards (the server pays them at the end of a match). */
+export const GOLD = { perDamage: 0.5, kill: 15, match: 10, win: 30 };
 
 /** [stat, label, bonus per point, unit shown, decimals] — what one point buys. */
 export const STAT_POINTS = Object.freeze([
@@ -27,14 +30,14 @@ const KEYS = STAT_POINTS.map((s) => s[0]);
 
 /** The equipment slots: [id, label, icon, what goes there]. Items (later) name the slot they fit. */
 export const EQUIPMENT_SLOTS = Object.freeze([
-  ['head', 'Head', '⛑', 'helmets'],
-  ['body', 'Body', '🦺', 'armor, tunics'],
-  ['arms', 'Arms', '🧤', 'bracers, sleeves (wearables)'],
-  ['hands', 'Hands', '⚔', 'weapons and shields'],
-  ['legs', 'Legs', '👖', 'greaves, leggings'],
-  ['feet', 'Feet', '🥾', 'boots, sandals'],
-  ['accessory1', 'Accessory 1', '📿', 'rings, amulets, charms'],
-  ['accessory2', 'Accessory 2', '💍', 'rings, amulets, charms'],
+  ['head', 'Head', '⛑', 'helms: health and MP regeneration'],
+  ['body', 'Body', '🦺', 'armor: defense and health regeneration'],
+  ['arms', 'Hands', '🧤', 'gauntlets: attack and critical chance'],
+  ['hands', 'Weapon', '⚔', 'weapons: attack and critical chance'],
+  ['legs', 'Pants', '👖', 'greaves: defense and health'],
+  ['feet', 'Boots', '🥾', 'boots: defense'],
+  ['accessory1', 'Accessory 1', '📿', 'one stat of any kind'],
+  ['accessory2', 'Accessory 2', '💍', 'one stat of any kind'],
 ]);
 const SLOT_IDS = EQUIPMENT_SLOTS.map((s) => s[0]);
 
@@ -73,7 +76,7 @@ export function bonusFromPoints(points) {
   return out;
 }
 
-export const defaultProfile = () => ({ xp: 0, points: {}, equipment: {} });
+export const defaultProfile = () => ({ xp: 0, gold: 0, points: {}, equipment: {} });
 
 /** Cleans anything read from storage into a valid profile. */
 export function sanitizeProfile(raw) {
@@ -81,7 +84,8 @@ export function sanitizeProfile(raw) {
   // equipment: slot id → item id (no items exist yet, so this stays empty; unknown slots are dropped)
   const equipment = {};
   for (const id of SLOT_IDS) if (typeof raw?.equipment?.[id] === 'string') equipment[id] = raw.equipment[id].slice(0, 40);
-  return { xp, points: sanitizePoints(raw?.points, levelOf(xp).level), equipment };
+  const gold = Math.max(0, Math.floor(Number(raw?.gold) || 0));
+  return { xp, gold, points: sanitizePoints(raw?.points, levelOf(xp).level), equipment };
 }
 
 /** Adds XP. Returns { profile, levelsGained }. */

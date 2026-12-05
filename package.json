@@ -1,12 +1,13 @@
 {
   "name": "boardiators",
-  "version": "0.31.0",
+  "version": "0.39.0",
   "private": true,
   "type": "module",
-  "description": "Boardiators — P2P multiplayer 2D arena platformer brawler for the browser",
+  "description": "Boardiators — multiplayer (authoritative server) 2D arena platformer brawler for the browser",
   "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "dev": "node dev-server.mjs 8080",
     "dev:https": "node dev-server.mjs --https 8443",
-    "test": "node --test"
+    "test": "node --disable-warning=ExperimentalWarning --test"
   }
 }

@@ -480,3 +480,66 @@ body.touch-on.in-game { --wrap-bottom: 190px; }
 .bot-field.changed span { color: #f2b632; font-weight: 700; }
 .bot-stats { margin-left: 6px; }
 .bot-stats.on { border-color: #f2b632; color: #f2b632; }
+
+/* Sign in with Google (menu) */
+.account { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
+.account .hint { font-size: 0.8rem; text-align: center; }
+.account-user { display: flex; align-items: center; gap: 0.75rem; }
+.account-user button { padding: 0.25rem 0.75rem; }
+#google-btn[hidden], #account[hidden] { display: none; }
+
+/* Items: bag, shop, equipped slots */
+.sheet-tabs { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.sheet-tab { background: rgba(255,255,255,0.08); border: 0; color: inherit; padding: 6px 12px; border-radius: 999px; cursor: pointer; font: inherit; }
+.sheet-tab.on { background: var(--accent, #c9a227); color: #111; font-weight: 700; }
+.sheet-gold { margin-left: auto; font-weight: 700; }
+.sheet-slot.filled { border-style: solid; border-color: rgba(255,255,255,0.4); position: relative; }
+.sheet-slot.filled .sheet-slot-icon { opacity: 1; }
+.sheet-slot.filled small { opacity: 1; font-weight: 600; }
+.sheet-slot .sheet-btn { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; padding: 0; line-height: 1; }
+.item-list { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; }
+.item-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.06); flex-wrap: wrap; }
+.item-row.worn { outline: 2px solid rgba(255,255,255,0.3); }
+.item-info { flex: 1 1 180px; display: flex; flex-direction: column; min-width: 0; }
+.item-info small { opacity: 0.75; }
+
+.item-row.locked { opacity: 0.6; }
+
+.setting-switch { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+.setting-switch small { opacity: 0.65; font-weight: 400; }
+.setting-switch input { width: 20px; height: 20px; accent-color: var(--accent, #c9a227); }
+
+/* Ping badge: top right, left of the ⚙ button (in game: below the button row when the menu sits in that corner) */
+.net-monitor {
+  position: fixed; z-index: 29; top: calc(18px + env(safe-area-inset-top)); right: calc(60px + env(safe-area-inset-right));
+  display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  font-size: 0.78rem; font-variant-numeric: tabular-nums; line-height: 1.2; cursor: help;
+  background: rgba(33, 31, 39, 0.82); border: 1px solid var(--line); color: var(--text); pointer-events: auto;
+  --net: #8a8a95;
+}
+.net-monitor[hidden] { display: none; }
+.net-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--net); box-shadow: 0 0 6px var(--net); }
+.net-monitor[data-level='good'] { --net: #4cd964; }
+.net-monitor[data-level='ok'] { --net: #b5d93a; }
+.net-monitor[data-level='fair'] { --net: #ffb020; }
+.net-monitor[data-level='poor'] { --net: #ff7a2e; }
+.net-monitor[data-level='bad'] { --net: #ff4d4d; }
+.net-monitor[data-level='bad'] b { color: #ff8080; }
+body.in-game .net-monitor { top: calc(var(--wrap-top) + 12px); right: calc(var(--wrap-right) + 12px); }
+body.in-game[data-corner='tr'] .net-monitor { top: calc(var(--wrap-top) + 64px); }
+
+/* Power, minerals, expeditions */
+.sheet-power { font-weight: 700; color: #ffd166; margin-left: auto; cursor: help; }
+.sheet-mats { margin: .4rem 0; font-size: .85rem; opacity: .9; }
+.enchant-opts { display: flex; flex-wrap: wrap; gap: .3rem; padding: .3rem .5rem .6rem; }
+.exp-list { display: grid; gap: .4rem; }
+.exp-row { display: flex; align-items: center; gap: .4rem; padding: .4rem .5rem; border-radius: 8px; background: rgba(255, 255, 255, .05); }
+.exp-row .item-info { flex: 1; display: grid; gap: .1rem; }
+.exp-row.locked { opacity: .55; }
+.exp-fit.good { color: #7fe08a; } .exp-fit.ok { color: #ffd166; } .exp-fit.hard { color: #ff8a7a; }
+.exp-run { display: grid; gap: .3rem; padding: .6rem; margin: .4rem 0; border-radius: 10px; background: rgba(255, 209, 102, .12); border: 1px solid rgba(255, 209, 102, .4); }
+.exp-timer { font-variant-numeric: tabular-nums; font-size: 1.1rem; }
+
+/* Campaign */
+.campaign-hud { position: absolute; top: 78px; left: 50%; transform: translateX(-50%); max-width: 94%; padding: .3rem .8rem; border-radius: 999px; background: rgba(15, 25, 18, .72); border: 1px solid rgba(160, 220, 120, .45); color: #e8f5d8; font-size: .85rem; text-align: center; pointer-events: none; }
+.campaign-setting select, #mode-select { max-width: 100%; }

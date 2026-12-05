@@ -1,19 +1,48 @@
 # Boardiators
 
-*Board + gladiators.* A peer-to-peer 2D arena fighter for the browser: up to 4 gladiators, side view, platforms, last one standing wins. There is no backend and no build step.
+*Board + gladiators.* A 2D arena fighter for the browser: up to 4 gladiators, side view, platforms, last one standing wins. v0.39 added the **campaign** (co-op PvE, Whispering Grove). v0.38 added **Power**, **expeditions** and minerals (crafting, enchanting, upgrades). v0.37 added the ping monitor. v0.36 added private rooms and Quick join. v0.35 gave items required levels (1–40) and slot-specific stats. v0.34 added items, equipment and gold. v0.33 added accounts (Google sign-in + a database). v0.32 moved multiplayer from peer-to-peer to an **authoritative game server** (Node, zero dependencies). No build step.
 
 > v0.13 turned the original turn-based board game into a real-time side-scrolling platformer brawler (think Hollow Knight / Grand Chase PvP). v0.14 added the gladiator sprites, v0.16 the Colosseum map, and v0.17 Holy Mountains, with slopes and pits.
 
 ## Run it
 
 ```bash
-npm run dev:https     # https://localhost:8443  (or: node dev-server.mjs --https)
-npm run dev           # http://localhost:8080   (plain HTTP still works)
-npm test              # rules, physics and bot tests
+npm start             # the game server + the game files: http://localhost:8080
+npm run dev:https     # static dev server over HTTPS (see below; no multiplayer server)
+npm test              # rules, physics, bots, server and netcode tests
 ```
 
-- **Offline / dev:** open `https://localhost:8443/?local` in up to 4 tabs of the same browser. No internet needed.
-- **Internet play:** *Create room*, then share the code or the invite link.
+- **Play with others:** `npm start`, open `http://localhost:8080` (or the server's address), *Create room*, share the code or invite link. Everyone connects to the same server.
+- **Campaign (v0.39):** lobby → Mode → *Campaign*. A team (1–4 players, bots can be allies) fights through a mission: **3 stages that must be cleared in one go, then an isolated boss stage**; a wipe restarts the mission (back to the lobby, press Start). Whispering Grove: The Grove's Edge, Old Trunks, Mossy Hollow, then the Grove Warden (it calls creatures at 66% and 33% health). Each stage has waves of enemies (Forest Sprite, Moss Boar, Thorn Stalker, Bark Brute): when all are dead the wooden **arrow sign** lights up, and when every living player stands at it for **3 seconds** the party moves on (the fallen get back up, with at least half health; during a stage a fallen player gets up after 5 s while a teammate stands). Enemies are AI fighters in the same sim as the players (`src/arena/authority.js`, driven by the bot AI), no friendly fire. Data in `src/arena/campaign.js`, maps in `src/arena/maps.js` (`grove_*`), look in `src/arena/grove.js`. Works offline (`?local`) too.
+  - **Difficulty:** Easy (enemies act every 2.5 s, normal stats, ×0.5 rewards: XP, gold, hardwood and item drop chance), Normal (1 s, ×1), Hard (0.5 s, ×1.2 stats, ×1.2 rewards), Gladiator (0.1 s, ×1.6 stats, ×1.8 rewards). Easy and Normal open with the mission; **Hard needs Normal cleared, Gladiator needs Hard**. The next mission (Hollow Timberlands, not playable yet) opens once the previous one is cleared on any difficulty and you have the level.
+  - **Party scaling:** enemy health ×1, ×1.2, ×1.6, ×2 for 1, 2, 3, 4 players.
+  - **Rewards** (signed-in players, on victory): XP, gold, hardwood and item drops (Normal: one; Hard: one plus 20% of a second…), recorded in the database (migration 6, `campaign_progress`). Guests earn XP only; their progress is kept in this browser.
+- **Power (v0.38):** one number for how strong a build is (`src/arena/power.js`). Offense = attack × crit factor (`1 + crit% × (critDamage − 1)`, crit capped at 100%) × MP-regen factor (`(mpRegen/2)^0.35`); Survival = (health + 45 × HP regen) × (1 + defense/100); Power = 100 × √(offense × survival), normalised so a fresh gladiator is 100. So crit and MP regen are worth more with attack, and HP regen and defense with each other and with health. Shown on the character sheet (tooltip has the breakdown); measured with the default 5 hearts and with worn gear you are high enough level for.
+- **Expeditions (v0.38):** signed-in players send their gladiator away for **8 h or 24 h** (main menu → 🧭 Expeditions; one at a time, the 24 h trip pays 3.6×). Nine expeditions, one per gear tier (levels 1, 5, 10 … 40), each with a recommended level and Power (from a typical character of that level). You need level (recommended − 4) and at least 50% of the recommended Power; below 100% you get less (r^1.5), above it up to +50%. Loot (minerals + some gold) is rolled by the server when you leave and kept in the database, so it can't be re-rolled; collect it when the timer ends. Minerals: levels 1–9 hardwood, 10–19 bronze ingots, 20–29 iron, 30–39 silver, 40 gold. Defined in `src/arena/expeditions.js`.
+- **Minerals (v0.38):** an item's mineral follows its required level (same bands). **Upgrade** = gold + 2×(next level) minerals; **Enchant** (✨ in the Bag; Uncommon+ items, up to what the rarity carries, level I–III) = 3×level minerals + gold; **Craft** (Shop) a Common item = 8+2×tier minerals + half its price. API: `/api/expedition/start|claim|abandon`, `/api/craft`, `/api/enchant`; DB migration 5 (`materials`, `expeditions`).
+- **Ping monitor:** a badge in the top right corner (in a room, lobby and game) shows your round trip to the server in ms, colour coded (green under 60, yellow-green under 110, orange under 180, red-orange under 300, red above), with the jitter in its tooltip. It says *no reply* when the server hasn't answered for 3.5 s. Measured once a second by the session's ping (`src/netmonitor.js`). In offline mode it shows the fake `?lag=` you asked for.
+- **Quick join:** the ⚡ button on the title screen puts you in a public room that is still in its lobby and has a free place (the fullest first, so lobbies fill up). If none is open, it creates a new public room and waits for others.
+- **Private rooms:** the host's 🔒 *Private room* switch (in the lobby) hides the room from Quick join. Friends can still join with the code or invite link. It doesn't reset anyone's Ready.
+- **Offline:** tick *Offline mode* (or open `/?local`) to play against bots with no server: the very same server code runs inside the page. Add `&lag=80` to fake 80 ms of latency each way and feel the prediction at work.
+- **Other server:** `/?server=wss://host/ws` points the page at another game server (remembered; `?server=` clears it). Or set `GAME_SERVER` in `src/server-config.js`.
+
+## The server
+
+`node server/index.js` serves the game files **and** the WebSocket game at `/ws`, plus `/health` (JSON: version, rooms, players). No npm packages: the WebSocket protocol is implemented in `server/ws.js`.
+
+| Environment | Meaning |
+|---|---|
+| `PORT` | listen port (default 8080) |
+| `ALLOWED_ORIGINS` | comma-separated page origins allowed to open a socket (default: any), e.g. `https://you.github.io` |
+| `MAX_ROOMS` | most rooms at once (default 200) |
+| `STATIC=0` | don't serve the game files (API only) |
+
+**Deploying** (the game needs a host that keeps a Node process running; GitHub Pages alone can't): the `Dockerfile` works on Fly.io, Render, Railway, or any VPS (`docker build -t boardiators . && docker run -p 8080:8080 boardiators`). Put TLS in front (these platforms do it for you; the page then uses `wss://` automatically). Two ways to host:
+
+1. **All on the server:** share the server's URL. Nothing to configure.
+2. **Page on GitHub Pages, server elsewhere:** set `GAME_SERVER = 'wss://your-app.fly.dev/ws'` in `src/server-config.js` and run the server with `ALLOWED_ORIGINS=https://<you>.github.io`.
+
+Rooms are cleaned up 30 s after the last player leaves. Each room is one simulation at 60 Hz; one small VPS handles many rooms. All rooms share one process and one thread, and the sim keeps its map and tuning in module variables, so the server swaps them in per room before simulating it (`activate()` in `src/arena/authority.js`). If you ever need more than one CPU core, run several server processes.
 
 ### HTTPS
 
@@ -31,7 +60,46 @@ mkcert -key-file certs/key.pem -cert-file certs/cert.pem localhost 127.0.0.1 192
 
 The server uses whatever is in `certs/`. Other devices will still warn unless you install mkcert's root CA on them too.
 
-**For real deployment:** GitHub Pages, Netlify and Cloudflare Pages all give you HTTPS automatically with a trusted certificate. That is the recommended way to share the game. `certs/` is git-ignored and the dev server refuses to serve it.
+`certs/` is git-ignored and the dev server refuses to serve it. For real deployment see *The server* above.
+
+## Accounts and the database
+
+Signing in is optional: guests play as before (progress in the browser). Signed in with Google, your character lives in the server's database, and the **server** awards XP at the end of each match (damage dealt, kills, finishing, winning) and tells the room your level and points. Your browser can no longer claim a level it didn't earn.
+
+**Set up Google sign-in (once):**
+1. [Google Cloud Console](https://console.cloud.google.com/) → *APIs & Services → Credentials → Create credentials → OAuth client ID → Web application*.
+2. *Authorized JavaScript origins*: add every address the page is opened from (`http://localhost:8080`, `https://you.github.io`, your server's URL). No redirect URIs are needed.
+3. Start the server with the client id: `GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com npm start`. The page asks the server for it, so there is nothing to paste into the code. Without it, the sign-in box simply doesn't appear.
+
+**How it works:** the browser gets a Google ID token and posts it to `/auth/google`. The server checks the signature against Google's public keys (`server/google.js`, `node:crypto` only), the audience (your client id), expiry and verified email, then creates or finds the user and returns its own random login token (kept in `localStorage`; the database stores only its SHA-256; 30 days). The token goes in the WebSocket `hello`. API: `GET /api/config`, `POST /auth/google`, `GET`/`DELETE /api/me`, `PUT /api/profile`, `POST /auth/logout`.
+
+**The database** is SQLite through Node's built-in `node:sqlite` (Node 22.5+, nothing to install), one file at `DB_PATH` (default `data/boardiators.db`, git-ignored and never served). Tables: `users`, `sessions`, `profiles` (XP, points, equipment). Migrations are in `server/db.js` (append only). **Back it up** (copy the file, or `sqlite3 file ".backup x"`). On Fly/Render/Docker mount a persistent volume at the DB path (the Dockerfile uses `/data`); a container without a volume loses accounts on every deploy. One server process owns the file; to scale beyond that, swap `server/db.js` for Postgres.
+
+## Items, gold and equipment (signed in)
+
+- **Items** are rows in the `items` table: just *which definition, which rarity, which enchantments, which upgrade level* and the slot it's worn in (NULL = in the bag). Stats are never stored: `src/arena/items.js` computes them: `round(base × rarity multiplier × (1 + 10% per upgrade)) + Σ enchantment × level`. Rebalance a number there and every existing item changes with it. A partial unique index makes "one item per slot" a rule of the database.
+- **Required level and slot stats.** Every item has a required level: 1, 5, 10, 15, 20, 25, 30, 35 or 40 (the level cap is now 40). The higher it is, the bigger its numbers: level-1 value × `1 + (level − 1) / 4` (×2 at level 5, ×10.75 at level 40); price and enchantments scale the same way. What an item gives depends on its slot:
+
+  | Slot | Gives |
+  |---|---|
+  | Head | health regen, MP regen |
+  | Body | defense, health regen |
+  | Pants (`legs`) | defense, health |
+  | Boots (`feet`) | defense |
+  | Hands (`arms`) | attack, crit chance |
+  | Weapon (`hands`) | attack, crit chance |
+  | Accessories ×2 | **one** stat of any kind (a Ring of Might gives attack, a Pendant of Vitality health, …) |
+
+  (The slot ids kept their old names so saved characters still work; only the labels changed. Shields are gone: the Weapon slot is attack and crit only.) Everything is generated from the tables at the top of `src/arena/items.js`: 108 items (9 tiers × 12 kinds), nothing to hand-edit per item.
+- **Rarities:** Common, Uncommon, Rare, Epic, Legendary (×1 to ×2 stats; 0 to 3 enchantments). **Enchantments:** Sharpness, Warding, Fortitude, Vigor, Focus, Precision (levels I–III).
+- **Equipping:** 🎒 Bag tab → *Wear*. The server checks you own it, that it fits the slot and that you have reached its required level (gear above your level does nothing). In the lobby the room reads what you wear **from the database** and adds it to your stats for the match; clients can't send gear (`gear` is a room-only action).
+- **Gold:** paid by the server at the end of each match (½ per HP of damage, 15 per kill, 10 for finishing, 30 for winning). Spend it in the 🏪 Shop (plain Common gear), (it shows your tier and the next one to aim for), or on **upgrades** (+1 to +5, each adds 10% of the item's base stats; cost grows per level and with rarity). Selling returns half an item's worth. Every purchase is one transaction, and the database refuses a negative balance (`CHECK (gold >= 0)`).
+- **Drops:** the winner always finds an item (a bit luckier), everyone else 40% of the time, rolled by the server, from the 3 tiers just up to your level + 4. A bag holds 100 items.
+- New accounts start with a Rough Gladius, Helm and Cuirass (level 1).
+- API: `POST /api/equip` (`{itemId, slot}`; `{itemId: null, slot}` takes off), `/api/buy` (`{def}`), `/api/upgrade`, `/api/sell`, `/api/discard` (`{itemId}`).
+- Guests have no items or gold.
+
+Not stored yet: bot presets and settings (still in the browser).
 
 ## How a match works
 
@@ -241,43 +309,49 @@ Why: browsers (Brave especially) and GitHub Pages cache files for a while. Witho
 ## Architecture
 
 ```
+server/
+  index.js        HTTP (game files, /health) + WebSocket upgrade, per-socket rate limit
+  ws.js           Minimal RFC 6455 WebSocket server (no dependencies)
 src/
+  hub.js          Front door: hello → room (create/join), version check; owns the rooms
+  room.js         One room: lobby rules + the running match; 60 Hz tick, 30 Hz snapshots
   game.js         Room & match rules: reduce(state, action, senderId, now) → { state } | { error }
-                  players, colours, bots, chat, health, 'hit', eliminations, winner
+                  players, colours, bots, chat, health, 'hit', eliminations, winner, host migration
+  session.js      Client side of the protocol (+ clock sync); works over a WebSocket or the loopback
+  loopback.js     The server inside the page (offline mode, tests), with optional fake latency
+  server-config.js  Where the game server is
   arena/
     sim.js        Pure physics + every fighter's state machine, hitboxes, findHits()
-    match.js      One match: runs the sim at 60 Hz, syncs fighters, the host referees hits
+    authority.js  The match on the server: input queues, simulation, referee, lag compensation
+    netmatch.js   The match on the client: prediction, reconciliation, interpolation
+    inputcodec.js An input frame as one integer
     input.js      Keyboard (double tap = dash) and touch (thumbstick + buttons) → input per step
     render.js     Canvas renderer + Camera (each player has their own point of view)
     bot.js        Bot brain: outputs the same input a player would
   fsm.js          Small finite state machine (app screens)
-  session.js      Protocol: authoritative host ↔ clients (+ the fast arena stream)
-  net.js          Transport: PeerJS/WebRTC (p2p) or BroadcastChannel (local)
-  net-config.js   STUN/TURN servers for internet play
   app.js          App state machine, lobby, game loop, HUD, chat, sounds, screen effects
-  sfx.js          Synthesized Web Audio sound effects
-  music.js        Theme + dream theme: synced loops and crossfades
-  version.js      Version shown on the title screen (kept in sync with package.json)
+  sfx.js, music.js, version.js ...
 ```
 
 **App flow:** `menu → connecting → lobby → game → (lobby | menu | error)`
 **Game phase:** `lobby → playing → over → lobby`
 
-**Networking**, two layers:
+### Networking (authoritative server)
 
-1. **The game state** (players, health, chat, winner) is reliable and host-authoritative, as before. Clients send intents, the host runs `reduce()`, and everyone gets the new state.
-2. **The arena** is a fast stream. Every browser simulates *its own* fighter from its own input, so movement feels instant whatever the ping. The host also simulates the bots. Clients send their fighter to the host 30 times a second, and the host relays everyone's fighters 30 times a second. Other fighters are drawn 100 ms in the past, smoothly interpolated between snapshots.
+The server owns the truth. Clients never say where they are, only what they pressed.
 
-The host is the referee: it checks every active sword swing against every body. A swing that connects becomes a `hit` action on the game state, which takes the health and decides eliminations. When that state arrives, the victim's own browser applies the knockback.
-
-**Camera / point of view:** each browser draws the world through its own `Camera` (`src/arena/render.js`). Today the whole room fits on screen (`'fit'`). For bigger, scrolling maps, set the mode to `'follow'` and it tracks your fighter, clamped to the world's edges.
+- **Lobby / rules:** a client sends an action (`{t:'action'}`), the room runs `reduce()`, everyone gets the new state. Clients can never send `hit`, `fall` or `regen`; only the room issues those.
+- **Inputs:** 60 times a second the client sends one input frame (sequence number + a bit field, `inputcodec.js`). The server queues them and steps your fighter once per frame, **only when it has a frame**, so the server's state after frame *N* is exactly what the client computed for *N*. Frames can't be used to speed up: the queue is capped (16) and after a network hiccup you can catch up by at most 6 frames.
+- **Snapshots:** 30 times a second each client gets the other fighters (compact), its own fighter in full, and `ack`, the last frame the server used for it.
+- **Prediction + reconciliation (client):** your fighter is stepped locally with the same sim, so controls feel instant at any ping. On each snapshot the client puts your fighter at the server's state and replays the frames the server hasn't seen (`seq > ack`). When the prediction was right nothing moves. Small errors (< 40 px) fade out smoothly; big ones (respawn, special) snap.
+- **Interpolation:** other fighters are drawn 100 ms in the past, between the two snapshots around that moment (server clock, synced by ping/pong).
+- **Hits and lag compensation:** the server judges every swing against the victims **as the attacker saw them**: rewound by the attacker's measured ping (the server pings clients itself) plus the 100 ms interpolation delay, capped at 350 ms. So a swing that connected on your screen connects. Damage, falls, health regeneration and eliminations still go through `game.js`.
+- **Host migration:** the host is just the room's owner. If they leave, the longest-seated human becomes host and the room goes on. The room ends when no human is left.
 
 ### Known limitations
 
-- The room ends when the host leaves.
-- Players are trusted with their own movement (a modified client could teleport). That's fine among friends. The host still decides every hit and all health.
-- Hits are judged where the host sees the fighters, so with a high ping a swing that looked close may miss (or the other way round).
-- Browsers slow down background tabs. If the **host's** tab is in the background, the game runs choppily for everyone.
-- **Playing across different networks:** two browsers first try to connect directly (STUN). Many home routers, mobile networks and offices block that, so the game falls back to a free **TURN relay**, the [Open Relay Project](https://metered.ca/tools/openrelay/) (20 GB/month shared by everyone using it). If joining still says it can't connect, make a free Metered account and paste your credentials URL into `TURN_CREDENTIALS_URL` in `src/net-config.js`. The browser console (`[net] …` lines) shows how the connection is going.
-- **Brave:** with *Fingerprinting protection* on, Brave limits WebRTC to TCP. The relay's TCP ports still work, but connecting can be slower.
-- The free public PeerJS server is fine for prototyping. Run your own (`npx peerjs --port 9000`) for production.
+- WebSockets run over TCP: one lost packet delays the ones behind it (a hiccup, not a desync; the catch-up bank absorbs it). If you need more, UDP-like transport (WebTransport) is the next step.
+- Your **level and attribute points** are still kept in your browser and sent as a claim; the server only checks they are consistent (valid attributes, within what the level allows), not that you earned them.
+- Lag compensation favours the attacker: with a high ping you can occasionally get hit "around a corner".
+- Offline mode runs the server on the page's main thread, and browsers slow background tabs, so it pauses/chops when the tab is hidden. Online play doesn't have this problem for the server; a hidden **client** tab stops sending inputs and its fighter just stands there.
+- Single-process server (see *The server*).

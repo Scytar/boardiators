@@ -18,7 +18,7 @@
 // Scenery that doesn't touch the players (the "blue" rocks of Holy Mountains)
 // lives with the art, in mountains.js.
 
-export const MAPS = Object.freeze({
+export const MAPS = ({
   colosseum: {
     id: 'colosseum',
     name: 'Colosseum',
@@ -88,7 +88,38 @@ export const MAPS = Object.freeze({
   },
 });
 
-export const MAP_IDS = Object.freeze(Object.keys(MAPS));
+// ---- The campaign's maps (Whispering Grove). Not in the arena list: `campaign: true`.
+//   spawns        where the party starts (seats 0-3)
+//   enemySpawns   where enemies appear (cycled through)
+//   waypoint      { x, w }: the wooden arrow sign (its post at x); the party gathers within w px of it
+const grove = (id, name, width, extra) => ({ id, name, width, height: 720, camera: width > 1280 ? 'follow' : 'fit', left: 40, right: width - 40, pitY: null, campaign: true, theme: 'grove', ...extra });
+const GROVE = {
+  grove_1: grove('grove_1', 'The Grove’s Edge', 1280, {
+    ground: [[[0, 675], [420, 675], [500, 655], [580, 675], [1280, 675]]],
+    platforms: [[[170, 520], [420, 520]], [[560, 400], [860, 400]], [[880, 530], [1120, 530]]],
+    spawns: [90, 150, 210, 270], enemySpawns: [700, 900, 1000, 800, 1100, 640], waypoint: { x: 1180, w: 150 },
+  }),
+  grove_2: grove('grove_2', 'Old Trunks', 2000, {
+    ground: [[[0, 675], [500, 675], [580, 640], [700, 640], [780, 675], [1250, 675], [1330, 645], [1450, 645], [1530, 675], [2000, 675]]],
+    platforms: [[[220, 520], [470, 520]], [[560, 420], [820, 420]], [[900, 540], [1150, 540]], [[1220, 400], [1500, 400]], [[1600, 520], [1850, 520]], [[1000, 330], [1180, 330]]],
+    spawns: [90, 150, 210, 270], enemySpawns: [800, 1000, 1200, 1400, 1650, 1100], waypoint: { x: 1900, w: 150 },
+  }),
+  grove_3: grove('grove_3', 'Mossy Hollow', 1280, {
+    ground: [[[0, 600], [260, 600], [340, 675], [940, 675], [1020, 600], [1280, 600]]],
+    platforms: [[[120, 440], [330, 440]], [[450, 520], [830, 520]], [[500, 360], [780, 360]], [[950, 440], [1160, 440]]],
+    spawns: [80, 140, 200, 250], enemySpawns: [600, 700, 800, 500, 900, 1050], waypoint: { x: 1190, w: 150 },
+  }),
+  grove_boss: grove('grove_boss', 'Heart of the Grove', 1280, {
+    ground: [[[0, 675], [1280, 675]]],
+    platforms: [[[140, 500], [400, 500]], [[880, 500], [1140, 500]], [[430, 340], [850, 340]]],
+    spawns: [150, 220, 290, 360], enemySpawns: [900], waypoint: null,
+  }),
+};
+Object.assign(MAPS, GROVE);
+Object.freeze(MAPS);
+
+/** The arenas a host can pick for a PvP match (the campaign's maps are not among them). */
+export const MAP_IDS = Object.freeze(Object.keys(MAPS).filter((id) => !MAPS[id].campaign));
 export const DEFAULT_MAP = 'colosseum';
 
 /** y of a polyline at x, or null outside it. `ext` lets the ends reach a bit further (flat). */

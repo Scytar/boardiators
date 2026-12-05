@@ -825,9 +825,10 @@ const canBeHit = (f, chained = false) => !(f.invuln > 0 || (f.state === 'hit-rec
  * Returns [{ by, victim, dir, ratio, kind? }]: `ratio` is the move's attack_ratio in %
  * (RATIO; kind 'sweep' knocks down with ratio 0, 'pin' is the plunge, 'chariot' the chariot).
  */
-export function findHits(fighters, seen) {
+export function findHits(fighters, seen, onlyBy = null) {
   const hits = [];
   for (const a of fighters) {
+    if (onlyBy !== null && a.id !== onlyBy) continue; // lag compensation: judge one attacker at a time
     const box = a.f.freeze > 0 ? null : attackBox(a.f); // a frozen swing doesn't cut
     if (!box) continue;
     for (const v of fighters) {
@@ -843,7 +844,7 @@ export function findHits(fighters, seen) {
   // Chariots: each one tramples each fighter once, knocking them the way it runs.
   for (const a of fighters) {
     const c = a.f.chariot;
-    if (!c) continue;
+    if (!c || (onlyBy !== null && a.id !== onlyBy)) continue;
     const box = chariotBox(c);
     for (const v of fighters) {
       if (v.id === a.id || !canBeHit(v.f)) continue;
