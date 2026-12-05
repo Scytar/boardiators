@@ -8,6 +8,7 @@
 // The pale rocks themselves ("blue" lines) are only scenery, defined here.
 
 import { MAPS } from './maps.js';
+import { backdrop, drawCover } from './backdrops.js';
 
 const M = MAPS['holy-mountains'];
 const W = M.width;
@@ -47,6 +48,12 @@ export function paintMountains(scale = 2) {
   const rand = rng(777);
 
   // ---- Sky: holy dawn ----
+  const bg = backdrop('holy-mountains');
+  if (bg) { // the painted peaks: its cliffs sit where the ground is, so only the ledges are drawn on top
+    drawCover(g, bg, W, H);
+    for (const line of M.platforms) snowLedge(g, line);
+    return c;
+  }
   const sky = g.createLinearGradient(0, 0, 0, H);
   sky.addColorStop(0, '#2c3a6b');
   sky.addColorStop(0.35, '#7d6aa0');
@@ -309,5 +316,18 @@ export function drawMountainMist(g, time) {
     g.arc(x + p.r * 0.8, p.y + 6, p.r * 0.7, 0, Math.PI * 2);
     g.arc(x - p.r * 0.8, p.y + 8, p.r * 0.6, 0, Math.PI * 2);
     g.fill();
+  }
+}
+
+/** A ledge over the painted peaks: dark rock with a snowy top, to match the painting. */
+function snowLedge(g, line) {
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  for (const [w, dy, col] of [[12, 6, 'rgba(46,38,56,0.9)'], [6, 1, '#eef2fb'], [2, -1, '#ffffff']]) {
+    g.strokeStyle = col;
+    g.lineWidth = w;
+    g.beginPath();
+    line.forEach(([x, y], i) => (i ? g.lineTo(x, y + dy) : g.moveTo(x, y + dy)));
+    g.stroke();
   }
 }

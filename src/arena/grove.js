@@ -1,6 +1,20 @@
 // The look of the Whispering Grove maps (maps.js, theme 'grove'): painted once into an offscreen
 // canvas, plus the wooden arrow sign that shows where the party gathers. Drawing only.
 
+import { VERSION } from '../version.js';
+
+// The painted background (assets/backgrounds/grove.png). Until it has loaded (or if it is missing) the
+// map is painted in code; `onBackground(fn)` tells the renderer to repaint once it is there.
+export const groveBg = { img: null, settled: false, listeners: [] };
+export function onBackground(fn) { groveBg.listeners.push(fn); }
+if (typeof Image !== 'undefined') {
+  const img = new Image();
+  const done = (ok) => { groveBg.img = ok ? img : null; groveBg.settled = true; if (ok) for (const fn of groveBg.listeners) fn(); };
+  img.onload = () => done(true);
+  img.onerror = () => done(false);
+  img.src = `./assets/backgrounds/grove.png?v=${VERSION}`;
+}
+
 const rng = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
 
 /** y of a polyline at x (nearest segment), for planting things on the ground. */
@@ -24,7 +38,16 @@ export function paintGrove(map, scale = 2) {
   const rand = rng(W + map.id.length * 77);
   const boss = map.id === 'grove_boss';
 
+  const bg = groveBg.img;
+  if (bg) { // the painted forest, scaled to cover the map; the ground and the logs go on top
+    const k = Math.max(W / bg.width, H / bg.height);
+    g.imageSmoothingEnabled = false; // keep the pixels crisp
+    g.drawImage(bg, (W - bg.width * k) / 2, H - bg.height * k, bg.width * k, bg.height * k);
+    g.fillStyle = boss ? 'rgba(8,30,16,0.45)' : 'rgba(0,0,0,0.12)'; // a little darker, so the fighters stand out; the boss's glade more so
+    g.fillRect(0, 0, W, H);
+  }
   // sky through the leaves
+  if (!bg) {
   const sky = g.createLinearGradient(0, 0, 0, H);
   sky.addColorStop(0, boss ? '#16301f' : '#2b5a3a');
   sky.addColorStop(0.6, boss ? '#2a5a35' : '#5c9a52');
@@ -76,6 +99,8 @@ export function paintGrove(map, scale = 2) {
     g.stroke();
   }
 
+  } // (no painted background: the code-drawn forest above)
+
   // ground: earth with a grassy edge
   for (const line of map.ground) {
     g.beginPath();
@@ -84,19 +109,20 @@ export function paintGrove(map, scale = 2) {
     g.lineTo(line[line.length - 1][0], H);
     g.closePath();
     const earth = g.createLinearGradient(0, 560, 0, H);
-    earth.addColorStop(0, '#5a4128');
-    earth.addColorStop(1, '#2e2114');
+    // over the painted forest the earth is a translucent veil, so the painted roots show through
+    earth.addColorStop(0, bg ? 'rgba(52,36,20,0.78)' : '#5a4128');
+    earth.addColorStop(1, bg ? 'rgba(20,28,16,0.25)' : '#2e2114');
     g.fillStyle = earth;
     g.fill();
     g.beginPath();
     g.moveTo(line[0][0], line[0][1]);
     for (const [x, y] of line) g.lineTo(x, y);
-    g.lineWidth = 10;
-    g.strokeStyle = '#6fae47';
+    g.lineWidth = bg ? 7 : 10;
+    g.strokeStyle = bg ? '#4a8a3c' : '#6fae47';
     g.lineJoin = 'round';
     g.stroke();
-    g.lineWidth = 3;
-    g.strokeStyle = '#a6d86a';
+    g.lineWidth = bg ? 2 : 3;
+    g.strokeStyle = bg ? '#8fc45a' : '#a6d86a';
     g.stroke();
     // tufts and flowers
     for (let x = line[0][0]; x < line[line.length - 1][0]; x += 14 + rand() * 20) {

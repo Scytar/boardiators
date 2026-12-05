@@ -10,6 +10,7 @@
 // The scenery is deterministic (seeded) so every screen paints the same ruin.
 
 import { MAPS } from './maps.js';
+import { backdrop, drawCover } from './backdrops.js';
 
 const M = MAPS['ruined-colosseum'];
 const W = M.width;
@@ -141,6 +142,14 @@ export function paintRuins(scale = 2) {
   const g = c.getContext('2d');
   g.scale(scale, scale);
   const rand = rng(476);
+
+  const bg = backdrop('ruined-colosseum');
+  if (bg) { // the painted ruin; only the rubble mounds you walk over and the ledges go on top
+    drawCover(g, bg, W, H);
+    drawMounds(g, rand);
+    for (const line of M.platforms) drawLedge(g, rand, line);
+    return c;
+  }
 
   paintSky(g, rand);
 

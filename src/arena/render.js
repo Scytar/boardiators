@@ -15,8 +15,9 @@ import { heartsOf } from './stats.js';
 import { MAP, PHYS, MP, CAMERA, TIME_SCALE, ATTACKS, attackBox, chariotX, groundAt, platformY } from './sim.js';
 import { paintColosseum } from './colosseum.js';
 import { paintRuins, drawRuinsLight, drawRuinsFront } from './ruins.js';
+import { onBackdrop } from './backdrops.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
-import { paintGrove, drawSign } from './grove.js';
+import { paintGrove, drawSign, onBackground } from './grove.js';
 import { drawCreature, CREATURE_HEIGHT } from './creatures.js';
 import { loadCreatureSheets, drawSheetCreature, SHEET_HEIGHT } from './creature-sheets.js';
 import { ENEMY_KINDS } from './campaign.js';
@@ -103,6 +104,8 @@ export function createRenderer(canvas) {
   let viewH = 0;
   let sprites = null;
   loadSprites().then((s) => (sprites = s));
+  onBackdrop(() => worldCache.clear());
+  onBackground(() => worldCache.clear()); // the painted forest arrived: repaint the grove maps with it
   let creatureSheets = {}; // the artist's sheets for the campaign's creatures, when present
   loadCreatureSheets(Object.fromEntries(Object.entries(ENEMY_KINDS).map(([k, v]) => [k, v.color]))).then((s) => (creatureSheets = s));
   let chariotImg = null;
