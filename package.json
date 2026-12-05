@@ -1,6 +1,6 @@
 {
   "name": "boardiators",
-  "version": "0.39.0",
+  "version": "0.40.0",
   "private": true,
   "type": "module",
   "description": "Boardiators — multiplayer (authoritative server) 2D arena platformer brawler for the browser",

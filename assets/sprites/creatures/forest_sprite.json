@@ -1,0 +1,88 @@
+{
+  "kind": "forest_sprite",
+  "frame": {
+    "w": 64,
+    "h": 64
+  },
+  "anchor": {
+    "x": 32,
+    "y": 63
+  },
+  "rows": {
+    "idle": {
+      "row": 0,
+      "frames": 4,
+      "durs": [
+        0.22,
+        0.22,
+        0.22,
+        0.22
+      ],
+      "loop": true
+    },
+    "walk": {
+      "row": 1,
+      "frames": 8,
+      "durs": [
+        0.085,
+        0.085,
+        0.085,
+        0.085,
+        0.085,
+        0.085,
+        0.085,
+        0.085
+      ],
+      "loop": true
+    },
+    "attack": {
+      "row": 2,
+      "frames": 6,
+      "durs": [
+        0.05,
+        0.05,
+        0.06,
+        0.06,
+        0.07,
+        0.1
+      ],
+      "loop": false
+    },
+    "hurt": {
+      "row": 3,
+      "frames": 3,
+      "durs": [
+        0.12,
+        0.14,
+        0.12
+      ],
+      "loop": false
+    },
+    "knocked_down": {
+      "row": 4,
+      "frames": 5,
+      "durs": [
+        0.07,
+        0.08,
+        0.4,
+        0.12,
+        0.13
+      ],
+      "loop": false
+    },
+    "death": {
+      "row": 5,
+      "frames": 6,
+      "durs": [
+        0.1,
+        0.1,
+        0.12,
+        0.12,
+        0.15,
+        1.0
+      ],
+      "loop": false
+    }
+  },
+  "tint": "forest_sprite-tint.png"
+}

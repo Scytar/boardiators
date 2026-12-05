@@ -17,6 +17,9 @@ import { paintColosseum } from './colosseum.js';
 import { paintRuins, drawRuinsLight, drawRuinsFront } from './ruins.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
 import { paintGrove, drawSign } from './grove.js';
+import { drawCreature, CREATURE_HEIGHT } from './creatures.js';
+import { loadCreatureSheets, drawSheetCreature, SHEET_HEIGHT } from './creature-sheets.js';
+import { ENEMY_KINDS } from './campaign.js';
 import { loadSprites, loadChariot, CHARIOT, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
 
 const REF_W = 1280; // the classic view: what a 1280×720 map shows at zoom 1
@@ -100,6 +103,8 @@ export function createRenderer(canvas) {
   let viewH = 0;
   let sprites = null;
   loadSprites().then((s) => (sprites = s));
+  let creatureSheets = {}; // the artist's sheets for the campaign's creatures, when present
+  loadCreatureSheets(Object.fromEntries(Object.entries(ENEMY_KINDS).map(([k, v]) => [k, v.color]))).then((s) => (creatureSheets = s));
   let chariotImg = null;
   loadChariot().then((i) => (chariotImg = i));
 
@@ -276,12 +281,18 @@ export function createRenderer(canvas) {
 
     if (me) drawCharge(f, time); // only you see your own charge
     if (f.state === 'special') drawSpin(f, player.color, true);
-    if (sprites) drawSprite(f, player, me, blink, time);
+    if (player.kind) { // a campaign creature: drawn in code (creatures.js)
+      g.save();
+      g.globalAlpha = blink ? 0.4 : 1;
+      if (creatureSheets[player.kind]) drawSheetCreature(g, creatureSheets[player.kind], f, time, { frozen: f.freeze > 0 });
+      else drawCreature(g, player.kind, f, time, { frozen: f.freeze > 0 });
+      g.restore();
+    } else if (sprites) drawSprite(f, player, me, blink, time);
     else drawBox(f, player, me, blink, x, y, w, h);
     drawSlash(f, player.color);
     drawSkillFx(f, player.color);
     if (f.state === 'special') drawSpin(f, player.color, false);
-    drawOverhead({ f, player, me, say }, y);
+    drawOverhead({ f, player, me, say }, player.kind ? f.y - ((creatureSheets[player.kind] ? SHEET_HEIGHT : CREATURE_HEIGHT)[player.kind] ?? PHYS.height) : y);
   }
 
   function drawSprite(f, player, me, blink, time) {
