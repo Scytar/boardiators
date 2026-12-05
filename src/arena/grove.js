@@ -109,20 +109,19 @@ export function paintGrove(map, scale = 2) {
     g.lineTo(line[line.length - 1][0], H);
     g.closePath();
     const earth = g.createLinearGradient(0, 560, 0, H);
-    // over the painted forest the earth is a translucent veil, so the painted roots show through
-    earth.addColorStop(0, bg ? 'rgba(52,36,20,0.78)' : '#5a4128');
-    earth.addColorStop(1, bg ? 'rgba(20,28,16,0.25)' : '#2e2114');
+    earth.addColorStop(0, '#5a4128');
+    earth.addColorStop(1, '#2e2114');
     g.fillStyle = earth;
     g.fill();
     g.beginPath();
     g.moveTo(line[0][0], line[0][1]);
     for (const [x, y] of line) g.lineTo(x, y);
-    g.lineWidth = bg ? 7 : 10;
-    g.strokeStyle = bg ? '#4a8a3c' : '#6fae47';
+    g.lineWidth = 10;
+    g.strokeStyle = '#6fae47';
     g.lineJoin = 'round';
     g.stroke();
-    g.lineWidth = bg ? 2 : 3;
-    g.strokeStyle = bg ? '#8fc45a' : '#a6d86a';
+    g.lineWidth = 3;
+    g.strokeStyle = '#a6d86a';
     g.stroke();
     // tufts and flowers
     for (let x = line[0][0]; x < line[line.length - 1][0]; x += 14 + rand() * 20) {

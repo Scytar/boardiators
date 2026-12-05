@@ -21,7 +21,19 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; min-height: 100%; background: var(--bg); }
+html { background: var(--bg); }
+html, body { margin: 0; min-height: 100%; }
+/* Painted backdrop (assets/backgrounds/menu.png) behind the title, connecting and room screens, with a black layer at 20% on top. */
+body:has(.screen[data-screen='menu'].active, .screen[data-screen='connecting'].active, .screen[data-screen='lobby'].active)::before,
+body:has(.screen[data-screen='menu'].active, .screen[data-screen='connecting'].active, .screen[data-screen='lobby'].active)::after {
+  content: ''; position: fixed; inset: 0; pointer-events: none;
+}
+body:has(.screen[data-screen='menu'].active, .screen[data-screen='connecting'].active, .screen[data-screen='lobby'].active)::before {
+  z-index: -2; background: url('./assets/backgrounds/menu.png') center / cover no-repeat; image-rendering: pixelated;
+}
+body:has(.screen[data-screen='menu'].active, .screen[data-screen='connecting'].active, .screen[data-screen='lobby'].active)::after {
+  z-index: -1; background: #000; opacity: 0.2;
+}
 body.in-game { overflow: hidden; overscroll-behavior: none; }
 main { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 16px; }
 
@@ -543,3 +555,7 @@ body.in-game[data-corner='tr'] .net-monitor { top: calc(var(--wrap-top) + 64px);
 /* Campaign */
 .campaign-hud { position: absolute; top: 78px; left: 50%; transform: translateX(-50%); max-width: 94%; padding: .3rem .8rem; border-radius: 999px; background: rgba(15, 25, 18, .72); border: 1px solid rgba(160, 220, 120, .45); color: #e8f5d8; font-size: .85rem; text-align: center; pointer-events: none; }
 .campaign-setting select, #mode-select { max-width: 100%; }
+
+/* readable text over the painted menu/room backdrop */
+.screen[data-screen='menu'] .tagline, .screen[data-screen='menu'] label, .screen[data-screen='menu'] .hint,
+.screen[data-screen='lobby'] label, .screen[data-screen='lobby'] .hint, .screen[data-screen='lobby'] h2 { text-shadow: 0 1px 3px #000, 0 0 8px #000; color: #e8e3d8; }
