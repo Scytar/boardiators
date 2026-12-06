@@ -20,6 +20,7 @@
 import { SIM_DT, spawnFighter, stepFighter, timeFreeze, applyHit, knockDown, pin, unpack } from './sim.js';
 import { applyTuning } from './tuning.js';
 import { setMap } from './sim.js';
+import { spawnSlot } from '../game.js';
 import { rebuildAnims } from './sprites.js';
 import { INTERP_MS, cloneFighter } from './authority.js';
 import { encodeInput } from './inputcodec.js';
@@ -44,9 +45,9 @@ export function startNetMatch({ session, input, clock = () => performance.now(),
 
   if (s0.campaign) setMap(s0.campaign.map);
   const mySeat = player(myId)?.seat ?? 0;
-  let mine = spawnFighter(myId, mySeat);
+  let mine = spawnFighter(myId, mySeat, spawnSlot(s0, myId));
   const remotes = new Map();
-  for (const p of s0.players) if (p.id !== myId) remotes.set(p.id, { snaps: [{ t: session.now(), f: spawnFighter(p.id, p.seat) }] });
+  for (const p of s0.players) if (p.id !== myId) remotes.set(p.id, { snaps: [{ t: session.now(), f: spawnFighter(p.id, p.seat, spawnSlot(s0, p.id)) }] });
 
   let seq = 0;
   let pending = []; // frames sent but not yet acknowledged: { seq, input, frozen }
@@ -156,11 +157,11 @@ export function startNetMatch({ session, input, clock = () => performance.now(),
       if (s.campaign && s.campaign.stage !== stage) { // the party moved on: the next map, everybody back at its start
         stage = s.campaign.stage;
         setMap(s.campaign.map);
-        mine = spawnFighter(myId, mySeat);
+        mine = spawnFighter(myId, mySeat, spawnSlot(s, myId));
         pending = [];
         offset.x = offset.y = 0;
         remotes.clear();
-        for (const p of s.players) if (p.id !== myId) remotes.set(p.id, { snaps: [{ t: session.now(), f: spawnFighter(p.id, p.seat) }] });
+        for (const p of s.players) if (p.id !== myId) remotes.set(p.id, { snaps: [{ t: session.now(), f: spawnFighter(p.id, p.seat, spawnSlot(s, p.id)) }] });
       }
       const h = s.lastHit;
       if (h && h.seq > lastHitSeq) {

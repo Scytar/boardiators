@@ -2,7 +2,8 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { world, closeWorlds } from './net-helpers.js';
 import { MAPS, MAP_IDS } from '../src/arena/maps.js';
-import { MISSIONS, DIFFICULTIES, DIFFICULTY_IDS, ENEMY_KINDS, hpScale, enemyBonus, missionLocked, difficultyLocked, missionReward, lockedReason, GATHER_MS } from '../src/arena/campaign.js';
+import { EXPEDITIONS } from '../src/arena/expeditions.js';
+import { MISSIONS, MISSION_IDS, summonsOf, DIFFICULTIES, DIFFICULTY_IDS, ENEMY_KINDS, hpScale, enemyBonus, missionLocked, difficultyLocked, missionReward, lockedReason, GATHER_MS } from '../src/arena/campaign.js';
 import { buildStats } from '../src/arena/stats.js';
 import { createGame, reduce, minPlayersFor } from '../src/game.js';
 import { Room } from '../src/room.js';
@@ -61,12 +62,14 @@ test('unlocks: Easy and Normal open with the mission; Hard needs Normal; Gladiat
   assert.match(difficultyLocked('whispering_grove', 'gladiator', normal), /Hard first/);
   assert.equal(difficultyLocked('whispering_grove', 'gladiator', { whispering_grove: { hard: true } }), null);
   assert.equal(missionLocked(MISSIONS.whispering_grove, 1, none), null);
-  // Hollow Timberlands: not ready yet, but its rule is in place (previous mission cleared, enough level)
-  const hollow = { ...MISSIONS.hollow_timberlands, available: true };
+  // Hollow Timberlands: opens with the previous mission cleared and enough level
+  const hollow = MISSIONS.hollow_timberlands;
   assert.match(missionLocked(hollow, 10, none), /Clear Whispering Grove first/);
   assert.match(missionLocked(hollow, 1, { whispering_grove: { easy: true } }), /needs level 3/);
   assert.equal(missionLocked(hollow, 3, { whispering_grove: { easy: true } }), null, 'Easy is enough to open the next mission');
-  assert.match(lockedReason('hollow_timberlands', 'normal', 99, normal), /not ready/);
+  assert.match(lockedReason('hollow_timberlands', 'normal', 99, {}), /Clear Whispering Grove first/);
+  assert.equal(lockedReason('hollow_timberlands', 'normal', 3, normal), null);
+  assert.match(lockedReason('nope', 'normal', 99, normal), /not ready/);
 });
 
 test('rules: a campaign can start with one player; enemies are not players; no friendly fire; the party wipes out = defeat', () => {
@@ -75,7 +78,7 @@ test('rules: a campaign can start with one player; enemies are not players; no f
   r({ type: 'join', name: 'Ana' }, 'p1');
   r({ type: 'settings', patch: { mode: 'campaign', difficulty: 'hard' } });
   assert.equal(minPlayersFor(s), 1);
-  assert.match(reduce(s, { type: 'settings', patch: { mission: 'hollow_timberlands' } }, 'p1').error, /not ready/);
+  assert.match(reduce(s, { type: 'settings', patch: { mission: 'nope' } }, 'p1').error, /not ready/);
   r({ type: 'start' });
   const c = s.campaign;
   assert.equal(c.stage, 0);
@@ -110,11 +113,11 @@ async function runUntil(w, done, limit) {
   return done();
 }
 
-test('a full mission with allies: waves, the sign lights up, 3 seconds together, next stage, the boss, victory', async () => {
+const fullMission = (title, mission, firstHp, bossMap) => test(title, async () => {
   const w = world({ seed: 7 });
   const a = await w.client('Ana');
   const room = () => w.room();
-  a.session.dispatch({ type: 'settings', patch: { mode: 'campaign', difficulty: 'easy' } });
+  a.session.dispatch({ type: 'settings', patch: { mode: 'campaign', difficulty: 'easy', mission } });
   for (let i = 0; i < 3; i++) a.session.dispatch({ type: 'addBot' });
   await w.run(50);
   for (const p of room().state.players.filter((p) => p.bot)) a.session.dispatch({ type: 'botStats', id: p.id, values: { attack: 400, defense: 300, health: 600, healthRegen: 20, mpRegen: 10 } });
@@ -125,7 +128,7 @@ test('a full mission with allies: waves, the sign lights up, 3 seconds together,
   const c = () => room().state.campaign;
   assert.equal(c().stage, 0);
   assert.equal(c().size, 4);
-  assert.equal(c().enemies[0].maxHp, 50, 'a sprite: 25 HP ×2 for a party of four');
+  assert.equal(c().enemies[0].maxHp, firstHp, 'the first enemy: its HP ×2 for a party of four');
   const auth = () => room().authority;
   const seenStages = new Set([0]);
   const seenPhases = new Set();
@@ -154,9 +157,11 @@ test('a full mission with allies: waves, the sign lights up, 3 seconds together,
   assert.deepEqual([...seenStages].sort(), [0, 1, 2, 3]);
   assert.ok(seenPhases.has('clear'));
   assert.ok(advancedAfter >= GATHER_MS - 100 && advancedAfter <= GATHER_MS + 400, `moved on ${advancedAfter} ms after everybody gathered`);
-  assert.equal(c().map, 'grove_boss');
-  assert.equal(c().summons, 2, 'the Warden called for help at 66% and 33%');
+  assert.equal(c().map, bossMap);
+  assert.equal(c().summons, 2, 'the boss called for help at 66% and 33%');
 });
+fullMission('a full mission with allies: waves, the sign lights up, 3 seconds together, next stage, the boss, victory', 'whispering_grove', 50, 'grove_boss');
+fullMission('the Hollow Timberlands play through too (sloped platforms and all)', 'hollow_timberlands', 80, 'timber_boss');
 
 test('rewards and the unlock gate on the server: Easy pays half and records the clear; Hard is refused until Normal is cleared', () => {
   let t = 1_000_000;
@@ -218,3 +223,31 @@ test('enemies react at the difficulty\'s speed (Easy waits 2.5 s, Gladiator 0.1 
   };
   assert.deepEqual([await reactOf('easy'), await reactOf('normal'), await reactOf('hard'), await reactOf('gladiator')], [2.5, 1, 0.5, 0.1]);
 });
+
+test('every expedition has its mission: same order, level, mineral; every map, enemy and summon exists; unlock chain', () => {
+  const ids = MISSION_IDS;
+  assert.equal(ids.length, 9);
+  ids.forEach((id, i) => {
+    const m = MISSIONS[id];
+    assert.equal(m.expedition, i + 1, id);
+    assert.equal(m.rewards.material, EXPEDITIONS[i].material, `${id} pays the expedition's mineral`);
+    assert.equal(m.name, EXPEDITIONS[i].name);
+    assert.ok(m.minLevel <= Math.max(3, EXPEDITIONS[i].minLevel), id);
+    assert.equal(m.requires, i ? ids[i - 1] : null);
+    assert.ok(m.stages.length >= 3, `${id}: at least three stages before the boss`);
+    for (const st of [...m.stages, m.boss]) {
+      assert.ok(MAPS[st.map]?.campaign, `${id}: map ${st.map}`);
+      assert.ok(MAPS[st.map].enemySpawns.length && MAPS[st.map].spawns.length);
+      for (const w of st.waves) for (const k of w) assert.ok(ENEMY_KINDS[k], `${id}: enemy ${k}`);
+    }
+    const boss = ENEMY_KINDS[m.boss.waves[0][0]];
+    assert.ok(boss.boss);
+    for (const sm of summonsOf(m.boss.waves[0][0])) for (const k of sm.kinds) assert.ok(ENEMY_KINDS[k], `${id}: summon ${k}`);
+  });
+  // enemies grow with the mission
+  const hp = ids.map((id) => ENEMY_KINDS[MISSIONS[id].boss.waves[0][0]].health);
+  for (let i = 1; i < hp.length; i++) assert.ok(hp[i] > hp[i - 1], `boss health grows: ${hp}`);
+});
+for (const id of ['quarry', 'hoard']) {
+  fullMission(`the ${id} mission plays through`, id, ENEMY_KINDS[`${id}_s`].health * 2, `${id}_boss`);
+}

@@ -24,8 +24,8 @@
 import { computeDamage } from './stats.js';
 import { SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, timeFreeze, applyHit, knockDown, pin, findHits, pack, PHYS, NO_INPUT } from './sim.js';
 import { botInput } from './bot.js';
-import { entityById, isEnemyId } from '../game.js';
-import { DIFFICULTIES, BOSS_SUMMONS, GATHER_MS, REVIVE_MS } from './campaign.js';
+import { entityById, isEnemyId, spawnSlot, isClash, allies } from '../game.js';
+import { DIFFICULTIES, summonsOf, GATHER_MS, REVIVE_MS } from './campaign.js';
 import { MAPS } from './maps.js';
 import { applyTuning } from './tuning.js';
 import { decodeInput } from './inputcodec.js';
@@ -72,7 +72,7 @@ export class Authority {
     this.activate();
     this.fighters = new Map(); // id → { f, bot, difficulty, mem, queue, bank, starve, ack, rtt, lastSeq }
     for (const p of s.players) {
-      this.fighters.set(p.id, { f: spawnFighter(p.id, p.seat), bot: Boolean(p.bot), difficulty: p.difficulty, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0 });
+      this.fighters.set(p.id, { f: spawnFighter(p.id, p.seat, spawnSlot(s, p.id)), bot: Boolean(p.bot), difficulty: p.difficulty, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0 });
     }
     this.hist = [];
     this.ticks = 0;
@@ -111,7 +111,7 @@ export class Authority {
       this.stage = c.stage;
       this.activate();
       for (const id of [...this.fighters.keys()]) if (isEnemyId(id)) this.fighters.delete(id);
-      for (const p of s.players) this.fighters.set(p.id, { ...(this.fighters.get(p.id) ?? { bot: Boolean(p.bot), difficulty: p.difficulty, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0 }), f: spawnFighter(p.id, p.seat), mem: {} });
+      for (const p of s.players) this.fighters.set(p.id, { ...(this.fighters.get(p.id) ?? { bot: Boolean(p.bot), difficulty: p.difficulty, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0 }), f: spawnFighter(p.id, p.seat, spawnSlot(s, p.id)), mem: {} });
       this.hist = [];
       this.seenSwings.clear();
       this.mercyUntil.clear();
@@ -169,7 +169,7 @@ export class Authority {
       const foes = c.enemies.filter((e) => e.alive);
       if (!foes.length) return act(c.wave + 1 < c.waves ? { type: 'pveNextWave' } : { type: 'pveClear' });
       const boss = foes.find((e) => e.boss);
-      const next = BOSS_SUMMONS[c.summons ?? 0];
+      const next = boss && summonsOf(boss.kind)[c.summons ?? 0];
       if (boss && next && boss.hp / boss.maxHp <= next.at) act({ type: 'pveSummon' });
     } else if (c.phase === 'clear' && c.waypoint) {
       const inZone = (p) => {
@@ -214,7 +214,7 @@ export class Authority {
   fightersFor(id) {
     const s = this.getState();
     const pool = s.campaign ? (isEnemyId(id) ? s.players : s.campaign.enemies) : s.players;
-    return pool.filter((p) => p.alive && p.id !== id).map((p) => this.fighters.get(p.id)?.f).filter(Boolean);
+    return pool.filter((p) => p.alive && p.id !== id && !allies(s, id, p.id)).map((p) => this.fighters.get(p.id)?.f).filter(Boolean);
   }
 
   stepOne(id, F, input, frozen) {
@@ -297,6 +297,7 @@ export class Authority {
         if ((this.mercyUntil.get(hit.victim) ?? 0) > now) continue;
         if (!this.player(hit.victim)?.alive || !this.player(hit.by)?.alive) continue;
         if (st.campaign && isEnemyId(hit.by) === isEnemyId(hit.victim)) continue; // one team: no friendly fire
+        if (allies(st, hit.by, hit.victim)) continue; // Team Clash too
         // a sweep gives no mercy (the plunge has to land); the pin's lasts while they lie there
         const mercy = hit.kind === 'sweep' || hit.kind === 'chain' ? 0 : hit.kind === 'pin' ? PHYS.invulnerable + PHYS.knockedDownTime - PHYS.pinnedAt : PHYS.invulnerable;
         if (mercy) this.mercyUntil.set(hit.victim, now + (mercy * 1000) / TIME_SCALE);

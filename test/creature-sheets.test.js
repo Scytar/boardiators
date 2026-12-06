@@ -7,7 +7,7 @@ import { ENEMY_KINDS } from '../src/arena/campaign.js';
 const man = (k) => JSON.parse(readFileSync(new URL(`../assets/sprites/creatures/${k}.json`, import.meta.url)));
 
 test('every creature has a manifest with the rows the game needs', () => {
-  assert.deepEqual(Object.keys(SHEET_NAME).sort(), Object.keys(ENEMY_KINDS).sort());
+  for (const k of Object.keys(SHEET_NAME)) assert.ok(ENEMY_KINDS[k], k); // (the Timberlands creatures reuse the others' art)
   for (const name of Object.values(SHEET_NAME)) {
     const m = man(name);
     assert.equal(m.kind, name);

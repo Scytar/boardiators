@@ -1,3 +1,4 @@
+import { THEME_ORDER, LAYOUTS, STAGE_FRAME, THEMES } from './themes.js';
 // The arenas. Pure data, shared by the physics (sim.js), the bots, the art and
 // the room rules (game.js validates the host's choice against MAP_IDS).
 //
@@ -115,7 +116,43 @@ const GROVE = {
     spawns: [150, 220, 290, 360], enemySpawns: [900], waypoint: null,
   }),
 };
-Object.assign(MAPS, GROVE);
+
+// ---- Hollow Timberlands: a logged-out wood (theme 'timber'). Same fields as the grove maps; note the sloped
+// platforms (felled trunks leaning on stumps, a ramp of planks), not only flat ones.
+const timber = (id, name, width, extra) => grove(id, name, width, { theme: 'timber', ...extra });
+const TIMBER = {
+  timber_1: timber('timber_1', 'The Felled Road', 1280, {
+    ground: [[[0, 675], [380, 675], [470, 650], [560, 675], [1280, 675]]],
+    platforms: [[[120, 540], [380, 470]], [[470, 400], [760, 400]], [[800, 430], [1060, 540]], [[900, 330], [1130, 330]]],
+    spawns: [90, 150, 210, 270], enemySpawns: [700, 900, 1000, 800, 1100, 640], waypoint: { x: 1190, w: 150 },
+  }),
+  timber_2: timber('timber_2', 'The Sawmill Yard', 2000, {
+    ground: [[[0, 675], [520, 675], [600, 630], [740, 630], [820, 675], [1240, 675], [1320, 640], [1460, 640], [1540, 675], [2000, 675]]],
+    platforms: [[[160, 560], [440, 470]], [[520, 400], [800, 400]], [[880, 470], [1160, 560]], [[1040, 340], [1260, 300]], [[1300, 420], [1560, 420]], [[1640, 440], [1900, 540]], [[1700, 330], [1900, 330]]],
+    spawns: [90, 150, 210, 270], enemySpawns: [800, 1000, 1200, 1400, 1650, 1100], waypoint: { x: 1900, w: 150 },
+  }),
+  timber_3: timber('timber_3', 'The Charred Clearing', 1280, {
+    ground: [[[0, 620], [240, 620], [330, 675], [950, 675], [1040, 620], [1280, 620]]],
+    platforms: [[[100, 500], [330, 420]], [[420, 520], [860, 520]], [[470, 380], [640, 340]], [[700, 340], [820, 380]], [[950, 420], [1180, 500]]],
+    spawns: [80, 140, 200, 250], enemySpawns: [600, 700, 800, 500, 900, 1050], waypoint: { x: 1190, w: 150 },
+  }),
+  timber_boss: timber('timber_boss', 'The Hollow Heart', 1280, {
+    ground: [[[0, 675], [1280, 675]]],
+    platforms: [[[100, 560], [360, 470]], [[920, 470], [1180, 560]], [[440, 360], [840, 360]]],
+    spawns: [150, 220, 290, 360], enemySpawns: [900], waypoint: null,
+  }),
+};
+
+// ---- The seven themed missions (themes.js): four maps each, layouts rotated through three variants.
+const THEMED = {};
+THEME_ORDER.forEach((theme, i) => {
+  ['s1', 's2', 's3', 'boss'].forEach((kind, n) => {
+    const id = kind === 'boss' ? `${theme}_boss` : `${theme}_${n + 1}`;
+    const f = STAGE_FRAME[kind];
+    THEMED[id] = grove(id, THEMES[theme].stages[n], f.width, { theme, ...LAYOUTS[kind][i % 3], spawns: f.spawns, enemySpawns: f.enemySpawns, waypoint: f.waypoint });
+  });
+});
+Object.assign(MAPS, GROVE, TIMBER, THEMED);
 Object.freeze(MAPS);
 
 /** The arenas a host can pick for a PvP match (the campaign's maps are not among them). */

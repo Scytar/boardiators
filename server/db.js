@@ -9,7 +9,7 @@
 // `PRAGMA user_version` remembers how many have run.
 
 import { DatabaseSync } from 'node:sqlite';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { sanitizeProfile, defaultProfile, levelOf } from '../src/arena/progression.js';
@@ -20,6 +20,16 @@ import { EQUIPMENT_SLOTS } from '../src/arena/progression.js';
 
 const SESSION_DAYS = 30;
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+const USERNAME = /^[A-Za-z0-9_-]{3,20}$/;
+export const checkUsername = (u) => (USERNAME.test(u ?? '') ? null : 'Username: 3–20 letters, digits, _ or -');
+export const checkPassword = (p) => (typeof p === 'string' && p.length >= 8 && p.length <= 100 ? null : 'Password: 8–100 characters');
+const hashPassword = (password) => { const salt = randomBytes(16); return `${salt.toString('hex')}:${scryptSync(password, salt, 32).toString('hex')}`; };
+const DUMMY = hashPassword('not-a-real-password');
+const passwordMatches = (password, stored) => {
+  const [salt, hash] = (stored ?? DUMMY).split(':');
+  const got = scryptSync(password, Buffer.from(salt, 'hex'), 32);
+  return timingSafeEqual(got, Buffer.from(hash, 'hex')) && stored != null;
+};
 
 const MIGRATIONS = [
   (db) => db.exec(`
@@ -109,6 +119,13 @@ const MIGRATIONS = [
       PRIMARY KEY (user_id, mission, difficulty)
     );
   `),
+  // 7: accounts without Google: a username and a password (scrypt). Such a user's google_sub is a 'local:' placeholder
+  // until they link a Google account (then it becomes Google's id).
+  (db) => db.exec(`
+    ALTER TABLE users ADD COLUMN username TEXT;
+    ALTER TABLE users ADD COLUMN pass_hash TEXT;
+    CREATE UNIQUE INDEX users_username ON users (username COLLATE NOCASE) WHERE username IS NOT NULL;
+  `),
 ];
 
 export const MAX_ITEMS = 100; // per player
@@ -133,6 +150,10 @@ export function openDb(path = ':memory:', { now = Date.now } = {}) {
 
   const q = {
     userBySub: db.prepare('SELECT * FROM users WHERE google_sub = ?'),
+    userByName: db.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE'),
+    userById: db.prepare('SELECT * FROM users WHERE id = ?'),
+    insertLocal: db.prepare("INSERT INTO users (google_sub, email, name, picture, created_at, last_login_at, username, pass_hash) VALUES (?, '', ?, NULL, ?, ?, ?, ?)"),
+    linkGoogle: db.prepare('UPDATE users SET google_sub = ?, email = ?, picture = ? WHERE id = ?'),
     insertUser: db.prepare('INSERT INTO users (google_sub, email, name, picture, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, ?)'),
     updateUser: db.prepare('UPDATE users SET email = ?, name = ?, picture = ?, last_login_at = ? WHERE id = ?'),
     insertProfile: db.prepare('INSERT INTO profiles (user_id, updated_at) VALUES (?, ?)'),
@@ -177,7 +198,7 @@ export function openDb(path = ':memory:', { now = Date.now } = {}) {
       throw e;
     }
   };
-  const publicUser = (u) => (u ? { id: u.id, name: u.name, email: u.email, picture: u.picture } : null);
+  const publicUser = (u) => (u ? { id: u.id, name: u.name, email: u.email, picture: u.picture, username: u.username ?? null, google: !u.google_sub.startsWith('local:') } : null);
 
   const api = {
     db,
@@ -199,6 +220,41 @@ export function openDb(path = ':memory:', { now = Date.now } = {}) {
       }
       u = q.userBySub.get(sub);
       return { user: publicUser(u), isNew };
+    },
+    /** A new account with a username and password. Throws a user-facing Error when invalid or taken. */
+    signUp(username, password) {
+      const bad = checkUsername(username) ?? checkPassword(password);
+      if (bad) throw new Error(bad);
+      if (q.userByName.get(username)) throw new Error('That username is taken');
+      const t = now();
+      db.exec('BEGIN');
+      try {
+        const r = q.insertLocal.run(`local:${randomBytes(12).toString('hex')}`, username, t, t, username, hashPassword(password));
+        q.insertProfile.run(r.lastInsertRowid, t);
+        db.exec('COMMIT');
+        return publicUser(q.userById.get(r.lastInsertRowid));
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    },
+    /** The user for this username and password, or null. */
+    logIn(username, password) {
+      const u = typeof username === 'string' && typeof password === 'string' ? q.userByName.get(username) : null;
+      const ok = passwordMatches(typeof password === 'string' ? password : '', u?.pass_hash);
+      if (!u || !ok) return null;
+      q.updateUser.run(u.email, u.name, u.picture, now(), u.id);
+      return publicUser(u);
+    },
+    /** Attaches a Google account to this user (its character, items and progress stay). Throws if that Google account is taken. */
+    linkGoogle(userId, { sub, email, picture }) {
+      const me = q.userById.get(userId);
+      if (!me) throw new Error('Not signed in');
+      if (me.google_sub === sub) return publicUser(me);
+      if (!me.google_sub.startsWith('local:')) throw new Error('This account already has a Google account linked');
+      if (q.userBySub.get(sub)) throw new Error('That Google account already has its own character; sign in with it instead');
+      q.linkGoogle.run(sub, email ?? '', picture ?? null, userId);
+      return publicUser(q.userById.get(userId));
     },
     /** A fresh login token (returned once; only its hash is stored). */
     createSession(userId) {

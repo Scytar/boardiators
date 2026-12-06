@@ -15,7 +15,7 @@
 //                    it everybody plays as a guest.
 //   DB_PATH          the accounts database file (default data/boardiators.db; ':memory:' for none)
 //
-// Accounts: POST /auth/google, GET/DELETE /api/me, PUT /api/profile, POST /api/equip,
+// Accounts: POST /auth/google, /auth/signup, /auth/login (username + password), /api/link/google, GET/DELETE /api/me, PUT /api/profile, POST /api/equip,
 // POST /api/discard, POST /api/buy, POST /api/upgrade, POST /api/sell, POST /auth/logout.
 //
 // One process runs many rooms, each simulated in turn (see arena/authority.js).
@@ -79,7 +79,46 @@ export function createGameServer({ port = 8080, allowedOrigins = [], maxRooms = 
       if (allowedOrigins.length && origin && !allowedOrigins.includes(origin)) return send(403, { error: 'Origin not allowed' }), true;
       const token = bearer(req);
       const user = token ? db.userByToken(token) : null;
-      if (req.method === 'GET' && path === '/api/config') return send(200, { accounts: Boolean(googleClientId), googleClientId }), true;
+      if (req.method === 'GET' && path === '/api/config') return send(200, { accounts: true, googleClientId }), true;
+      if (req.method === 'POST' && (path === '/auth/signup' || path === '/auth/login' || path === '/api/link/google')) {
+        if (path !== '/api/link/google') { // (linking already needs a session)
+          const ip = req.socket.remoteAddress;
+          const recent = (authTries.get(ip) ?? []).filter((t) => now() - t < 60_000);
+          if (recent.length >= 20) return send(429, { error: 'Too many attempts, wait a minute' }), true;
+          authTries.set(ip, [...recent, now()]);
+        }
+        const body = await readJson(req);
+        if (path === '/api/link/google') { // a signed-in player attaches a Google account to the one they have
+          if (!user) return send(401, { error: 'Not signed in' }), true;
+          let g;
+          try {
+            g = await verifyGoogle(body.credential, { clientId: googleClientId, now });
+          } catch (e) {
+            return send(401, { error: e.message }), true;
+          }
+          try {
+            const linked = db.linkGoogle(user.id, g);
+            log(`google linked: user ${user.id}`);
+            return send(200, { user: linked }), true;
+          } catch (e) {
+            return send(409, { error: e.message }), true;
+          }
+        }
+        let u;
+        if (path === '/auth/signup') {
+          try {
+            u = db.signUp(body.username, body.password);
+          } catch (e) {
+            return send(400, { error: e.message }), true;
+          }
+          db.grantStarter(u.id);
+          log(`sign-up (password): user ${u.id}`);
+        } else {
+          u = db.logIn(body.username, body.password);
+          if (!u) return send(401, { error: 'Wrong username or password' }), true;
+        }
+        return send(200, { token: db.createSession(u.id), user: u, ...state0(u.id), isNew: path === '/auth/signup' }), true;
+      }
       if (req.method === 'POST' && path === '/auth/google') {
         const ip = req.socket.remoteAddress;
         const recent = (authTries.get(ip) ?? []).filter((t) => now() - t < 60_000);

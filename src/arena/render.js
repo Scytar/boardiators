@@ -16,6 +16,9 @@ import { MAP, PHYS, MP, CAMERA, TIME_SCALE, ATTACKS, attackBox, chariotX, ground
 import { paintColosseum } from './colosseum.js';
 import { paintRuins, drawRuinsLight, drawRuinsFront } from './ruins.js';
 import { onBackdrop } from './backdrops.js';
+import { paintTimber } from './timber.js';
+import { paintThemed } from './themed.js';
+import { THEMES } from './themes.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
 import { paintGrove, drawSign, onBackground } from './grove.js';
 import { drawCreature, CREATURE_HEIGHT } from './creatures.js';
@@ -130,7 +133,7 @@ export function createRenderer(canvas) {
   const PAINTERS = { colosseum: paintColosseum, 'ruined-colosseum': paintRuins, 'holy-mountains': paintMountains };
   function drawWorld(time) {
     let img = worldCache.get(MAP.id);
-    if (!img) worldCache.set(MAP.id, (img = MAP.theme === 'grove' ? paintGrove(MAP, 2) : (PAINTERS[MAP.id] ?? paintColosseum)(2)));
+    if (!img) worldCache.set(MAP.id, (img = MAP.theme === 'grove' ? paintGrove(MAP, 2) : MAP.theme === 'timber' ? paintTimber(MAP, 2) : THEMES[MAP.theme] ? paintThemed(MAP, 2) : (PAINTERS[MAP.id] ?? paintColosseum)(2)));
     g.drawImage(img, 0, 0, MAP.width, MAP.height);
     if (MAP.id === 'colosseum') {
       drawTorch(MAP.left + 4, 380, time, 1);
@@ -926,6 +929,10 @@ export function createRenderer(canvas) {
   // Name, health pips, chat balloon and the "you" marker
   function drawOverhead({ f, player, me, say }, y) {
     text(player.name, f.x, y - 30, 16, player.color);
+    if (player.team) { // Team Clash: a bar in the team colour under the name, so allies and rivals read at a glance
+      g.fillStyle = player.team === 'a' ? '#e4572e' : '#2f80d6';
+      g.fillRect(f.x - 26, y - 25, 52, 3);
+    }
     if (typeof player.id === 'string' && player.id[0] === 'e') { // an enemy: a health bar instead of hearts
       const w = player.boss ? 130 : 56;
       g.fillStyle = 'rgba(0,0,0,0.55)';

@@ -9,6 +9,7 @@
 
 import { TIME_SCALE } from './sim.js';
 
+import { THEMES, THEME_ORDER } from './themes.js';
 export const CREATURE_SCALE = { sprite: 0.58, boar: 1, stalker: 1, brute: 1.1, warden: 1.57 };
 
 /** How tall each is drawn (px), for the name and health bar above it. */
@@ -320,10 +321,27 @@ function warden(g, p) {
 }
 
 const DRAW = { sprite, boar, stalker, brute, warden };
+// Hollow Timberlands creatures reuse another one's art, recoloured (a CSS filter) and sized.
+const LOOKS = {
+  gnawer: { base: 'sprite', filter: 'hue-rotate(-80deg) saturate(0.9) brightness(1.05)', scale: 0.7, height: 66 },
+  rotboar: { base: 'boar', filter: 'hue-rotate(230deg) saturate(0.55) brightness(0.8)', scale: 1.1, height: 88 },
+  husk: { base: 'stalker', filter: 'hue-rotate(150deg) saturate(0.45) brightness(0.85)', scale: 1.05, height: 103 },
+  charred: { base: 'brute', filter: 'hue-rotate(-30deg) saturate(0.7) brightness(0.55) contrast(1.2)', scale: 1.2, height: 152 },
+  colossus: { base: 'warden', filter: 'hue-rotate(-70deg) saturate(0.7) brightness(0.8)', scale: 1.75, height: 312 },
+};
+// The themed missions' enemies (themes.js): each reuses a creature's art, recoloured; bosses are bigger.
+const ROLE_SIZE = { s: 1.2, m: 1.1, f: 1.05, h: 1.1, b: 1.1 };
+for (const theme of THEME_ORDER) {
+  for (const [role, [, base, filter]] of Object.entries(THEMES[theme].enemies)) {
+    LOOKS[`${theme}_${role}`] = { base, filter, scale: CREATURE_SCALE[base] * ROLE_SIZE[role], height: Math.round(CREATURE_HEIGHT[base] * ROLE_SIZE[role]) };
+  }
+}
+for (const [k, l] of Object.entries(LOOKS)) { CREATURE_SCALE[k] = l.scale; CREATURE_HEIGHT[k] = l.height; }
 
 /** Draws creature `kind` for the fighter `f` (world coordinates, feet at f.x, f.y). `opts.frozen` drains the colour; `opts.hit` flashes it. */
 export function drawCreature(g, kind, f, time, opts = {}) {
-  const draw = DRAW[kind] ?? DRAW.sprite;
+  const look = LOOKS[kind];
+  const draw = DRAW[look?.base ?? kind] ?? DRAW.sprite;
   const p = pose(f, time);
   g.save();
   g.translate(Math.round(f.x), Math.round(f.y));
@@ -332,6 +350,7 @@ export function drawCreature(g, kind, f, time, opts = {}) {
   g.lineJoin = 'round';
   if (opts.frozen) g.filter = 'saturate(0.25) brightness(1.15)';
   else if (f.state === 'hit-recovery' && (f.t ?? 1) < 0.1) g.filter = 'brightness(2.2)';
+  else if (look) g.filter = look.filter;
   draw(g, p);
   g.restore();
 }

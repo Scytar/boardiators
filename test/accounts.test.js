@@ -380,3 +380,43 @@ test('API: expeditions over HTTP (start, early claim refused, state carries powe
   assert.equal((await call('/api/craft', { def: 'feet_1' })).status, 400); // no minerals
   assert.equal((await post('/api/expedition/start', { id: 1, hours: 8 })).status, 401);
 });
+
+test('API: sign up with a username and password, log in, and link a Google account later', async () => {
+  assert.equal((await post('/auth/signup', { username: 'ab', password: 'longenough' })).status, 400, 'username too short');
+  assert.equal((await post('/auth/signup', { username: 'Cleo', password: 'short' })).status, 400, 'password too short');
+  const r = await post('/auth/signup', { username: 'Cleo', password: 'a good password' });
+  assert.equal(r.status, 200);
+  const { token, user, isNew, profile } = await r.json();
+  assert.equal(isNew, true);
+  assert.equal(user.name, 'Cleo');
+  assert.equal(user.google, false);
+  assert.equal(user.email, '');
+  assert.equal(profile.xp, 0);
+  assert.equal((await post('/auth/signup', { username: 'cleo', password: 'another password' })).status, 400, 'names are unique, ignoring case');
+
+  assert.equal((await post('/auth/login', { username: 'Cleo', password: 'wrong password' })).status, 401);
+  assert.equal((await post('/auth/login', { username: 'nobody', password: 'a good password' })).status, 401);
+  const again = await (await post('/auth/login', { username: 'CLEO', password: 'a good password' })).json();
+  assert.equal(again.user.id, user.id);
+
+  // the character is whatever the account has earned, however you sign in
+  const db = server.db ?? null;
+  const me = await (await fetch(url('/api/me'), { headers: { Authorization: `Bearer ${token}` } })).json();
+  assert.equal(me.user.username, 'Cleo');
+
+  // linking needs a session and a valid Google token
+  assert.equal((await post('/api/link/google', { credential: idToken({ sub: '3003' }) })).status, 401);
+  assert.equal((await post('/api/link/google', { credential: 'garbage' }, token)).status, 401);
+  const linked = await post('/api/link/google', { credential: idToken({ sub: '3003', email: 'cleo@example.com' }) }, token);
+  assert.equal(linked.status, 200);
+  assert.equal((await linked.json()).user.google, true);
+  const viaGoogle = await (await post('/auth/google', { credential: idToken({ sub: '3003', email: 'cleo@example.com' }) })).json();
+  assert.equal(viaGoogle.user.id, user.id, 'Google now signs in to the same character');
+  assert.equal(viaGoogle.isNew, false);
+  assert.equal((await post('/auth/login', { username: 'Cleo', password: 'a good password' })).status, 200, 'and the password still works');
+  assert.equal((await post('/api/link/google', { credential: idToken({ sub: '4004' }) }, token)).status, 409, 'one Google account per character');
+
+  // a Google account that already has its own character cannot be attached to another
+  const other = await (await post('/auth/signup', { username: 'Dario', password: 'dario password' })).json();
+  assert.equal((await post('/api/link/google', { credential: idToken({ sub: '3003' }) }, other.token)).status, 409);
+});

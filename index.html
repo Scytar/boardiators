@@ -5,51 +5,54 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#16151b" />
     <title>Boardiators</title>
-    <link rel="stylesheet" href="styles.css?v=0.41.2" />
+    <link rel="stylesheet" href="styles.css?v=0.45.0" />
     <!-- Cache busting: every file is loaded as "file?v=VERSION", so after an update the
          browser can never mix new and old files. Keep VERSION in sync with src/version.js
          (npm test checks it, and that every file in src/ is listed). -->
     <script type="importmap">
       {
         "imports": {
-          "./src/app.js": "./src/app.js?v=0.41.2",
-          "./src/fsm.js": "./src/fsm.js?v=0.41.2",
-          "./src/game.js": "./src/game.js?v=0.41.2",
-          "./src/music.js": "./src/music.js?v=0.41.2",
-          "./src/hub.js": "./src/hub.js?v=0.41.2",
-          "./src/room.js": "./src/room.js?v=0.41.2",
-          "./src/loopback.js": "./src/loopback.js?v=0.41.2",
-          "./src/server-config.js": "./src/server-config.js?v=0.41.2",
-          "./src/session.js": "./src/session.js?v=0.41.2",
-          "./src/account.js": "./src/account.js?v=0.41.2",
-          "./src/netmonitor.js": "./src/netmonitor.js?v=0.41.2",
-          "./src/expedition-ui.js": "./src/expedition-ui.js?v=0.41.2",
-          "./src/sfx.js": "./src/sfx.js?v=0.41.2",
-          "./src/version.js": "./src/version.js?v=0.41.2",
-          "./src/arena/bot.js": "./src/arena/bot.js?v=0.41.2",
-          "./src/arena/input.js": "./src/arena/input.js?v=0.41.2",
-          "./src/arena/netmatch.js": "./src/arena/netmatch.js?v=0.41.2",
-          "./src/arena/authority.js": "./src/arena/authority.js?v=0.41.2",
-          "./src/arena/inputcodec.js": "./src/arena/inputcodec.js?v=0.41.2",
-          "./src/arena/render.js": "./src/arena/render.js?v=0.41.2",
-          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.41.2",
-          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.41.2",
-          "./src/arena/ruins.js": "./src/arena/ruins.js?v=0.41.2",
-          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.41.2",
-          "./src/arena/maps.js": "./src/arena/maps.js?v=0.41.2",
-          "./src/arena/progression.js": "./src/arena/progression.js?v=0.41.2",
-          "./src/sheet.js": "./src/sheet.js?v=0.41.2",
-          "./src/arena/items.js": "./src/arena/items.js?v=0.41.2",
-          "./src/arena/power.js": "./src/arena/power.js?v=0.41.2",
-          "./src/arena/campaign.js": "./src/arena/campaign.js?v=0.41.2",
-          "./src/arena/grove.js": "./src/arena/grove.js?v=0.41.2",
-          "./src/arena/backdrops.js": "./src/arena/backdrops.js?v=0.41.2",
-          "./src/arena/creatures.js": "./src/arena/creatures.js?v=0.41.2",
-          "./src/arena/creature-sheets.js": "./src/arena/creature-sheets.js?v=0.41.2",
-          "./src/arena/expeditions.js": "./src/arena/expeditions.js?v=0.41.2",
-          "./src/arena/stats.js": "./src/arena/stats.js?v=0.41.2",
-          "./src/arena/tuning.js": "./src/arena/tuning.js?v=0.41.2",
-          "./src/arena/sim.js": "./src/arena/sim.js?v=0.41.2"
+          "./src/app.js": "./src/app.js?v=0.45.0",
+          "./src/fsm.js": "./src/fsm.js?v=0.45.0",
+          "./src/game.js": "./src/game.js?v=0.45.0",
+          "./src/music.js": "./src/music.js?v=0.45.0",
+          "./src/hub.js": "./src/hub.js?v=0.45.0",
+          "./src/room.js": "./src/room.js?v=0.45.0",
+          "./src/loopback.js": "./src/loopback.js?v=0.45.0",
+          "./src/server-config.js": "./src/server-config.js?v=0.45.0",
+          "./src/session.js": "./src/session.js?v=0.45.0",
+          "./src/account.js": "./src/account.js?v=0.45.0",
+          "./src/netmonitor.js": "./src/netmonitor.js?v=0.45.0",
+          "./src/expedition-ui.js": "./src/expedition-ui.js?v=0.45.0",
+          "./src/sfx.js": "./src/sfx.js?v=0.45.0",
+          "./src/version.js": "./src/version.js?v=0.45.0",
+          "./src/arena/bot.js": "./src/arena/bot.js?v=0.45.0",
+          "./src/arena/input.js": "./src/arena/input.js?v=0.45.0",
+          "./src/arena/netmatch.js": "./src/arena/netmatch.js?v=0.45.0",
+          "./src/arena/authority.js": "./src/arena/authority.js?v=0.45.0",
+          "./src/arena/inputcodec.js": "./src/arena/inputcodec.js?v=0.45.0",
+          "./src/arena/render.js": "./src/arena/render.js?v=0.45.0",
+          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.45.0",
+          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.45.0",
+          "./src/arena/ruins.js": "./src/arena/ruins.js?v=0.45.0",
+          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.45.0",
+          "./src/arena/maps.js": "./src/arena/maps.js?v=0.45.0",
+          "./src/arena/progression.js": "./src/arena/progression.js?v=0.45.0",
+          "./src/sheet.js": "./src/sheet.js?v=0.45.0",
+          "./src/arena/items.js": "./src/arena/items.js?v=0.45.0",
+          "./src/arena/power.js": "./src/arena/power.js?v=0.45.0",
+          "./src/arena/campaign.js": "./src/arena/campaign.js?v=0.45.0",
+          "./src/arena/grove.js": "./src/arena/grove.js?v=0.45.0",
+          "./src/arena/timber.js": "./src/arena/timber.js?v=0.45.0",
+          "./src/arena/themes.js": "./src/arena/themes.js?v=0.45.0",
+          "./src/arena/themed.js": "./src/arena/themed.js?v=0.45.0",
+          "./src/arena/backdrops.js": "./src/arena/backdrops.js?v=0.45.0",
+          "./src/arena/creatures.js": "./src/arena/creatures.js?v=0.45.0",
+          "./src/arena/creature-sheets.js": "./src/arena/creature-sheets.js?v=0.45.0",
+          "./src/arena/expeditions.js": "./src/arena/expeditions.js?v=0.45.0",
+          "./src/arena/stats.js": "./src/arena/stats.js?v=0.45.0",
+          "./src/arena/tuning.js": "./src/arena/tuning.js?v=0.45.0",
+          "./src/arena/sim.js": "./src/arena/sim.js?v=0.45.0"
         }
       }
     </script>
@@ -67,11 +70,23 @@
         <p class="tagline">Four gladiators. One arena. Last one standing wins.</p>
 
         <div id="account" class="account" hidden>
+          <form id="login-form" class="login-form" autocomplete="on">
+            <input id="login-user" maxlength="20" autocomplete="username" placeholder="Username" aria-label="Username" />
+            <input id="login-pass" type="password" maxlength="100" autocomplete="current-password" placeholder="Password" aria-label="Password" />
+            <div class="login-buttons">
+              <button id="login-btn" class="primary" type="submit">Sign in</button>
+              <button id="signup-btn" type="button">Create account</button>
+            </div>
+          </form>
           <div id="google-btn"></div>
-          <p id="account-hint" class="hint">Sign in to keep your character on the server. Guests can play too.</p>
+          <p id="account-hint" class="hint">Sign in to keep your character on the server (with a username, or with Google). Guests can play too.</p>
           <div id="account-user" class="account-user" hidden>
-            <span>👤 <b id="account-name"></b></span>
+            <span>👤 <b id="account-name"></b> <small id="account-google"></small></span>
             <button id="signout" class="ghost" type="button">Sign out</button>
+          </div>
+          <div id="link-box" hidden>
+            <div id="link-btn"></div>
+            <p class="hint">Link a Google account to this character: you can then sign in with either.</p>
           </div>
         </div>
 
@@ -115,13 +130,21 @@
           <label class="setting">
             <span class="setting-label">Mode</span>
             <select id="mode-select">
-              <option value="arena">⚔ Arena (everyone against everyone)</option>
+              <option value="arena">⚔ Arena (survival of the fittest)</option>
+              <option value="clash">🛡 Team Clash (2v2 or 3v3)</option>
               <option value="campaign">🌳 Campaign (co-op against creatures)</option>
             </select>
           </label>
           <label class="setting" id="arena-setting">
             <span class="setting-label">Arena</span>
             <select id="map-select"></select>
+          </label>
+          <label class="setting clash-setting" hidden>
+            <span class="setting-label">Team size</span>
+            <select id="teamsize-select">
+              <option value="2">2 vs 2</option>
+              <option value="3">3 vs 3</option>
+            </select>
           </label>
           <label class="setting campaign-setting" hidden>
             <span class="setting-label">Mission</span>
@@ -150,6 +173,10 @@
         </div>
 
         <ul id="lobby-players" class="player-list"></ul>
+        <div id="lobby-teams" class="lobby-teams" hidden>
+          <section class="team" data-team="a"><h3>🔴 Team Red <small></small></h3><ul class="player-list"></ul><button type="button" class="join-team" data-join-team="a">Join Team Red</button></section>
+          <section class="team" data-team="b"><h3>🔵 Team Blue <small></small></h3><ul class="player-list"></ul><button type="button" class="join-team" data-join-team="b">Join Team Blue</button></section>
+        </div>
         <button id="add-bot" class="ghost small add-bot" type="button" hidden>🤖 Add bot</button>
         <div id="chat-slot-lobby" class="chat-slot-lobby"></div>
         <p id="lobby-hint" class="hint"></p>

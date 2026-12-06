@@ -160,8 +160,12 @@ export function safeSpots(step = 8) {
 }
 
 /** Start positions by seat, facing the middle. */
-export function spawnFighter(id, seat = 0) {
-  const x = MAP.spawns[seat % MAP.spawns.length];
+export function spawnFighter(id, seat = 0, slot = null) {
+  let x = MAP.spawns[seat % MAP.spawns.length];
+  if (slot) { // Team Clash: team a on the left, team b on the right, in a row
+    const want = slot.team === 'a' ? MAP.left + 150 + slot.index * 70 : MAP.right - 150 - slot.index * 70;
+    x = safeSpots().reduce((best, c) => (Math.abs(c - want) < Math.abs(best - want) ? c : best), want);
+  }
   return {
     id, x, y: groundAt(x)?.y ?? MAP.height, vx: 0, vy: 0,
     facing: x < MAP.width / 2 ? 1 : -1,

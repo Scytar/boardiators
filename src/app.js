@@ -20,7 +20,7 @@ import { renderSheet } from './sheet.js';
 import { EXPEDITIONS } from './arena/expeditions.js';
 import { itemName, MATERIALS } from './arena/items.js';
 import { renderExpeditions, tickTimers } from './expedition-ui.js';
-import { RULES, COLORS, Phase, playerById, entityById, notReady, colorOwners, countdownLeft, mapName, minPlayersFor } from './game.js';
+import { RULES, COLORS, Phase, TEAMS, capacityFor, isClash, teamCount, won, playerById, entityById, notReady, colorOwners, countdownLeft, mapName, minPlayersFor } from './game.js';
 import { MISSIONS, MISSION_IDS, DIFFICULTIES, DIFFICULTY_IDS, GATHER_MS, stageOf, stageCount, isBossStage, lockedReason, missionLocked, difficultyLocked, missionReward } from './arena/campaign.js';
 import { MAPS, MAP_IDS } from './arena/maps.js';
 import { startNetMatch } from './arena/netmatch.js';
@@ -555,6 +555,27 @@ $('#colors').addEventListener('click', (e) => {
   if (sw && !sw.disabled) dispatch({ type: 'color', colorId: sw.dataset.color });
 });
 
+// Team Clash: pick a team (if it has room), or the host moves a bot
+$('#teamsize-select').addEventListener('change', (e) => dispatch({ type: 'settings', patch: { teamSize: Number(e.target.value) } }));
+$('#lobby-teams').addEventListener('click', (e) => {
+  const j = e.target.closest('[data-join-team]');
+  if (j && !j.disabled) dispatch({ type: 'setTeam', team: j.dataset.joinTeam });
+  const sw = e.target.closest('[data-swap-team]');
+  if (sw) {
+    const bot = playerById(S(), sw.dataset.swapTeam);
+    dispatch({ type: 'setTeam', id: bot.id, team: bot.team === 'a' ? 'b' : 'a' });
+  }
+  const rm = e.target.closest('[data-remove-bot]');
+  if (rm) dispatch({ type: 'removeBot', id: rm.dataset.removeBot });
+  const stats = e.target.closest('[data-bot-stats]');
+  if (stats) openBotDialog(stats.dataset.botStats);
+  const diff = e.target.closest('[data-bot-diff]');
+  if (diff) {
+    const bot = playerById(S(), diff.dataset.botDiff);
+    dispatch({ type: 'botDifficulty', id: bot.id, difficulty: bot.difficulty === 'hard' ? 'normal' : 'hard' });
+  }
+});
+
 // Bots (host only)
 $('#add-bot').addEventListener('click', () => dispatch({ type: 'addBot' }));
 $('#lobby-players').addEventListener('click', (e) => {
@@ -870,7 +891,7 @@ function playStateSounds(prev, next) {
   }
 
   if (next.phase === Phase.OVER && prev.phase === Phase.PLAYING && after.has(myId)) {
-    setTimeout(next.winnerId === myId || next.campaign?.phase === 'victory' ? sfx.victory : sfx.defeat, 600);
+    setTimeout(won(next, myId) || next.campaign?.phase === 'victory' ? sfx.victory : sfx.defeat, 600);
     musicToDream();
   }
 }
@@ -938,7 +959,7 @@ function render() {
 
 const hearts = (hp, max) => '♥'.repeat(heartsOf(hp)) + '♡'.repeat(Math.max(0, heartsOf(max) - heartsOf(hp)));
 
-function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots } = {}) {
+function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots, team } = {}) {
   const li = document.createElement('li');
   li.classList.toggle('dead', Boolean(inGame && !p.alive));
   const dot = document.createElement('span');
@@ -977,6 +998,15 @@ function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots } = {}) {
     diff.title = 'Bot difficulty (tap to change). Hard reacts faster and dodges';
     diff.textContent = p.difficulty === 'hard' ? 'Hard' : 'Normal';
     li.append(diff);
+    if (team) {
+      const sw = document.createElement('button');
+      sw.type = 'button';
+      sw.className = 'ghost small swap-team';
+      sw.dataset.swapTeam = p.id;
+      sw.title = 'Move this bot to the other team';
+      sw.textContent = '⇄';
+      li.append(sw);
+    }
     const st = document.createElement('button');
     st.type = 'button';
     st.className = 'ghost small bot-stats' + (p.bonus && Object.keys(p.bonus).length ? ' on' : '');
@@ -1007,6 +1037,9 @@ function renderCampaignSettings(s, host) {
   modeSelect.disabled = !host;
   if (document.activeElement !== modeSelect) modeSelect.value = s.settings.mode;
   $('#arena-setting').hidden = camp;
+  for (const el of document.querySelectorAll('.clash-setting')) el.hidden = s.settings.mode !== 'clash';
+  $('#teamsize-select').disabled = !host;
+  if (document.activeElement !== $('#teamsize-select')) $('#teamsize-select').value = String(s.settings.teamSize ?? 3);
   for (const el of document.querySelectorAll('.campaign-setting')) el.hidden = !camp;
   $('#campaign-note').hidden = !camp;
   if (!camp) return;
@@ -1076,14 +1109,35 @@ function renderLobby(s) {
   // Players
   const list = $('#lobby-players');
   syncSavedBots(s);
-  list.replaceChildren(...s.players.map((p) => playerItem(p, { me: session.myId, lobby: true, hostId: s.hostId, canRemoveBots: host })));
+  const cap = capacityFor(s);
+  const clash = isClash(s);
+  list.hidden = clash;
+  $('#lobby-teams').hidden = !clash;
   $('#add-bot').hidden = !host;
-  $('#add-bot').disabled = s.players.length >= RULES.maxPlayers;
-  for (let i = s.players.length; i < RULES.maxPlayers; i++) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = 'Waiting for gladiator…';
-    list.append(li);
+  $('#add-bot').disabled = s.players.length >= cap;
+  if (clash) {
+    const mine = playerById(s, session.myId)?.team;
+    for (const col of document.querySelectorAll('#lobby-teams .team')) {
+      const t = col.dataset.team;
+      const members = s.players.filter((p) => p.team === t);
+      col.querySelector('small').textContent = `${members.length}/${s.settings.teamSize}`;
+      const ul = col.querySelector('ul');
+      ul.replaceChildren(...members.map((p) => playerItem(p, { me: session.myId, lobby: true, hostId: s.hostId, canRemoveBots: host, team: true })));
+      for (let i = members.length; i < s.settings.teamSize; i++) ul.append(Object.assign(document.createElement('li'), { className: 'empty', textContent: 'Open slot' }));
+      const btn = col.querySelector('.join-team');
+      const full = members.length >= s.settings.teamSize;
+      btn.hidden = mine === t;
+      btn.disabled = full;
+      btn.textContent = full ? `${TEAMS[t].name} is full` : `Join ${TEAMS[t].name}`;
+    }
+  } else {
+    list.replaceChildren(...s.players.map((p) => playerItem(p, { me: session.myId, lobby: true, hostId: s.hostId, canRemoveBots: host })));
+    for (let i = s.players.length; i < cap; i++) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = 'Waiting for gladiator…';
+      list.append(li);
+    }
   }
 
   // Buttons + hint
@@ -1112,14 +1166,16 @@ function renderGame(s) {
   const { session } = ctx;
   const meId = session.myId;
   const me = playerById(s, meId);
-  $('#mode-tag').textContent = s.campaign ? `${MISSIONS[s.campaign.missionId].name} · ${DIFFICULTIES[s.campaign.difficulty].name}` : mapName(s);
+  $('#mode-tag').textContent = isClash(s) ? `Team Clash ${s.settings.teamSize}v${s.settings.teamSize} · ${mapName(s)}` : s.campaign ? `${MISSIONS[s.campaign.missionId].name} · ${DIFFICULTIES[s.campaign.difficulty].name}` : mapName(s);
 
   // Top HUD: everyone's health
+  $('#hud').classList.toggle('many', s.players.length > 4);
   $('#hud').replaceChildren(
     ...s.players.map((p) => {
       const el = document.createElement('span');
       el.className = 'hud-chip' + (p.alive ? '' : ' dead') + (p.id === meId ? ' me' : '');
       el.style.setProperty('--c', p.color);
+      if (p.team && isClash(s)) el.dataset.team = p.team;
       const nm = document.createElement('b');
       nm.textContent = p.name;
       const hp = document.createElement('i');
@@ -1152,6 +1208,7 @@ function renderGame(s) {
   if (over) {
     const winner = playerById(s, s.winnerId);
     if (s.campaign) $('#over-title').textContent = s.campaign.phase === 'victory' ? `${MISSIONS[s.campaign.missionId].name} cleared! 🏆` : 'The party has fallen… the mission starts over';
+    else if (s.winnerTeam || (isClash(s) && !winner)) $('#over-title').textContent = !s.winnerTeam ? 'Nobody survived' : won(s, meId) ? `${TEAMS[s.winnerTeam].name} wins! 🏆 You are champions!` : `${TEAMS[s.winnerTeam].name} wins the clash`;
     else $('#over-title').textContent = !winner ? 'Nobody survived' : winner.id === meId ? 'You are the champion! 🏆' : `${winner.name} is the champion`;
     $('#restart').hidden = !session.isHost;
     $('#over-hint').textContent = session.isHost ? '' : 'Waiting for the host…';
@@ -1301,7 +1358,10 @@ function adoptProfile() {
 // ---- the sign-in box on the menu ----
 function updateAccountUi() {
   $('#account').hidden = !account.available && !account.user;
-  $('#google-btn').hidden = Boolean(account.user);
+  $('#login-form').hidden = Boolean(account.user);
+  $('#google-btn').hidden = Boolean(account.user) || !account.clientId;
+  $('#link-box').hidden = !account.user || account.user.google || !account.clientId;
+  $('#account-google').textContent = account.user ? (account.user.google ? '· Google linked' : '') : '';
   $('#account-hint').hidden = Boolean(account.user);
   $('#account-user').hidden = !account.user;
   $('#expedition-open').hidden = !account.user;
@@ -1312,7 +1372,20 @@ function updateAccountUi() {
     $('#name').placeholder = 'Gladiator';
     account.renderButton($('#google-btn'));
   }
+  if (account.user && !account.user.google) account.renderLinkButton($('#link-btn'));
 }
+async function submitLogin(create) {
+  const u = $('#login-user').value.trim();
+  const p = $('#login-pass').value;
+  try {
+    await (create ? account.signUp(u, p) : account.logIn(u, p));
+    $('#login-pass').value = '';
+  } catch (e) {
+    toast(e.message);
+  }
+}
+$('#login-form').onsubmit = (e) => { e.preventDefault(); submitLogin(false); };
+$('#signup-btn').onclick = () => submitLogin(true);
 account.onChange = () => {
   adoptProfile();
   updateAccountUi();
@@ -1459,7 +1532,7 @@ function awardXp(prev, next) {
     if (was?.alive && is && !is.alive) gain += XP.kill;
   }
   if (prev.phase === Phase.PLAYING && next.phase === Phase.OVER && prev.players.some((p) => p.id === myId)) {
-    gain += XP.match + (next.winnerId === myId ? XP.win : 0);
+    gain += XP.match + (won(next, myId) ? XP.win : 0);
   }
   if (!gain) return;
   const r = addXp(profile, gain);

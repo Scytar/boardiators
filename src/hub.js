@@ -12,7 +12,7 @@
 // token joins as that signed-in user; without one it joins as a guest.
 
 import { Room } from './room.js';
-import { RULES } from './game.js';
+import { capacityFor } from './game.js';
 import { VERSION } from './version.js';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
@@ -43,7 +43,7 @@ export class Hub {
   findOpenRoom(account = null) {
     const open = [...this.rooms.values()].filter((r) => {
       const s = r.state;
-      return !r.isEmpty && s.phase === 'lobby' && !s.settings.private && s.players.length < RULES.maxPlayers
+      return !r.isEmpty && s.phase === 'lobby' && !s.settings.private && s.players.length < capacityFor(s)
         && !(account && [...r.clients.values()].some((c) => c.account?.id === account.id));
     });
     return open.sort((a, b) => b.state.players.length - a.state.players.length)[0] ?? null;

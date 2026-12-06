@@ -111,9 +111,44 @@ export function createAccount({ base = apiBase() } = {}) {
     return r;
   };
 
+  /** Creates an account with a username and password (and signs in). */
+  a.signUp = async (username, password) => {
+    const r = await call('POST', '/auth/signup', { username, password });
+    setSession(r.token, r.user, r.profile, r.items, r);
+    a.onChange();
+    return r;
+  };
+  a.logIn = async (username, password) => {
+    const r = await call('POST', '/auth/login', { username, password });
+    setSession(r.token, r.user, r.profile, r.items, r);
+    a.onChange();
+    return r;
+  };
+  /** Attaches a Google account to the signed-in character. */
+  a.linkWithCredential = async (credential) => {
+    const r = await call('POST', '/api/link/google', { credential });
+    a.user = r.user;
+    a.onChange();
+    return r;
+  };
+  /** Draws Google's button into `el` to link a Google account to the signed-in character. */
+  a.renderLinkButton = async (el) => {
+    if (!a.clientId || !a.user || a.user.google) return;
+    try {
+      await loadGis();
+      google.accounts.id.initialize({
+        client_id: a.clientId,
+        callback: ({ credential }) => a.linkWithCredential(credential).catch((e) => a.onError(e.message)),
+      });
+      google.accounts.id.renderButton(el, { theme: 'outline', size: 'medium', text: 'continue_with', shape: 'pill' });
+    } catch (e) {
+      a.onError(e.message);
+    }
+  };
+
   /** Draws Google's own button into `el`. */
   a.renderButton = async (el) => {
-    if (!a.available || a.user) return;
+    if (!a.clientId || a.user) return;
     try {
       await loadGis();
       google.accounts.id.initialize({

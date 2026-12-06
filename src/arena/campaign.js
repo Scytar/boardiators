@@ -11,6 +11,10 @@
 //
 //   The party's size scales the enemies' health: ×1, ×1.2, ×1.6, ×2.
 
+import { THEMES, THEME_ORDER } from './themes.js';
+import { TIER_LEVELS, materialFor, levelScale } from './items.js';
+import { referencePower } from './power.js';
+
 export const DIFFICULTIES = Object.freeze({
   easy: { id: 'easy', name: 'Easy', react: 2.5, stats: 1, rewards: 0.5, requires: null },
   normal: { id: 'normal', name: 'Normal', react: 1, stats: 1, rewards: 1, requires: null },
@@ -26,13 +30,42 @@ export const GATHER_MS = 3000; // everyone at the sign for this long and the par
 export const REVIVE_MS = 5000; // a fallen gladiator gets back up this long after, while a teammate still stands
 
 /** The enemies. attack/defense as in arena/stats.js, health in HP (before the difficulty and party scaling), mp: MP regeneration. */
-export const ENEMY_KINDS = Object.freeze({
+const BASE_KINDS = {
   sprite: { name: 'Forest Sprite', color: '#7fe3c1', health: 25, attack: 60, defense: 0, mpRegen: 0 },
   boar: { name: 'Moss Boar', color: '#b08a5a', health: 70, attack: 90, defense: 20, mpRegen: 0 },
   stalker: { name: 'Thorn Stalker', color: '#d9783c', health: 55, attack: 110, defense: 10, mpRegen: 1 },
   brute: { name: 'Bark Brute', color: '#5f8a3d', health: 160, attack: 150, defense: 40, mpRegen: 4 },
   warden: { name: 'Grove Warden', color: '#2f7d46', health: 700, attack: 160, defense: 60, mpRegen: 8, boss: true },
+  // Hollow Timberlands (drawn with another creature's art, recoloured: see creatures.js LOOKS)
+  gnawer: { name: 'Wood Gnawer', color: '#c8a46a', health: 40, attack: 80, defense: 0, mpRegen: 0 },
+  rotboar: { name: 'Rot Boar', color: '#7a6a8a', health: 100, attack: 115, defense: 25, mpRegen: 0 },
+  husk: { name: 'Hollow Husk', color: '#8fa0a8', health: 80, attack: 135, defense: 15, mpRegen: 2 },
+  charred: { name: 'Charred Brute', color: '#c25a30', health: 220, attack: 175, defense: 45, mpRegen: 4 },
+  colossus: {
+    name: 'Hollow Colossus', color: '#8a5a3a', health: 1000, attack: 185, defense: 65, mpRegen: 8, boss: true,
+    summons: [{ at: 0.66, kinds: ['gnawer', 'gnawer', 'gnawer'] }, { at: 0.33, kinds: ['husk', 'husk', 'rotboar'] }],
+  },
+};
+
+// The seven themed missions (themes.js): enemies by role, their stats grown with the mission's level
+// (health ∝ P^0.6, attack ∝ P^0.4, defense ∝ P^0.3, P = the reference Power of that level over level 1's).
+const ROLE_STATS = { s: [35, 75, 0, 0], m: [90, 105, 20, 0], f: [70, 125, 12, 1.5], h: [200, 165, 45, 4], b: [900, 175, 62, 8] };
+const themedLevel = (i) => TIER_LEVELS[i + 2];
+const GEN_KINDS = {};
+THEME_ORDER.forEach((theme, i) => {
+  const P = Math.max(1, referencePower(themedLevel(i)) / 100);
+  for (const [role, [name, , , color]] of Object.entries(THEMES[theme].enemies)) {
+    const [h, a, d, m] = ROLE_STATS[role];
+    GEN_KINDS[`${theme}_${role}`] = {
+      name, color, health: Math.round(h * Math.pow(P, 0.6)), attack: Math.round(a * Math.pow(P, 0.4)),
+      defense: Math.round(d * Math.pow(P, 0.3)), mpRegen: m, ...(role === 'b' ? {
+        boss: true,
+        summons: [{ at: 0.66, kinds: [`${theme}_s`, `${theme}_s`, `${theme}_s`] }, { at: 0.33, kinds: [`${theme}_f`, `${theme}_f`, `${theme}_m`] }],
+      } : {}),
+    };
+  }
 });
+export const ENEMY_KINDS = Object.freeze({ ...BASE_KINDS, ...GEN_KINDS });
 
 /** The boss summons help when its health first drops under these fractions. */
 export const BOSS_SUMMONS = Object.freeze([
@@ -40,11 +73,14 @@ export const BOSS_SUMMONS = Object.freeze([
   { at: 0.33, kinds: ['sprite', 'sprite', 'boar'] },
 ]);
 
+/** The help a boss calls (its own list, or the Warden's). */
+export const summonsOf = (kind) => ENEMY_KINDS[kind]?.summons ?? BOSS_SUMMONS;
+
 /**
  * id → { id, name, expedition (the expedition it follows), minLevel, requires (mission to clear first), available,
  *        stages: [{ map, waves: [[kind, ...], ...] }], boss: { map, waves }, rewards: { xp, gold, material, qty } }
  */
-export const MISSIONS = Object.freeze({
+const BASE_MISSIONS = {
   whispering_grove: {
     id: 'whispering_grove', name: 'Whispering Grove', icon: '🌳', expedition: 1, minLevel: 1, requires: null, available: true,
     blurb: 'Something stirs between the old trees. Cut your way through the grove and face its Warden.',
@@ -57,10 +93,38 @@ export const MISSIONS = Object.freeze({
     rewards: { xp: 150, gold: 120, material: 'hardwood', qty: 6 },
   },
   hollow_timberlands: {
-    id: 'hollow_timberlands', name: 'Hollow Timberlands', icon: '🌲', expedition: 2, minLevel: 3, requires: 'whispering_grove', available: false,
-    blurb: 'Coming soon.', stages: [], boss: null, rewards: { xp: 260, gold: 200, material: 'hardwood', qty: 9 },
+    id: 'hollow_timberlands', name: 'Hollow Timberlands', icon: '🌲', expedition: 2, minLevel: 3, requires: 'whispering_grove', available: true,
+    blurb: 'The woods beyond the grove have been cut hollow, and something is wearing the felled trees.',
+    stages: [
+      { map: 'timber_1', title: 'The Felled Road', waves: [['gnawer', 'gnawer', 'gnawer', 'rotboar'], ['husk', 'husk', 'gnawer', 'gnawer']] },
+      { map: 'timber_2', title: 'The Sawmill Yard', waves: [['rotboar', 'rotboar', 'husk'], ['husk', 'husk', 'husk', 'gnawer', 'gnawer']] },
+      { map: 'timber_3', title: 'The Charred Clearing', waves: [['husk', 'husk', 'charred'], ['charred', 'rotboar', 'gnawer', 'gnawer']] },
+    ],
+    boss: { map: 'timber_boss', title: 'The Hollow Heart', waves: [['colossus']] },
+    rewards: { xp: 260, gold: 200, material: 'hardwood', qty: 9 },
   },
+};
+
+// Missions 3–9 follow the expeditions 3–9: the same names, levels and minerals. Each is three stages and a boss.
+const GEN_MISSIONS = {};
+THEME_ORDER.forEach((theme, i) => {
+  const T = THEMES[theme];
+  const level = themedLevel(i);
+  const k = (r) => `${theme}_${r}`;
+  const waves = [
+    [[k('s'), k('s'), k('s'), k('m')], [k('f'), k('f'), k('s'), k('s')]],
+    [[k('m'), k('m'), k('f')], [k('f'), k('f'), k('f'), k('s'), k('s')]],
+    [[k('f'), k('f'), k('h')], [k('h'), k('m'), k('s'), k('s')]],
+  ];
+  GEN_MISSIONS[theme] = {
+    id: theme, name: T.mission, icon: T.icon, expedition: i + 3, minLevel: Math.max(1, level - 4),
+    requires: i === 0 ? 'hollow_timberlands' : THEME_ORDER[i - 1], available: true, blurb: T.blurb,
+    stages: waves.map((w, n) => ({ map: `${theme}_${n + 1}`, title: T.stages[n], waves: w })),
+    boss: { map: `${theme}_boss`, title: T.stages[3], waves: [[k('b')]] },
+    rewards: { xp: Math.round(150 * Math.pow(levelScale(level), 0.9)), gold: Math.round(100 * levelScale(level)), material: materialFor(level), qty: 9 + 2 * (i + 1) },
+  };
 });
+export const MISSIONS = Object.freeze({ ...BASE_MISSIONS, ...GEN_MISSIONS });
 export const MISSION_IDS = Object.freeze(Object.keys(MISSIONS));
 export const DEFAULT_MISSION = 'whispering_grove';
 

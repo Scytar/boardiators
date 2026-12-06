@@ -16,11 +16,11 @@ import { sanitizeTuning, tuningCount, fallDamageFor, statOverridesFor } from './
 import { buildStats, HP_PER_HEART, STAT_DEFS, BOT_HP } from './arena/stats.js';
 import { sanitizePoints, bonusFromPoints, MAX_LEVEL } from './arena/progression.js';
 import { ITEM_STATS } from './arena/items.js';
-import { MISSIONS, MISSION_IDS, DEFAULT_MISSION, DIFFICULTY_IDS, ENEMY_KINDS, BOSS_SUMMONS, stageOf, stageCount, isBossStage, enemyBonus, GATHER_MS } from './arena/campaign.js';
+import { MISSIONS, MISSION_IDS, DEFAULT_MISSION, DIFFICULTY_IDS, ENEMY_KINDS, summonsOf, stageOf, stageCount, isBossStage, enemyBonus, GATHER_MS } from './arena/campaign.js';
 
 // All tunable numbers live here.
 export const RULES = Object.freeze({
-  maxPlayers: 4,
+  maxPlayers: 6, // the most any mode takes (Team Clash 3v3); see capacityFor
   minPlayers: 2,
   hpMin: 1,
   hpMax: 10,
@@ -59,7 +59,7 @@ export function createGame(hostId) {
   return {
     phase: Phase.LOBBY,
     hostId,
-    settings: { maxHp: RULES.hpDefault, map: DEFAULT_MAP, private: false, mode: 'arena', mission: DEFAULT_MISSION, difficulty: 'normal' }, // private: hidden from Quick join (the code still works). mode: 'arena' (PvP) or 'campaign' (PvE, see arena/campaign.js)
+    settings: { maxHp: RULES.hpDefault, map: DEFAULT_MAP, private: false, mode: 'arena', teamSize: 3, mission: DEFAULT_MISSION, difficulty: 'normal' }, // private: hidden from Quick join (the code still works). mode: 'arena' (free-for-all PvP), 'clash' (Team Clash: teamSize v teamSize) or 'campaign' (PvE, see arena/campaign.js)
     tuning: {}, // debug mode: gameplay values the host changed ({ path: number }, see arena/tuning.js)
     matchTuning: {}, // ...and the ones the current/last match runs with (copied at start)
     players: [],
@@ -67,6 +67,7 @@ export function createGame(hostId) {
     startsAt: 0, // host time when fighters may move (after the countdown)
     matchId: 0, // increments per match, so the arena can tell matches apart
     winnerId: null,
+    winnerTeam: null, // Team Clash: 'a' or 'b'
     campaign: null, // campaign mode: { missionId, difficulty, stage, stages, map, wave, waves, enemies: [{ id, kind, name, color, hp, maxHp, alive, stats }], nextEnemy, phase, gatherAt, waypoint, summons } — see startCampaign
     lastHit: null, // { seq, by, victim, dir, hp } — the arena applies the knockback
     log: [],
@@ -104,6 +105,33 @@ export const playerById = (s, id) => s.players.find((p) => p.id === id);
 /** A player or, in the campaign, an enemy (enemy ids start with "e"). Enemies look like players: id, name, color, hp, maxHp, alive, stats. */
 export const entityById = (s, id) => playerById(s, id) ?? s.campaign?.enemies.find((e) => e.id === id);
 export const isEnemyId = (id) => typeof id === 'string' && id[0] === 'e';
+/** How many can be in the room: 4 in Arena and Campaign, 2 × the team size in Team Clash. */
+export const capacityFor = (s) => (s.settings.mode === 'clash' ? s.settings.teamSize * 2 : 4);
+export const TEAM_SIZES = Object.freeze([2, 3]);
+export const TEAMS = Object.freeze({ a: { name: 'Team Red', hex: '#e4572e' }, b: { name: 'Team Blue', hex: '#2f80d6' } });
+export const isClash = (s) => s.settings.mode === 'clash';
+export const teamCount = (s, team) => s.players.filter((p) => p.team === team).length;
+/** Where a player starts in Team Clash: their team and their place within it (null outside Team Clash). */
+export function spawnSlot(s, id) {
+  const p = playerById(s, id);
+  if (!p?.team || !isClash(s)) return null;
+  return { team: p.team, index: s.players.filter((x) => x.team === p.team && x.seat < p.seat).length };
+}
+/** Did this player win? (Arena: the last one standing; Team Clash: the winning team; the campaign: nobody.) */
+export const won = (s, id) => (s.winnerTeam ? playerById(s, id)?.team === s.winnerTeam : s.winnerId === id);
+/** Are these two on the same side? (only in Team Clash) */
+export const allies = (s, x, y) => isClash(s) && Boolean(x) && Boolean(y) && playerById(s, x)?.team === playerById(s, y)?.team;
+/** Gives everybody a team (keeps whoever has one and still fits, balances the rest). */
+function assignTeams(s) {
+  const cap = s.settings.teamSize;
+  const kept = { a: 0, b: 0 };
+  for (const p of s.players) {
+    if (p.team && kept[p.team] < cap) kept[p.team]++;
+    else p.team = null;
+  }
+  for (const p of s.players) if (!p.team) { p.team = kept.a <= kept.b ? 'a' : 'b'; kept[p.team]++; }
+}
+
 /** The minimum number of players to start: a campaign can be played alone. */
 export const minPlayersFor = (s) => (s.settings.mode === 'campaign' ? 1 : RULES.minPlayers);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -135,9 +163,9 @@ const handlers = {
   join(s, { name }, sender) {
     if (s.phase !== Phase.LOBBY) return 'Game already in progress';
     if (playerById(s, sender)) return 'Already joined';
-    if (s.players.length >= RULES.maxPlayers) return 'Room is full';
+    if (s.players.length >= capacityFor(s)) return 'Room is full';
     const taken = new Set(s.players.map((p) => p.seat));
-    const seat = [0, 1, 2, 3].find((i) => !taken.has(i));
+    const seat = [0, 1, 2, 3, 4, 5].find((i) => !taken.has(i));
     const cleanName = uniqueName(s, String(name ?? '').trim().slice(0, 16) || `Gladiator ${seat + 1}`);
     // Default colour: the seat's classic colour if free, else the first free one.
     const owners = colorOwners(s);
@@ -145,6 +173,7 @@ const handlers = {
     s.players.push({
       id: sender, name: cleanName, seat, colorId: c.id, color: c.hex, colorName: c.name,
       connected: true, ready: false, alive: true, ...vitals(s.settings.maxHp),
+      ...(isClash(s) ? { team: teamCount(s, 'a') <= teamCount(s, 'b') ? 'a' : 'b' } : {}),
     });
     s.players.sort((a, b) => a.seat - b.seat);
     log(s, `${cleanName} entered the arena`);
@@ -154,7 +183,7 @@ const handlers = {
   addBot(s, _a, sender) {
     if (sender !== s.hostId) return 'Only the host can add bots';
     if (s.phase !== Phase.LOBBY) return 'Game already in progress';
-    if (s.players.length >= RULES.maxPlayers) return 'Room is full';
+    if (s.players.length >= capacityFor(s)) return 'Room is full';
     let n = 1;
     while (playerById(s, `bot-${n}`)) n++;
     const used = new Set(s.players.map((p) => p.name));
@@ -162,6 +191,20 @@ const handlers = {
     const err = handlers.join(s, { name: `🤖 ${name}` }, `bot-${n}`);
     if (err) return err;
     Object.assign(playerById(s, `bot-${n}`), { bot: true, ready: true, difficulty: 'normal' });
+  },
+
+  /** Team Clash: move yourself (or, as the host, a bot) to the other team, if it still has room. */
+  setTeam(s, { team, id }, sender) {
+    if (s.phase !== Phase.LOBBY) return 'Game already in progress';
+    if (!isClash(s)) return 'Teams are only used in Team Clash';
+    if (!TEAMS[team]) return 'Unknown team';
+    const p = playerById(s, id ?? sender);
+    if (!p) return 'Not in room';
+    if (p.id !== sender && !(sender === s.hostId && p.bot)) return 'You can only move yourself';
+    if (p.team === team) return;
+    if (teamCount(s, team) >= s.settings.teamSize) return `${TEAMS[team].name} is full`;
+    p.team = team;
+    log(s, `${p.name} joined ${TEAMS[team].name}`);
   },
 
   botDifficulty(s, { id, difficulty }, sender) {
@@ -232,8 +275,12 @@ const handlers = {
     }
     if ('private' in patch) next.private = patch.private === true;
     if ('mode' in patch) {
-      if (patch.mode !== 'arena' && patch.mode !== 'campaign') return 'Unknown game mode';
+      if (!['arena', 'campaign', 'clash'].includes(patch.mode)) return 'Unknown game mode';
       next.mode = patch.mode;
+    }
+    if ('teamSize' in patch) {
+      if (!TEAM_SIZES.includes(patch.teamSize)) return 'Teams are 2v2 or 3v3';
+      next.teamSize = patch.teamSize;
     }
     if ('mission' in patch) {
       if (!MISSIONS[patch.mission]?.available) return 'That mission is not ready yet';
@@ -244,9 +291,13 @@ const handlers = {
       next.difficulty = patch.difficulty;
     }
     // Who can find the room is not a rule of the game: it doesn't make everyone re-confirm Ready.
-    const changed = next.maxHp !== s.settings.maxHp || next.map !== s.settings.map || next.mode !== s.settings.mode || next.mission !== s.settings.mission || next.difficulty !== s.settings.difficulty;
+    const cap = next.mode === 'clash' ? next.teamSize * 2 : 4;
+    if (s.players.length > cap) return `Too many players for that mode (${cap} at most)`;
+    const changed = next.teamSize !== s.settings.teamSize || next.maxHp !== s.settings.maxHp || next.map !== s.settings.map || next.mode !== s.settings.mode || next.mission !== s.settings.mission || next.difficulty !== s.settings.difficulty;
     const visibilityChanged = next.private !== Boolean(s.settings.private);
     s.settings = next;
+    if (next.mode === 'clash') assignTeams(s);
+    else for (const p of s.players) delete p.team;
     if (visibilityChanged) log(s, next.private ? 'The room is now private' : 'The room is now public');
     if (changed) {
       for (const p of s.players) {
@@ -344,16 +395,17 @@ const handlers = {
     if (sender !== s.hostId) return 'Only the host can start';
     if (s.phase !== Phase.LOBBY) return 'Already started';
     if (s.players.length < minPlayersFor(s)) return `Need at least ${minPlayersFor(s)} player${minPlayersFor(s) > 1 ? 's' : ''}`;
+    if (isClash(s) && (!teamCount(s, 'a') || !teamCount(s, 'b'))) return 'Each team needs at least one player';
     const waiting = notReady(s);
     if (waiting.length) return `Waiting for ${waiting.map((p) => p.name).join(', ')} to be ready`;
     const matchTuning = { ...(s.tuning ?? {}) };
     // everyone's stats for this match: the base stats (debug-tuned) plus their progression bonus (p.bonus, from their loadout)
     for (const p of s.players) Object.assign(p, { alive: true }, vitals(s.settings.maxHp, statOverridesFor(matchTuning), p.bonus));
-    Object.assign(s, { phase: Phase.PLAYING, startsAt: now + RULES.countdownMs, matchId: s.matchId + 1, winnerId: null, lastHit: null, matchTuning, campaign: null });
+    Object.assign(s, { phase: Phase.PLAYING, startsAt: now + RULES.countdownMs, matchId: s.matchId + 1, winnerId: null, winnerTeam: null, lastHit: null, matchTuning, campaign: null });
     if (s.settings.mode === 'campaign') {
       startCampaign(s);
       log(s, `${MISSIONS[s.settings.mission].name} (${s.settings.difficulty}): fight your way through!`);
-    } else log(s, 'Let the games begin!');
+    } else log(s, isClash(s) ? `Team Clash, ${s.settings.teamSize} vs ${s.settings.teamSize}: let the games begin!` : 'Let the games begin!');
   },
 
   restart(s, _a, sender) {
@@ -361,7 +413,7 @@ const handlers = {
     if (s.phase !== Phase.OVER) return 'Game is not over';
     s.players = s.players.filter((p) => p.connected);
     for (const p of s.players) Object.assign(p, { alive: true, ...vitals(s.settings.maxHp, {}, p.bonus), ready: Boolean(p.bot) });
-    Object.assign(s, { phase: Phase.LOBBY, winnerId: null, lastHit: null, startsAt: 0, campaign: null });
+    Object.assign(s, { phase: Phase.LOBBY, winnerId: null, winnerTeam: null, lastHit: null, startsAt: 0, campaign: null });
     log(s, 'Back to the lobby');
   },
 
@@ -376,6 +428,7 @@ const handlers = {
     const v = entityById(s, victim);
     if (!a?.alive || !v?.alive || a.id === v.id) return 'Invalid hit';
     if (s.campaign && isEnemyId(a.id) === isEnemyId(v.id)) return 'No friendly fire';
+    if (allies(s, a.id, v.id)) return 'No friendly fire';
     if (s.campaign && s.campaign.phase !== 'fight' && s.campaign.phase !== 'clear') return 'Not fighting';
     const k = ['sweep', 'pin', 'chariot', 'chain'].includes(kind) ? kind : undefined;
     const damage = k === 'sweep' ? 0 : clamp(Math.round(Number(dmg)) || 1, 1, MAX_HIT);
@@ -483,11 +536,12 @@ Object.assign(handlers, {
     if (sender !== s.hostId) return 'Only the room runs the campaign';
     const c = s.campaign;
     if (c?.phase !== 'fight') return 'Not fighting';
-    const next = BOSS_SUMMONS_ORDER[c.summons ?? 0];
+    const boss = c.enemies.find((e) => e.alive && e.boss);
+    const next = boss && summonsOf(boss.kind)[c.summons ?? 0];
     if (!next) return 'No more summons';
     c.summons = (c.summons ?? 0) + 1;
     for (const kind of next.kinds) addEnemy(s, kind);
-    log(s, 'The Grove Warden calls its creatures!');
+    log(s, `${boss.name} calls its creatures!`);
   },
   /** A fallen player gets back up (a teammate is still standing). */
   pveRevive(s, { id }, sender) {
@@ -524,7 +578,6 @@ function spawnWave(s) {
   c.enemies = c.enemies.filter((e) => e.alive);
   for (const kind of stage.waves[c.wave]) addEnemy(s, kind);
 }
-const BOSS_SUMMONS_ORDER = BOSS_SUMMONS;
 
 const MAX_HIT = 9999;
 
@@ -555,6 +608,15 @@ function eliminate(s, victim) {
       s.winnerId = null;
       s.campaign.phase = 'defeat';
       log(s, 'The party has fallen… the mission starts over.');
+    }
+    return;
+  }
+  if (isClash(s)) { // the match ends when a whole team is down
+    const left = ['a', 'b'].filter((t) => alive.some((p) => p.team === t));
+    if (left.length <= 1 && s.phase === Phase.PLAYING) {
+      s.phase = Phase.OVER;
+      s.winnerTeam = left[0] ?? null;
+      log(s, left[0] ? `${TEAMS[left[0]].name} wins the clash!` : 'Nobody survived');
     }
     return;
   }

@@ -13,7 +13,7 @@
 //                   {t:'snap', m, at, ack, fs, me}  30×/s while a match runs
 //                   {t:'error', message}  {t:'pong', c, h}  {t:'sping', c}
 
-import { createGame, reduce, RULES } from './game.js';
+import { createGame, reduce, capacityFor, won } from './game.js';
 import { Authority } from './arena/authority.js';
 import { SIM_DT } from './arena/sim.js';
 import { VERSION } from './version.js';
@@ -57,7 +57,7 @@ export class Room {
   /** A new human wants in. Returns { id } or { error }. */
   join(conn, name, account = null) {
     if (this.state.phase !== 'lobby') return { error: 'Game already in progress' };
-    if (this.state.players.length >= RULES.maxPlayers) return { error: 'Room is full' };
+    if (this.state.players.length >= capacityFor(this.state)) return { error: 'Room is full' };
     if (account && [...this.clients.values()].some((c) => c.account?.id === account.id)) return { error: 'You are already in this room (another tab?)' };
     const id = `p${this.nextId++}`;
     if (this.state.hostId === null) this.state.hostId = id; // the first one in owns the room
@@ -195,10 +195,10 @@ export class Room {
     for (const [id, c] of this.clients) {
       if (!c.account || !this.state.players.some((p) => p.id === id)) continue;
       const t = mine[id] ?? { dmg: 0, kills: 0 };
-      const gained = t.dmg * XP.perDamage + t.kills * XP.kill + XP.match + (this.state.winnerId === id ? XP.win : 0);
-      const gold = Math.round(t.dmg * GOLD.perDamage + t.kills * GOLD.kill + GOLD.match + (this.state.winnerId === id ? GOLD.win : 0));
+      const gained = t.dmg * XP.perDamage + t.kills * XP.kill + XP.match + (won(this.state, id) ? XP.win : 0);
+      const gold = Math.round(t.dmg * GOLD.perDamage + t.kills * GOLD.kill + GOLD.match + (won(this.state, id) ? GOLD.win : 0));
       const profile = this.accounts.award(c.account.id, gained, gold);
-      const item = this.accounts.drop?.(c.account.id, { won: this.state.winnerId === id, rand: this.rand }) ?? null; // a prize, rolled here
+      const item = this.accounts.drop?.(c.account.id, { won: won(this.state, id), rand: this.rand }) ?? null; // a prize, rolled here
       this.send(id, { t: 'xp', gained, gold, profile, item });
     }
   }
