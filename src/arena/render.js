@@ -11,7 +11,10 @@
 // world's edges, with zoom / smoothing / look-ahead tunable in debug mode
 // (CAMERA in sim.js).
 
-import { heartsOf } from './stats.js';
+import { TEAMS } from '../game.js';
+
+/** Outline colour by relation to the viewer: white = you, blue = allies, red = enemies. */
+const OUTLINE = { me: '#ffffff', ally: '#3b9bff', enemy: '#ff3b3b' };
 import { MAP, PHYS, MP, CAMERA, TIME_SCALE, ATTACKS, attackBox, chariotX, groundAt, platformY } from './sim.js';
 import { paintColosseum } from './colosseum.js';
 import { paintRuins, drawRuinsLight, drawRuinsFront } from './ruins.js';
@@ -22,6 +25,7 @@ import { THEMES } from './themes.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
 import { paintGrove, drawSign, onBackground } from './grove.js';
 import { drawCreature, CREATURE_HEIGHT } from './creatures.js';
+import { MOVE_BY_N } from './monster.js';
 import { loadCreatureSheets, drawSheetCreature, SHEET_HEIGHT } from './creature-sheets.js';
 import { ENEMY_KINDS } from './campaign.js';
 import { loadSprites, loadChariot, CHARIOT, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
@@ -264,7 +268,7 @@ export function createRenderer(canvas) {
     }
   }
 
-  function drawFighter({ f, player, me, say }, time) {
+  function drawFighter({ f, player, me, rel, say }, time) {
     noteSpecial(f, player, time);
     if (f.state === 'fallen') {
       if (me) {
@@ -287,21 +291,32 @@ export function createRenderer(canvas) {
 
     if (me) drawCharge(f, time); // only you see your own charge
     if (f.state === 'special') drawSpin(f, player.color, true);
+    if (player.kind && f.mph === 1) drawTelegraph(f, time);
     if (player.kind) { // a campaign creature: drawn in code (creatures.js)
       g.save();
       g.globalAlpha = blink ? 0.4 : 1;
+      const ringC = OUTLINE[rel];
+      if (ringC) g.filter = `drop-shadow(1.5px 0 0 ${ringC}) drop-shadow(-1.5px 0 0 ${ringC}) drop-shadow(0 1.5px 0 ${ringC}) drop-shadow(0 -1.5px 0 ${ringC})`; // monsters: red
+      if (f.mph === 1) { // anticipation: it crouches, shakes and flashes red for a full second before the move lands
+        const k = f.mtl ?? 0;
+        const flash = Math.sin(time / (130 - 80 * k)) > 0 ? 0.7 : 0.15;
+        g.translate(f.x + Math.sin(time / 22) * 2.5 * k, f.y);
+        g.scale(1 + 0.08 * k, 1 - 0.16 * k);
+        g.translate(-f.x, -f.y);
+        g.filter = `${g.filter === 'none' ? '' : `${g.filter} `}sepia(${0.4 + 0.5 * k}) saturate(${2 + 4 * k}) hue-rotate(-35deg) brightness(${1 + flash * k})`;
+      }
       if (creatureSheets[player.kind]) drawSheetCreature(g, creatureSheets[player.kind], f, time, { frozen: f.freeze > 0 });
       else drawCreature(g, player.kind, f, time, { frozen: f.freeze > 0 });
       g.restore();
-    } else if (sprites) drawSprite(f, player, me, blink, time);
-    else drawBox(f, player, me, blink, x, y, w, h);
+    } else if (sprites) drawSprite(f, player, me, rel, blink, time);
+    else drawBox(f, player, me, rel, blink, x, y, w, h);
     drawSlash(f, player.color);
     drawSkillFx(f, player.color);
     if (f.state === 'special') drawSpin(f, player.color, false);
     drawOverhead({ f, player, me, say }, player.kind ? f.y - ((creatureSheets[player.kind] ? SHEET_HEIGHT : CREATURE_HEIGHT)[player.kind] ?? PHYS.height) : y);
   }
 
-  function drawSprite(f, player, me, blink, time) {
+  function drawSprite(f, player, me, rel, blink, time) {
     let fr = f.freeze > 0 ? heldFrames.get(f.id) : null;
     if (!fr) fr = pickFrame(f, time);
     if (f.freeze > 0) heldFrames.set(f.id, fr);
@@ -313,10 +328,11 @@ export function createRenderer(canvas) {
     g.globalAlpha = blink ? 0.4 : 1;
     g.translate(Math.round(f.x), Math.round(f.y));
     g.scale(f.facing < 0 ? -SCALE : SCALE, SCALE);
-    // a white outline marks your own fighter
+    // an outline says who is who: white = you, blue = allies, red = enemies
+    const ring = OUTLINE[rel];
     const filters = [];
     if (f.freeze > 0) filters.push('saturate(0.25) brightness(1.15)'); // frozen in time: drained of colour
-    if (me) filters.push('drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff)');
+    if (ring) filters.push(`drop-shadow(1px 0 0 ${ring}) drop-shadow(-1px 0 0 ${ring}) drop-shadow(0 1px 0 ${ring}) drop-shadow(0 -1px 0 ${ring})`);
     if (filters.length) g.filter = filters.join(' ');
     g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H);
     if (f.state === 'hit-recovery' && f.t < 0.1) {
@@ -329,6 +345,42 @@ export function createRenderer(canvas) {
   }
 
   /** Charging MP: a blue glow at your own feet, brighter per section charged. Others never see it. */
+  function drawTelegraph(f, time) {
+    // where the monster's move is going to land: red, filling in as the second runs out
+    const m = MOVE_BY_N[f.mvi];
+    if (!m) return;
+    const k = f.mtl ?? 0;
+    const dir = f.facing < 0 ? -1 : 1;
+    const pulse = 0.5 + 0.5 * Math.sin(time / (140 - 90 * k));
+    g.save();
+    g.fillStyle = `rgba(255,50,40,${0.12 + 0.3 * k})`;
+    g.strokeStyle = `rgba(255,${90 - 60 * pulse},60,${0.55 + 0.4 * pulse})`;
+    g.lineWidth = 3;
+    if (m.shape === 'ring') {
+      g.beginPath();
+      g.ellipse(f.x, f.y, m.r, m.r * 0.18, 0, 0, Math.PI * 2);
+      g.stroke();
+      g.beginPath();
+      g.ellipse(f.x, f.y, m.r * k, m.r * 0.18 * k, 0, 0, Math.PI * 2);
+      g.fill();
+    } else {
+      const len = m.shape === 'front' ? m.w : m.w;
+      const hgt = m.shape === 'front' ? m.h : 56;
+      const x0 = dir > 0 ? f.x : f.x - len;
+      g.strokeRect(x0, f.y - hgt, len, hgt);
+      g.fillRect(dir > 0 ? x0 : x0 + len * (1 - k), f.y - hgt, len * k, hgt);
+      g.beginPath(); // an arrow head at the far end
+      const ex = f.x + dir * len;
+      g.moveTo(ex, f.y - hgt / 2);
+      g.lineTo(ex - dir * 18, f.y - hgt / 2 - 12);
+      g.lineTo(ex - dir * 18, f.y - hgt / 2 + 12);
+      g.closePath();
+      g.fillStyle = 'rgba(255,70,50,0.8)';
+      g.fill();
+    }
+    g.restore();
+  }
+
   function drawCharge(f, time) {
     const lv = f.charging ? 1 + Math.floor(f.charge / MP.section) : 0;
     if (!lv) return;
@@ -729,7 +781,7 @@ export function createRenderer(canvas) {
     g.fill();
   }
 
-  function drawBox(f, player, me, blink, x, y, w, h) {
+  function drawBox(f, player, me, rel, blink, x, y, w, h) {
     g.save();
     g.globalAlpha = blink ? 0.35 : 1;
     // Squash & stretch hints so states read at a glance
@@ -743,8 +795,9 @@ export function createRenderer(canvas) {
 
     g.fillStyle = f.state === 'hit-recovery' ? '#ffffff' : player.color;
     g.fillRect(x, y, w, h);
-    g.lineWidth = me ? 4 : 2.5;
-    g.strokeStyle = me ? '#fff' : 'rgba(10,8,12,0.9)';
+    const ring = OUTLINE[rel];
+    g.lineWidth = ring ? 4 : 2.5;
+    g.strokeStyle = ring ?? 'rgba(10,8,12,0.9)';
     g.strokeRect(x, y, w, h);
     // Facing: an "eye" on the side it looks at
     g.fillStyle = 'rgba(10,8,12,0.9)';
@@ -926,14 +979,15 @@ export function createRenderer(canvas) {
     }
   }
 
-  // Name, health pips, chat balloon and the "you" marker
+  // Name under the feet, the enemy health bar, the chat balloon and the "you" marker over the head.
+  // (Players' health is in the panels at the top left of the map, so no pips here.)
   function drawOverhead({ f, player, me, say }, y) {
-    text(player.name, f.x, y - 30, 16, player.color);
+    text(player.name, f.x, f.y + 14, 16, player.color);
     if (player.team) { // Team Clash: a bar in the team colour under the name, so allies and rivals read at a glance
-      g.fillStyle = player.team === 'a' ? '#e4572e' : '#2f80d6';
-      g.fillRect(f.x - 26, y - 25, 52, 3);
+      g.fillStyle = TEAMS[player.team]?.hex ?? '#fff';
+      g.fillRect(f.x - 26, f.y + 25, 52, 3);
     }
-    if (typeof player.id === 'string' && player.id[0] === 'e') { // an enemy: a health bar instead of hearts
+    if (typeof player.id === 'string' && player.id[0] === 'e') { // a monster: a health bar over its head
       const w = player.boss ? 130 : 56;
       g.fillStyle = 'rgba(0,0,0,0.55)';
       g.fillRect(f.x - w / 2 - 1, y - 18, w + 2, 9);
@@ -941,22 +995,13 @@ export function createRenderer(canvas) {
       g.fillRect(f.x - w / 2, y - 17, w * Math.max(0, Math.min(1, player.hp / player.maxHp)), 7);
       return;
     }
-    const n = heartsOf(player.maxHp); // one pip per heart (10 HP); a part of a heart still shows
-    const filled = heartsOf(player.hp);
-    const pip = 9;
-    const gap = 3;
-    const total = n * pip + (n - 1) * gap;
-    for (let i = 0; i < n; i++) {
-      g.fillStyle = i < filled ? '#e5484d' : 'rgba(255,255,255,0.2)';
-      g.fillRect(f.x - total / 2 + i * (pip + gap), y - 16, pip, pip);
-    }
-    if (say) drawBalloon(say, f.x, y - (me ? 60 : 44));
-    if (me) {
+    if (say) drawBalloon(say, f.x, y - (me ? 40 : 24));
+    if (me) { // the arrow over your head
       g.fillStyle = '#fff';
       g.beginPath();
-      g.moveTo(f.x - 7, y - 50);
-      g.lineTo(f.x + 7, y - 50);
-      g.lineTo(f.x, y - 42);
+      g.moveTo(f.x - 7, y - 22);
+      g.lineTo(f.x + 7, y - 22);
+      g.lineTo(f.x, y - 14);
       g.fill();
     }
   }

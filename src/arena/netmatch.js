@@ -24,6 +24,8 @@ import { spawnSlot } from '../game.js';
 import { rebuildAnims } from './sprites.js';
 import { INTERP_MS, cloneFighter } from './authority.js';
 import { encodeInput } from './inputcodec.js';
+import { monsterThink, MOVES } from './monster.js';
+import { DIFFICULTIES } from './campaign.js';
 
 const KEEP_SNAPS = 30;
 const MAX_PENDING = 120; // two seconds of unanswered inputs: the server has stopped listening
@@ -104,8 +106,33 @@ export function startNetMatch({ session, input, clock = () => performance.now(),
     if (r.snaps.length > KEEP_SNAPS) r.snaps.shift();
   }
 
+  // The HOST decides for the PvE bots (monsters and ally bots): the server sends their state, this
+  // runs the AI and sends the inputs back (the server simulates; it only thinks itself if we go quiet).
+  const aiMem = new Map();
+  let lastAi = clock();
+  function hostAi(msg) {
+    const st = session.state;
+    const now = clock();
+    const dt = Math.min(0.25, (now - lastAi) / 1000);
+    lastAi = now;
+    if (!playing()) return;
+    const humans = st.players.filter((p) => p.alive).map((p) => (p.id === myId ? mine : remotes.get(p.id)?.snaps.at(-1)?.f)).filter(Boolean);
+    const foes = (st.campaign?.enemies ?? []).filter((e) => e.alive).map((e) => remotes.get(e.id)?.snaps.at(-1)?.f).filter(Boolean);
+    const out = [];
+    for (const o of msg.ai) {
+      const mem = aiMem.get(o.id) ?? {};
+      aiMem.set(o.id, mem);
+      const ent = o.kind ? st.campaign?.enemies.find((e) => e.id === o.id) : st.players.find((p) => p.id === o.id);
+      const diff = o.kind ? DIFFICULTIES[st.campaign?.difficulty]?.react ?? 1 : ent?.difficulty;
+      const r = monsterThink(o, o.kind ? humans : foes, mem, o.kind, diff, dt, Math.random);
+      out.push([o.id, encodeInput(r.input), r.go ? MOVES[r.go].n : 0]);
+    }
+    if (out.length) session.sendAi(msg.m, out);
+  }
+
   session.onSnap = (msg) => {
     if (msg.m !== matchId) return;
+    if (msg.ai && session.isHost && session.state.campaign) hostAi(msg);
     for (const o of msg.fs ?? []) if (o?.id !== myId) pushSnap(o.id, msg.at, unpack(o));
     reconcile(msg);
   };

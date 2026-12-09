@@ -207,8 +207,8 @@ test('the higher the required level, the greater the attributes (and the price)'
     }
   }
   assert.deepEqual(itemStats({ def: 'hands_1', rarity: 'common' }), { attack: 6, critChance: 0.8 });
-  assert.deepEqual(itemStats({ def: 'hands_40', rarity: 'common' }), { attack: 64.5, critChance: 8.6 }); // × levelScale(40) = 10.75
-  assert.equal(levelScale(40), 10.75);
+  assert.deepEqual(itemStats({ def: 'hands_40', rarity: 'common' }), { attack: 67.58, critChance: 9.01 }); // × levelScale(40)
+  assert.equal(levelScale(40), 1 + 39 / 3.8);
 });
 
 test('item stats come from definition × rarity × upgrades + enchantments (nothing is stored)', () => {
@@ -218,7 +218,7 @@ test('item stats come from definition × rarity × upgrades + enchantments (noth
   const epic = { def: 'hands_1', rarity: 'epic', enchants: [['sharpness', 2], ['precision', 1]], up: 0 };
   assert.deepEqual(itemStats(epic), { attack: 12.6, critChance: 1.88 }); // 6×1.6 + 1.5×2, and 0.8×1.6 + 0.6
   // enchantments grow with the item's level, like its base stats
-  assert.equal(itemStats({ def: 'hands_40', rarity: 'epic', enchants: [['sharpness', 2]] }).attack, 64.5 * 1.6 + 1.5 * 2 * 10.75);
+  assert.equal(itemStats({ def: "hands_40", rarity: "epic", enchants: [["sharpness", 2]] }).attack, Math.round((67.58 * 1.6 + 1.5 * 2 * levelScale(40)) * 100) / 100);
   assert.equal(itemName({ ...epic, up: 2 }), 'Epic Rough Gladius +2 of Sharpness II and Precision I');
   assert.equal(requiredLevel({ def: 'legs_25' }), 25);
   // a common item can't carry enchantments, however the data got there; junk is ignored
@@ -265,7 +265,7 @@ test('equipping: ownership, slot fit, required level, one item per slot, swappin
   assert.equal(db.levelOf(a), 5);
   db.equip(a, iron.id, 'hands'); // swaps: the first goes back to the bag
   assert.equal(db.listItems(a).find((i) => i.id === sword.id).slot, null);
-  assert.deepEqual(db.gear(a), { attack: 12, critChance: 1.6 });
+  assert.deepEqual(db.gear(a), { attack: 12.32, critChance: 1.64 });
   const big = db.grantItem(a, { def: 'body_40', rarity: 'common' });
   assert.throws(() => db.equip(a, big.id, 'body'), /needs level 40/);
   db.db.prepare('UPDATE items SET slot = ? WHERE id = ?').run('body', big.id); // even if it got in some other way…
@@ -419,4 +419,34 @@ test('API: sign up with a username and password, log in, and link a Google accou
   // a Google account that already has its own character cannot be attached to another
   const other = await (await post('/auth/signup', { username: 'Dario', password: 'dario password' })).json();
   assert.equal((await post('/api/link/google', { credential: idToken({ sub: '3003' }) }, other.token)).status, 409);
+});
+
+import { fodderValue, refineCost, MAX_REFINE } from '../src/arena/items.js';
+test('refinement: sacrifice items from the bag to raise an item; worn items and strangers\' items are safe; stats grow 6% a level', () => {
+  const db = openDb(':memory:');
+  const a = db.upsertGoogleUser({ sub: 'ra', email: 'ra@x', name: 'RA' }).user.id;
+  const b = db.upsertGoogleUser({ sub: 'rb', email: 'rb@x', name: 'RB' }).user.id;
+  const sword = db.grantItem(a, { def: 'hands_1', rarity: 'common' });
+  assert.equal(refineCost({ def: 'hands_1', rarity: 'common', ref: 0 }), 4);
+  assert.equal(refineCost({ def: 'hands_40', rarity: 'common', ref: 2 }), 12 * 9);
+  assert.equal(refineCost({ def: 'hands_1', ref: MAX_REFINE }), null);
+  assert.equal(fodderValue({ def: 'body_40', rarity: 'epic' }), 8 * 9);
+  const junk = [1, 2, 3].map(() => db.grantItem(a, { def: 'feet_1', rarity: 'common' }));
+  const theirs = db.grantItem(b, { def: 'feet_1', rarity: 'common' });
+  assert.throws(() => db.refine(a, sword.id, [junk[0].id, junk[1].id, junk[2].id]), /Not enough: 3 of 4/);
+  assert.throws(() => db.refine(a, sword.id, [theirs.id]), /sacrifice/);
+  assert.throws(() => db.refine(a, sword.id, [sword.id]), /sacrifice/);
+  assert.equal(db.listItems(a).length, 4, 'a failed refinement costs nothing');
+  junk.push(db.grantItem(a, { def: 'feet_1', rarity: 'common' }));
+  db.equip(a, junk[3].id, 'feet');
+  assert.throws(() => db.refine(a, sword.id, junk.map((i) => i.id)), /Worn items/);
+  db.unequip?.(a, 'feet');
+  db.equip(a, junk[3].id, 'feet'); // still worn: use the three loose ones plus a fourth common
+  const extra = db.grantItem(a, { def: 'feet_1', rarity: 'common' });
+  db.refine(a, sword.id, [junk[0].id, junk[1].id, junk[2].id, extra.id]);
+  const after = db.listItems(a);
+  assert.equal(after.find((i) => i.id === sword.id).ref, 1);
+  assert.ok(!after.some((i) => [junk[0].id, junk[1].id, junk[2].id, extra.id].includes(i.id)), 'the sacrificed items are gone');
+  assert.ok(after.some((i) => i.id === junk[3].id), 'the worn one stayed');
+  assert.deepEqual(itemStats({ def: 'hands_1', rarity: 'common', ref: 1 }), { attack: 6.36, critChance: 0.85 });
 });

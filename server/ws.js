@@ -103,9 +103,12 @@ function header(op, len) {
 }
 
 /** Upgrade requests to `path` become Sockets handed to onConnection(socket, req). */
+const PATHS = Symbol('websocket paths'); // a server can have several (/ws, /social): each upgrade is answered by its own
 export function attachWebSocket(server, path, onConnection, { verifyClient = () => true } = {}) {
+  (server[PATHS] ??= new Set()).add(path);
   server.on('upgrade', (req, sock) => {
     const url = new URL(req.url, 'http://x');
+    if (url.pathname !== path && server[PATHS].has(url.pathname)) return; // another handler's
     const key = req.headers['sec-websocket-key'];
     if (url.pathname !== path || req.headers.upgrade?.toLowerCase() !== 'websocket' || !key || !verifyClient(req)) {
       sock.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');

@@ -13,13 +13,16 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { sanitizeProfile, defaultProfile, levelOf } from '../src/arena/progression.js';
-import { ITEMS, RARITIES, MAX_UPGRADE, MATERIALS, fitsSlot, sanitizeEnchants, gearBonus, rollItem, requiredLevel, buyPrice, upgradeCost, sellValue, materialFor, upgradeMaterials, enchantCost, craftCost } from '../src/arena/items.js';
+import { fodderValue, refineCost, ITEMS, RARITIES, MAX_UPGRADE, MATERIALS, fitsSlot, sanitizeEnchants, gearBonus, rollItem, requiredLevel, buyPrice, upgradeCost, sellValue, materialFor, upgradeMaterials, enchantCost, craftCost } from '../src/arena/items.js';
 import { characterPower } from '../src/arena/power.js';
 import { expeditionById, checkStart, rollReward } from '../src/arena/expeditions.js';
 import { EQUIPMENT_SLOTS } from '../src/arena/progression.js';
 
 const SESSION_DAYS = 30;
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+const MAX_FRIENDS = 100;
+const MAX_PENDING = 30;
+const MAX_DM = 500;
 const USERNAME = /^[A-Za-z0-9_-]{3,20}$/;
 export const checkUsername = (u) => (USERNAME.test(u ?? '') ? null : 'Username: 3–20 letters, digits, _ or -');
 export const checkPassword = (p) => (typeof p === 'string' && p.length >= 8 && p.length <= 100 ? null : 'Password: 8–100 characters');
@@ -126,6 +129,50 @@ const MIGRATIONS = [
     ALTER TABLE users ADD COLUMN pass_hash TEXT;
     CREATE UNIQUE INDEX users_username ON users (username COLLATE NOCASE) WHERE username IS NOT NULL;
   `),
+  // 8: friends. Match record for the profile, when a player was last seen, friendships (one row per pair, a < b),
+  // pending requests, and direct messages (kept, so a friend who was offline finds them later).
+  (db) => db.exec(`
+    ALTER TABLE profiles ADD COLUMN matches INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE profiles ADD COLUMN wins INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN last_seen_at INTEGER;
+    CREATE TABLE friends (
+      a     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      b     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      since INTEGER NOT NULL,
+      PRIMARY KEY (a, b),
+      CHECK (a < b)
+    );
+    CREATE INDEX friends_b ON friends (b);
+    CREATE TABLE friend_requests (
+      from_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      to_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (from_id, to_id)
+    );
+    CREATE INDEX friend_requests_to ON friend_requests (to_id);
+    CREATE TABLE messages (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      from_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      to_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      body       TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      read_at    INTEGER
+    );
+    CREATE INDEX messages_pair ON messages (from_id, to_id, id);
+    CREATE INDEX messages_to ON messages (to_id, read_at);
+  `),
+  // 9: blocking. One row per (blocker, blocked); blocking also ends the friendship and any request.
+  (db) => db.exec(`
+    CREATE TABLE blocks (
+      blocker    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      blocked    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (blocker, blocked)
+    );
+    CREATE INDEX blocks_blocked ON blocks (blocked);
+  `),
+  // 11: refinement level of an item (see arena/items.js)
+  (db) => db.exec('ALTER TABLE items ADD COLUMN ref INTEGER NOT NULL DEFAULT 0;'),
 ];
 
 export const MAX_ITEMS = 100; // per player
@@ -166,8 +213,35 @@ export function openDb(path = ':memory:', { now = Date.now } = {}) {
     addXp: db.prepare('UPDATE profiles SET xp = xp + ?, updated_at = ? WHERE user_id = ?'),
     gold: db.prepare('SELECT gold FROM profiles WHERE user_id = ?'),
     addGold: db.prepare('UPDATE profiles SET gold = gold + ?, updated_at = ? WHERE user_id = ?'),
+    refineItem: db.prepare('UPDATE items SET ref = ref + 1 WHERE id = ? AND user_id = ?'),
     upgradeItem: db.prepare('UPDATE items SET up = up + 1 WHERE id = ? AND user_id = ?'),
     deleteUser: db.prepare('DELETE FROM users WHERE id = ?'),
+    userRow: db.prepare('SELECT * FROM users WHERE id = ?'),
+    blockAdd: db.prepare('INSERT OR IGNORE INTO blocks (blocker, blocked, created_at) VALUES (?, ?, ?)'),
+    blockDel: db.prepare('DELETE FROM blocks WHERE blocker = ? AND blocked = ?'),
+    blockHas: db.prepare('SELECT 1 FROM blocks WHERE (blocker = ? AND blocked = ?) OR (blocker = ? AND blocked = ?)'),
+    blockOne: db.prepare('SELECT 1 FROM blocks WHERE blocker = ? AND blocked = ?'),
+    blockList: db.prepare('SELECT u.id, u.name FROM blocks b JOIN users u ON u.id = b.blocked WHERE b.blocker = ? ORDER BY u.name COLLATE NOCASE'),
+    search: db.prepare("SELECT id, name, username, picture FROM users WHERE id != ?1 AND id NOT IN (SELECT blocked FROM blocks WHERE blocker = ?1) AND id NOT IN (SELECT blocker FROM blocks WHERE blocked = ?1) AND (name LIKE ?2 ESCAPE '\\' OR username LIKE ?3 ESCAPE '\\') ORDER BY name COLLATE NOCASE LIMIT 8"),
+    seen: db.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?'),
+    record: db.prepare('UPDATE profiles SET matches = matches + 1, wins = wins + ? WHERE user_id = ?'),
+    friendOf: db.prepare('SELECT 1 FROM friends WHERE a = ? AND b = ?'),
+    addFriend: db.prepare('INSERT OR IGNORE INTO friends (a, b, since) VALUES (?, ?, ?)'),
+    delFriend: db.prepare('DELETE FROM friends WHERE a = ? AND b = ?'),
+    friendRows: db.prepare('SELECT u.id, u.name, u.username, u.picture, u.last_seen_at, f.since FROM friends f JOIN users u ON u.id = CASE WHEN f.a = ? THEN f.b ELSE f.a END WHERE f.a = ? OR f.b = ? ORDER BY u.name COLLATE NOCASE'),
+    countFriends: db.prepare('SELECT COUNT(*) n FROM friends WHERE a = ? OR b = ?'),
+    reqExists: db.prepare('SELECT 1 FROM friend_requests WHERE from_id = ? AND to_id = ?'),
+    addReq: db.prepare('INSERT OR IGNORE INTO friend_requests (from_id, to_id, created_at) VALUES (?, ?, ?)'),
+    delReq: db.prepare('DELETE FROM friend_requests WHERE from_id = ? AND to_id = ?'),
+    reqIn: db.prepare('SELECT u.id, u.name, u.username, u.picture, r.created_at FROM friend_requests r JOIN users u ON u.id = r.from_id WHERE r.to_id = ? ORDER BY r.created_at'),
+    reqOut: db.prepare('SELECT u.id, u.name, u.username, u.picture, r.created_at FROM friend_requests r JOIN users u ON u.id = r.to_id WHERE r.from_id = ? ORDER BY r.created_at'),
+    countReqOut: db.prepare('SELECT COUNT(*) n FROM friend_requests WHERE from_id = ?'),
+    insertMsg: db.prepare('INSERT INTO messages (from_id, to_id, body, created_at) VALUES (?, ?, ?, ?)'),
+    history: db.prepare('SELECT id, from_id, to_id, body, created_at FROM messages WHERE ((from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)) AND id < ? ORDER BY id DESC LIMIT ?'),
+    recent: db.prepare('SELECT m.id, m.from_id, m.to_id, m.body, m.created_at, u.name AS other_name FROM messages m JOIN users u ON u.id = CASE WHEN m.from_id = ?1 THEN m.to_id ELSE m.from_id END WHERE m.from_id = ?1 OR m.to_id = ?1 ORDER BY m.id DESC LIMIT ?2'),
+    unread: db.prepare('SELECT from_id, COUNT(*) n FROM messages WHERE to_id = ? AND read_at IS NULL GROUP BY from_id'),
+    markRead: db.prepare('UPDATE messages SET read_at = ? WHERE to_id = ? AND from_id = ? AND read_at IS NULL'),
+    wornItems: db.prepare('SELECT * FROM items WHERE user_id = ? AND slot IS NOT NULL ORDER BY id'),
     mats: db.prepare('SELECT material, qty FROM materials WHERE user_id = ? AND qty > 0'),
     mat: db.prepare('SELECT qty FROM materials WHERE user_id = ? AND material = ?'),
     addMat: db.prepare('INSERT INTO materials (user_id, material, qty) VALUES (?, ?, ?) ON CONFLICT(user_id, material) DO UPDATE SET qty = qty + excluded.qty'),
@@ -186,7 +260,7 @@ export function openDb(path = ':memory:', { now = Date.now } = {}) {
     clearSlot: db.prepare('UPDATE items SET slot = NULL WHERE user_id = ? AND slot = ?'),
     deleteItem: db.prepare('DELETE FROM items WHERE id = ? AND user_id = ? AND slot IS NULL'),
   };
-  const toItem = (r) => ({ id: r.id, def: r.def_id, rarity: r.rarity, enchants: JSON.parse(r.enchants), up: r.up, slot: r.slot });
+  const toItem = (r) => ({ id: r.id, def: r.def_id, rarity: r.rarity, enchants: JSON.parse(r.enchants), up: r.up, ref: r.ref ?? 0, slot: r.slot });
   const tx = (fn) => {
     db.exec('BEGIN');
     try {
@@ -359,6 +433,27 @@ export function openDb(path = ':memory:', { now = Date.now } = {}) {
         return api.grantItem(userId, { def: defId, rarity: 'common' });
       });
     },
+    /** +1 refine level on an item you own, paid with other items from the bag (they are destroyed). */
+    refine(userId, itemId, fodder) {
+      return tx(() => {
+        const r = q.item.get(Number(itemId), userId);
+        if (!r) throw new Error('You do not own that item');
+        const target = { def: r.def_id, rarity: r.rarity, ref: r.ref };
+        const cost = refineCost(target);
+        if (!cost) throw new Error('Already at the maximum refinement');
+        const ids = [...new Set((Array.isArray(fodder) ? fodder : []).map(Number))].slice(0, 40);
+        let points = 0;
+        for (const fid of ids) {
+          const f = q.item.get(fid, userId);
+          if (!f || f.id === r.id) throw new Error('Pick items from your bag to sacrifice');
+          if (f.slot) throw new Error('Worn items can not be sacrificed: take them off first');
+          points += fodderValue({ def: f.def_id, rarity: f.rarity });
+        }
+        if (points < cost) throw new Error(`Not enough: ${points} of ${cost} refine points`);
+        for (const fid of ids) q.deleteItem.run(fid, userId);
+        q.refineItem.run(r.id, userId);
+      });
+    },
     /** +1 upgrade level on an item you own (worn or not). */
     upgrade(userId, itemId) {
       return tx(() => {
@@ -451,7 +546,9 @@ export function openDb(path = ':memory:', { now = Date.now } = {}) {
         q.deleteExpedition.run(userId);
         q.addMat.run(userId, e.reward.material, e.reward.qty);
         api.addGold(userId, e.reward.gold);
-        return e.reward;
+        const items = []; // gear comes back too: 1 item (2 on the long trip), for refining or wearing
+        for (let i = 0; i < (e.hours >= 24 ? 2 : 1); i++) items.push(api.drop(userId, { won: true }));
+        return { ...e.reward, items: items.filter(Boolean) };
       });
     },
     /** Call the expedition off: nothing is gained. */
@@ -469,6 +566,116 @@ export function openDb(path = ':memory:', { now = Date.now } = {}) {
         api.addGold(userId, gold);
         return gold;
       });
+    },
+    publicUser: (id) => publicUser(q.userRow.get(id)),
+    // ---- friends ----
+    /** Players whose name or username starts with `text` (not you). */
+    searchUsers(userId, text) {
+      const t = String(text ?? '').trim().slice(0, 20).replace(/[\\%_]/g, (c) => `\\${c}`);
+      return t.length < 2 ? [] : q.search.all(userId, `${t}%`, `${t}%`);
+    },
+    touchSeen(userId, t = now()) {
+      q.seen.run(t, userId);
+    },
+    /** A finished PvP match: counts toward the profile's win rate. */
+    recordMatch(userId, won) {
+      q.record.run(won ? 1 : 0, userId);
+    },
+    areFriends: (a, b) => Boolean(q.friendOf.get(Math.min(a, b), Math.max(a, b))),
+    friends: (userId) => q.friendRows.all(userId, userId, userId).map((r) => ({ id: r.id, name: r.name, username: r.username, picture: r.picture, lastSeen: r.last_seen_at, since: r.since })),
+    requestsIn: (userId) => q.reqIn.all(userId).map((r) => ({ id: r.id, name: r.name, username: r.username, picture: r.picture, at: r.created_at })),
+    requestsOut: (userId) => q.reqOut.all(userId).map((r) => ({ id: r.id, name: r.name, username: r.username, picture: r.picture, at: r.created_at })),
+    /** Ask `to` to be friends. If they had already asked you, you are friends now. Returns 'friends' or 'requested'. */
+    requestFriend(from, to) {
+      if (from === to) throw new Error('That is you');
+      if (!q.userRow.get(to)) throw new Error('No such player');
+      if (api.areFriends(from, to)) throw new Error('Already friends');
+      if (q.blockOne.get(from, to)) throw new Error('You blocked this player');
+      if (q.blockOne.get(to, from)) throw new Error('This player is not accepting requests');
+      if (q.reqExists.get(to, from)) {
+        api.acceptFriend(from, to);
+        return 'friends';
+      }
+      if (q.reqExists.get(from, to)) throw new Error('Request already sent');
+      if (q.countReqOut.get(from).n >= MAX_PENDING) throw new Error('Too many pending requests');
+      if (q.countFriends.get(from, from).n >= MAX_FRIENDS) throw new Error(`You can have ${MAX_FRIENDS} friends at most`);
+      q.addReq.run(from, to, now());
+      return 'requested';
+    },
+    acceptFriend(me, from) {
+      if (!q.reqExists.get(from, me)) throw new Error('No such request');
+      if (q.countFriends.get(me, me).n >= MAX_FRIENDS) throw new Error(`You can have ${MAX_FRIENDS} friends at most`);
+      tx(() => {
+        q.delReq.run(from, me);
+        q.delReq.run(me, from);
+        q.addFriend.run(Math.min(me, from), Math.max(me, from), now());
+      });
+    },
+    /** Decline a request sent to you, or cancel one you sent. */
+    dropRequest(me, other) {
+      q.delReq.run(other, me);
+      q.delReq.run(me, other);
+    },
+    /** Is there a block between these two, in either direction? */
+    blockedBetween: (a, b) => Boolean(q.blockHas.get(a, b, b, a)),
+    /** Did `me` block `other`? */
+    hasBlocked: (me, other) => Boolean(q.blockOne.get(me, other)),
+    blocked: (me) => q.blockList.all(me),
+    block(me, other) {
+      if (me === other) throw new Error('That is you');
+      if (!q.userRow.get(other)) throw new Error('No such player');
+      tx(() => {
+        q.blockAdd.run(me, other, now());
+        q.delFriend.run(Math.min(me, other), Math.max(me, other));
+        q.delReq.run(me, other);
+        q.delReq.run(other, me);
+      });
+    },
+    unblock(me, other) {
+      q.blockDel.run(me, other);
+    },
+    removeFriend(me, other) {
+      tx(() => {
+        q.delFriend.run(Math.min(me, other), Math.max(me, other));
+        q.delReq.run(me, other);
+        q.delReq.run(other, me);
+      });
+    },
+    /** A direct message to a friend. Returns the stored message. */
+    sendMessage(from, to, text) {
+      const body = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_DM);
+      if (!body) throw new Error('Empty message');
+      if (!api.areFriends(from, to)) throw new Error('You can only message friends');
+      const t = now();
+      const r = q.insertMsg.run(from, to, body, t);
+      return { id: Number(r.lastInsertRowid), from, to, body, at: t };
+    },
+    /** The latest messages between two players, oldest first (`before`: a message id, for older ones). */
+    messages(me, other, { before = Infinity, limit = 50 } = {}) {
+      return q.history.all(me, other, other, me, Number.isFinite(before) ? before : Number.MAX_SAFE_INTEGER, Math.min(100, limit)).reverse()
+        .map((r) => ({ id: r.id, from: r.from_id, to: r.to_id, body: r.body, at: r.created_at }));
+    },
+    /** The latest messages you sent or got, across every conversation, oldest first (the chat's "All messages"). */
+    recentMessages(me, limit = 100) {
+      return q.recent.all(me, Math.min(300, limit)).reverse()
+        .map((r) => ({ id: r.id, from: r.from_id, to: r.to_id, body: r.body, at: r.created_at, name: r.other_name }));
+    },
+    unreadByFriend: (userId) => Object.fromEntries(q.unread.all(userId).map((r) => [r.from_id, r.n])),
+    markRead(me, from) {
+      q.markRead.run(now(), me, from);
+    },
+    /** What anybody may see of a player: no email, no gold. */
+    publicProfile(userId) {
+      const u = q.userRow.get(userId);
+      if (!u) return null;
+      const r = q.profile.get(userId);
+      const profile = api.getProfile(userId);
+      return {
+        id: u.id, name: u.name, username: u.username ?? null, picture: u.picture, signedUp: u.created_at, lastSeen: u.last_seen_at,
+        level: levelOf(profile.xp).level, power: api.power(userId).power, matches: r?.matches ?? 0, wins: r?.wins ?? 0,
+        missions: new Set(q.progress.all(userId).map((x) => x.mission)).size,
+        worn: q.wornItems.all(userId).map(toItem).map(({ def, rarity, enchants, up, slot }) => ({ def, rarity, enchants, up, slot })),
+      };
     },
     deleteUser(userId) {
       q.deleteUser.run(userId);

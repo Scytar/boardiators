@@ -194,6 +194,7 @@ export function createAccount({ base = apiBase() } = {}) {
   a.unequip = (slot) => act('/api/equip', { itemId: null, slot });
   a.buy = (def) => act('/api/buy', { def });
   a.upgrade = (itemId) => act('/api/upgrade', { itemId });
+  a.refine = (itemId, fodder) => act('/api/refine', { itemId, fodder });
   a.sell = (itemId) => act('/api/sell', { itemId });
 
   a.deleteAccount = async () => {

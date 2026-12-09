@@ -76,13 +76,14 @@ function pose(f, time) {
   const s = f.state;
   const t = (f.t ?? 0) / TIME_SCALE; // seconds in the state (the sim counts game time)
   const walking = s === 'walking' || s === 'dashing' || s === 'jump-dashing';
-  const striking = s === 'attacking' || s === 'jump-attacking' || s === 'dash-attacking' || s === 'sweeping' || s === 'plunging' || s === 'special' || s === 'summoning' || s === 'attacking-2' || s === 'attacking-3';
+  const mv = f.mph === 2; // a monster move's strike (monster.js)
+  const striking = mv || s === 'attacking' || s === 'jump-attacking' || s === 'dash-attacking' || s === 'sweeping' || s === 'plunging' || s === 'special' || s === 'summoning' || s === 'attacking-2' || s === 'attacking-3';
   return {
     walk: walking ? (time / 1000) * (s === 'walking' ? 9 : 16) : 0,
     moving: walking,
     dashing: s === 'dashing' || s === 'dash-attacking' || s === 'jump-dashing',
-    atk: striking ? clamp(t / (s === 'attacking-3' || s === 'plunging' ? 0.55 : 0.4)) : -1,
-    big: s === 'attacking-3' || s === 'plunging' || s === 'special' || s === 'summoning',
+    atk: mv ? clamp(f.mtl ?? 0) : striking ? clamp(t / (s === 'attacking-3' || s === 'plunging' ? 0.55 : 0.4)) : -1,
+    big: (mv && (f.mvi === 4 || f.mvi === 5)) || s === 'attacking-3' || s === 'plunging' || s === 'special' || s === 'summoning',
     hurt: s === 'hit-recovery',
     down: s === 'knocked-down' || s === 'stuck',
     air: s === 'jumping' || s === 'jump-attacking' || s === 'jump-dashing',
@@ -348,9 +349,10 @@ export function drawCreature(g, kind, f, time, opts = {}) {
   const s = CREATURE_SCALE[kind] ?? 1;
   g.scale((f.facing < 0 ? -1 : 1) * s, s);
   g.lineJoin = 'round';
-  if (opts.frozen) g.filter = 'saturate(0.25) brightness(1.15)';
-  else if (f.state === 'hit-recovery' && (f.t ?? 1) < 0.1) g.filter = 'brightness(2.2)';
-  else if (look) g.filter = look.filter;
+  const ring = g.filter && g.filter !== 'none' ? `${g.filter} ` : ''; // the outline the renderer set (red = enemy)
+  if (opts.frozen) g.filter = `${ring}saturate(0.25) brightness(1.15)`;
+  else if (f.state === 'hit-recovery' && (f.t ?? 1) < 0.1) g.filter = `${ring}brightness(2.2)`;
+  else if (look) g.filter = `${ring}${look.filter}`;
   draw(g, p);
   g.restore();
 }

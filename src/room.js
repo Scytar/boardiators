@@ -32,8 +32,9 @@ export class Room {
    * @param {() => number} [o.rand]
    * @param {object} [o.accounts]   { profile(userId), award(userId, xp, gold), gear(userId), drop(userId, {won, rand}) } — the accounts database, when the server has one
    */
-  constructor({ code, now = Date.now, rand = Math.random, accounts = null }) {
+  constructor({ code, now = Date.now, rand = Math.random, accounts = null, onPresence = null }) {
     this.accounts = accounts;
+    this.onPresence = onPresence; // (accountId) → void: that signed-in player joined, left, or the match started/ended
     this.tally = { matchId: 0, by: {} }; // this match's damage and kills per player, for XP
     this.code = code;
     this.now = now;
@@ -63,14 +64,19 @@ export class Room {
     if (this.state.hostId === null) this.state.hostId = id; // the first one in owns the room
     this.clients.set(id, { conn, nextPing: 0, account });
     conn.send({ t: 'welcome', playerId: id, version: VERSION, code: this.code, now: this.now() });
-    this.dispatch({ type: 'join', name: name || account?.name || '' }, id);
+    this.dispatch({ type: 'join', name: name || account?.name || '', uid: account?.id }, id);
     if (account) this.applyAccountLoadout(id);
+    if (account) this.onPresence?.(account.id);
     return { id };
   }
 
   leave(id) {
     if (!this.clients.has(id)) return;
+    const account = this.clients.get(id).account;
+    // walking out of a running PvP match is a loss on the record (the XP round below only counts those still connected)
+    if (account && this.state.phase === 'playing' && !this.state.campaign && this.state.players.length >= 2 && this.state.players.some((p) => p.id === id)) this.accounts?.record?.(account.id, false);
     this.clients.delete(id);
+    if (account) queueMicrotask(() => this.onPresence?.(account.id));
     if (this.state.players.some((p) => p.id === id)) this.dispatch({ type: 'leave' }, id);
     if (this.state.hostId === null || !this.state.players.some((p) => p.connected && !p.bot)) this.state.hostId = null;
   }
@@ -100,6 +106,9 @@ export class Room {
         break;
       case 'in':
         this.authority?.pushInputs(id, msg.f);
+        break;
+      case 'ai': // the host's decisions for the PvE bots
+        this.authority?.pushAi(id, msg);
         break;
       case 'ping':
         this.send(id, { t: 'pong', c: msg.c, h: this.now() });
@@ -145,6 +154,11 @@ export class Room {
     }
     this.broadcast({ t: 'state', state: this.state });
     this.authority?.onState();
+    const key = `${this.state.phase}|${this.state.settings.private}|${this.state.players.length}`;
+    if (key !== this.presenceKey) { // friends see "playing", and whether they can still join
+      this.presenceKey = key;
+      for (const c of this.clients.values()) if (c.account) this.onPresence?.(c.account.id);
+    }
     return true;
   }
 
@@ -198,8 +212,9 @@ export class Room {
       const gained = t.dmg * XP.perDamage + t.kills * XP.kill + XP.match + (won(this.state, id) ? XP.win : 0);
       const gold = Math.round(t.dmg * GOLD.perDamage + t.kills * GOLD.kill + GOLD.match + (won(this.state, id) ? GOLD.win : 0));
       const profile = this.accounts.award(c.account.id, gained, gold);
-      const item = this.accounts.drop?.(c.account.id, { won: won(this.state, id), rand: this.rand }) ?? null; // a prize, rolled here
-      this.send(id, { t: 'xp', gained, gold, profile, item });
+      this.accounts.record?.(c.account.id, won(this.state, id));
+      // PvP pays XP and coins only: items drop in the campaign (and come from expeditions)
+      this.send(id, { t: 'xp', gained, gold, profile, item: null });
     }
   }
 

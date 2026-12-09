@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { attachWebSocket } from './ws.js';
 import { Hub } from '../src/hub.js';
 import { openDb } from './db.js';
+import { Social } from './social.js';
 import { verifyGoogleIdToken } from './google.js';
 import { VERSION } from '../src/version.js';
 
@@ -57,8 +58,12 @@ async function readJson(req) {
 
 export function createGameServer({ port = 8080, allowedOrigins = [], maxRooms = 200, serveStatic = true, now = Date.now, log = console.log, dbPath = ':memory:', googleClientId = '', verifyGoogle = verifyGoogleIdToken } = {}) {
   const db = openDb(dbPath, { now });
-  const accounts = { userByToken: db.userByToken, profile: db.getProfile, award: (id, xp, gold = 0) => { db.addGold(id, gold); return db.addXp(id, xp); }, gear: db.gear, drop: db.drop, campaign: db.campaignProgress, clear: db.clearMission, material: db.grantMaterial };
+  const accounts = { userByToken: db.userByToken, profile: db.getProfile, award: (id, xp, gold = 0) => { db.addGold(id, gold); return db.addXp(id, xp); }, gear: db.gear, drop: db.drop, record: db.recordMatch, campaign: db.campaignProgress, clear: db.clearMission, material: db.grantMaterial };
   const hub = new Hub({ now, maxRooms, log, accounts });
+  const social = new Social({ db, hub, now, log });
+  hub.onPresence = (id) => social.presenceChanged(id);
+  const sweeper = setInterval(() => social.sweep(), 30_000);
+  sweeper.unref();
   const authTries = new Map(); // ip → [timestamps]: sign-in attempts are rate limited
   const rooms = hub.rooms;
 
@@ -141,15 +146,17 @@ export function createGameServer({ port = 8080, allowedOrigins = [], maxRooms = 
         return send(200, { ok: true }), true;
       }
       const state = (id) => ({ profile: db.getProfile(id), items: db.listItems(id), materials: db.materials(id), expedition: db.expedition(id), power: db.power(id), campaign: db.campaignProgress(id), now: now() });
-      if (['/api/me', '/api/profile', '/api/equip', '/api/discard', '/api/buy', '/api/upgrade', '/api/sell', '/api/craft', '/api/enchant', '/api/expedition/start', '/api/expedition/claim', '/api/expedition/abandon'].includes(path)) {
+      if (['/api/me', '/api/profile', '/api/equip', '/api/discard', '/api/buy', '/api/upgrade', '/api/sell', '/api/craft', '/api/enchant', '/api/refine', '/api/expedition/start', '/api/expedition/claim', '/api/expedition/abandon'].includes(path)) {
         if (!user) return send(401, { error: 'Not signed in' }), true;
         if (path === '/api/me' && req.method === 'GET') return send(200, { user, ...state(user.id) }), true;
         if (path === '/api/me' && req.method === 'DELETE') { // your data, your call: delete the account
+          const touched = [...db.friends(user.id).map((f) => f.id), ...db.requestsIn(user.id).map((r) => r.id), ...db.requestsOut(user.id).map((r) => r.id)];
           db.deleteUser(user.id);
+          social.forget(user.id, touched);
           log(`account deleted: user ${user.id}`);
           return send(200, { ok: true }), true;
         }
-        if (req.method === 'POST' && ['/api/buy', '/api/upgrade', '/api/sell', '/api/craft', '/api/enchant', '/api/expedition/start', '/api/expedition/claim', '/api/expedition/abandon'].includes(path)) {
+        if (req.method === 'POST' && ['/api/buy', '/api/upgrade', '/api/sell', '/api/craft', '/api/enchant', '/api/refine', '/api/expedition/start', '/api/expedition/claim', '/api/expedition/abandon'].includes(path)) {
           // gold and minerals: { def } buys or crafts, { itemId } upgrades or sells, { itemId, enchant } enchants, { id, hours } starts an expedition
           const body = await readJson(req);
           let reward = null;
@@ -158,6 +165,7 @@ export function createGameServer({ port = 8080, allowedOrigins = [], maxRooms = 
             else if (path === '/api/craft') db.craft(user.id, body.def);
             else if (path === '/api/upgrade') db.upgrade(user.id, body.itemId);
             else if (path === '/api/enchant') db.enchant(user.id, body.itemId, body.enchant);
+            else if (path === '/api/refine') db.refine(user.id, body.itemId, body.fodder);
             else if (path === '/api/expedition/start') db.startExpedition(user.id, body.id, body.hours);
             else if (path === '/api/expedition/claim') reward = db.claimExpedition(user.id);
             else if (path === '/api/expedition/abandon') db.abandonExpedition(user.id);
@@ -179,6 +187,47 @@ export function createGameServer({ port = 8080, allowedOrigins = [], maxRooms = 
           return send(200, state(user.id)), true;
         }
         if (path === '/api/profile' && req.method === 'PUT') return send(200, { profile: db.saveProfile(user.id, await readJson(req)) }), true;
+      }
+      if (user && (path.startsWith('/api/friends') || path === '/api/block' || path === '/api/unblock' || path.startsWith('/api/users') || path.startsWith('/api/dm') || path.startsWith('/api/invite'))) {
+        const id = (v) => (Number.isInteger(v) ? v : Number.parseInt(v, 10));
+        const fail = (e) => (send(400, { error: e.message }), true);
+        const url = new URL(req.url, 'http://x');
+        let m;
+        if (req.method === 'GET' && path === '/api/friends') return send(200, social.stateFor(user.id)), true;
+        if (req.method === 'GET' && path === '/api/users') return send(200, { users: db.searchUsers(user.id, url.searchParams.get('q')).map((u) => ({ ...u, relation: social.relation(user.id, u.id) })) }), true;
+        if (req.method === 'GET' && (m = /^\/api\/users\/(\d+)$/.exec(path))) {
+          const p = db.publicProfile(Number(m[1]));
+          if (!p) return send(404, { error: 'No such player' }), true;
+          return send(200, { profile: { ...p, presence: social.presenceOf(p.id), relation: social.relation(user.id, p.id) } }), true;
+        }
+        if (req.method === 'GET' && path === '/api/dm') return send(200, { messages: db.recentMessages(user.id, Number(url.searchParams.get('limit')) || 100) }), true;
+        if (req.method === 'GET' && (m = /^\/api\/dm\/(\d+)$/.exec(path))) {
+          const other = Number(m[1]);
+          if (!db.areFriends(user.id, other)) return send(403, { error: 'You can only message friends' }), true;
+          const before = Number(url.searchParams.get('before')) || Infinity;
+          const messages = db.messages(user.id, other, { before });
+          if (before === Infinity) { db.markRead(user.id, other); social.refresh(user.id); }
+          return send(200, { messages }), true;
+        }
+        if (req.method === 'POST') {
+          const body = await readJson(req);
+          try {
+            if (path === '/api/friends/request') return send(200, { result: social.requestFriend(user.id, id(body.id)) }), true;
+            if (path === '/api/friends/accept') social.acceptFriend(user.id, id(body.id));
+            else if (path === '/api/friends/decline') social.dropRequest(user.id, id(body.id));
+            else if (path === '/api/block') social.block(user.id, id(body.id));
+            else if (path === '/api/unblock') social.unblock(user.id, id(body.id));
+            else if (path === '/api/friends/remove') social.removeFriend(user.id, id(body.id));
+            else if (path === '/api/dm') return send(200, { message: social.message(user.id, id(body.to), body.text) }), true;
+            else if (path === '/api/dm/read') { db.markRead(user.id, id(body.id)); social.refresh(user.id); }
+            else if (path === '/api/invite') return send(200, { invite: social.invite(user.id, id(body.to), body.code) }), true;
+            else if (path === '/api/invite/dismiss') social.dismissInvite(user.id, body.id);
+            else return send(404, { error: 'Not found' }), true;
+          } catch (e) {
+            return fail(e);
+          }
+          return send(200, { ok: true }), true;
+        }
       }
       return send(404, { error: 'Not found' }), true;
     } catch (e) {
@@ -238,11 +287,48 @@ export function createGameServer({ port = 8080, allowedOrigins = [], maxRooms = 
     verifyClient: (req) => !allowedOrigins.length || allowedOrigins.includes(req.headers.origin),
   });
 
+  // The social socket: one per signed-in page, whatever screen it is on. First message: { t: 'hello', token }.
+  attachWebSocket(http, '/social', (socket) => {
+    let conn = null;
+    const hello = setTimeout(() => socket.close(1008), 10_000);
+    let tokens = 20;
+    let last = Date.now();
+    socket.onmessage = (text) => {
+      const t = Date.now();
+      tokens = Math.min(20, tokens + ((t - last) / 1000) * 5) - 1;
+      last = t;
+      if (tokens < 0) return socket.close(1008);
+      let msg;
+      try {
+        msg = JSON.parse(text);
+      } catch {
+        return socket.close(1003);
+      }
+      if (conn) {
+        conn.heard = now();
+        if (msg?.t === 'ping') conn.send({ t: 'pong' });
+        return;
+      }
+      if (msg?.t !== 'hello') return;
+      const u = typeof msg.token === 'string' ? db.userByToken(msg.token) : null;
+      if (!u) return socket.close(1008);
+      clearTimeout(hello);
+      conn = { send: (m) => socket.send(JSON.stringify(m)), close: (code) => socket.close(code) };
+      social.attach(conn, u);
+    };
+    socket.onclose = () => {
+      clearTimeout(hello);
+      if (conn) social.detach(conn);
+    };
+  }, { verifyClient: (req) => !allowedOrigins.length || allowedOrigins.includes(req.headers.origin) });
+
   return {
-    http, rooms, hub,
+    http, rooms, hub, social,
     listen: () => new Promise((resolve) => http.listen(port, () => resolve(http.address().port))),
     db,
     close: () => {
+      clearInterval(sweeper);
+      social.shutdown();
       hub.closeAll();
       db.close();
       http.closeAllConnections?.();

@@ -1,3 +1,5 @@
 node_modules/
 certs/
 data/
+boardiators/
+*.zip

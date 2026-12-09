@@ -18,8 +18,8 @@ import { VERSION } from './version.js';
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
 
 export class Hub {
-  constructor({ now = Date.now, maxRooms = 200, autoRun = true, emptyRoomMs = 30_000, rand = Math.random, log = () => {}, accounts = null } = {}) {
-    Object.assign(this, { now, maxRooms, autoRun, emptyRoomMs, rand, log, accounts });
+  constructor({ now = Date.now, maxRooms = 200, autoRun = true, emptyRoomMs = 30_000, rand = Math.random, log = () => {}, accounts = null, onPresence = null } = {}) {
+    Object.assign(this, { now, maxRooms, autoRun, emptyRoomMs, rand, log, accounts, onPresence });
     this.rooms = new Map();
   }
 
@@ -84,7 +84,7 @@ export class Hub {
         if (msg.room === 'quick') target = this.findOpenRoom(account); // none open? the next branch opens a new public one
         if (msg.room === 'new' || (msg.room === 'quick' && !target)) {
           if (this.rooms.size >= this.maxRooms) return reject('The server is full, try again in a minute');
-          target = new Room({ code: this.makeCode(), now: this.now, rand: this.rand, accounts: this.accounts });
+          target = new Room({ code: this.makeCode(), now: this.now, rand: this.rand, accounts: this.accounts, onPresence: (id) => this.onPresence?.(id) });
           if (this.autoRun) target.run();
           this.rooms.set(target.code, target);
           this.log(`room ${target.code} opened (${this.rooms.size} open)`);

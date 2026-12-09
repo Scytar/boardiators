@@ -22,8 +22,8 @@
 // rooms in one process, one at a time).
 
 import { computeDamage } from './stats.js';
-import { SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, timeFreeze, applyHit, knockDown, pin, findHits, pack, PHYS, NO_INPUT } from './sim.js';
-import { botInput } from './bot.js';
+import { UNTARGETABLE, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, timeFreeze, applyHit, knockDown, pin, findHits, pack, PHYS, NO_INPUT } from './sim.js';
+import { monsterThink, MOVES, MOVE_BY_N, WINDUP, RECOVER, movesOf } from './monster.js';
 import { entityById, isEnemyId, spawnSlot, isClash, allies } from '../game.js';
 import { DIFFICULTIES, summonsOf, GATHER_MS, REVIVE_MS } from './campaign.js';
 import { MAPS } from './maps.js';
@@ -36,6 +36,8 @@ export const QUEUE_CAP = 16;
 export const BANK_CAP = 6;
 const STARVE_TICKS = 30; // no input for half a second: the fighter just stands there (and falls)
 const HISTORY = 40;
+const AI_STALE_MS = 700; // the host's decisions older than this are ignored: the server thinks for itself again
+const MOVE_CANCEL = new Set(['hit-recovery', 'knocked-down', 'fallen', 'stuck']);
 
 let active = null; // whose map/tuning the sim globals currently hold
 let activeMap = null;
@@ -72,9 +74,10 @@ export class Authority {
     this.activate();
     this.fighters = new Map(); // id → { f, bot, difficulty, mem, queue, bank, starve, ack, rtt, lastSeq }
     for (const p of s.players) {
-      this.fighters.set(p.id, { f: spawnFighter(p.id, p.seat, spawnSlot(s, p.id)), bot: Boolean(p.bot), difficulty: p.difficulty, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0 });
+      this.fighters.set(p.id, { f: spawnFighter(p.id, p.seat, spawnSlot(s, p.id)), bot: Boolean(p.bot), difficulty: p.difficulty, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0, cd: {}, move: null, ai: null });
     }
     this.hist = [];
+    this.snapN = 0;
     this.ticks = 0;
     this.lastHitSeq = s.lastHit?.seq ?? 0;
     this.seenSwings = new Set();
@@ -111,7 +114,7 @@ export class Authority {
       this.stage = c.stage;
       this.activate();
       for (const id of [...this.fighters.keys()]) if (isEnemyId(id)) this.fighters.delete(id);
-      for (const p of s.players) this.fighters.set(p.id, { ...(this.fighters.get(p.id) ?? { bot: Boolean(p.bot), difficulty: p.difficulty, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0 }), f: spawnFighter(p.id, p.seat, spawnSlot(s, p.id)), mem: {} });
+      for (const p of s.players) this.fighters.set(p.id, { ...(this.fighters.get(p.id) ?? { bot: Boolean(p.bot), difficulty: p.difficulty, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0 }), f: spawnFighter(p.id, p.seat, spawnSlot(s, p.id)), mem: {}, cd: {}, move: null, ai: null });
       this.hist = [];
       this.seenSwings.clear();
       this.mercyUntil.clear();
@@ -128,7 +131,7 @@ export class Authority {
       const x = spots[this.spawned++ % spots.length];
       const f = spawnFighter(e.id, 0);
       Object.assign(f, { x, y: groundAt(x)?.y ?? f.y, facing: x < MAP.width / 2 ? 1 : -1, invuln: 0.5 });
-      this.fighters.set(e.id, { f, bot: true, difficulty: react, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0 });
+      this.fighters.set(e.id, { f, bot: true, difficulty: react, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0, cd: {}, move: null, ai: null });
     }
     for (const id of [...this.fighters.keys()]) if (isEnemyId(id) && !c.enemies.some((e) => e.id === id)) this.fighters.delete(id);
     // players who just got back up: next to a teammate who is still standing
@@ -181,6 +184,133 @@ export class Authority {
       else if (!everyone && c.gatherAt) act({ type: 'pveGather', at: 0 });
       else if (c.gatherAt && now >= c.gatherAt) act({ type: 'pveAdvance' });
     }
+  }
+
+
+  // ------------------------------------------------- PvE brains + monster moves ---
+
+  /** Is the host connected and sending decisions for the PvE bots? */
+  aiFresh(F, now) {
+    return Boolean(F.ai) && now - F.ai.at < AI_STALE_MS;
+  }
+
+  /**
+   * The input of a PvE bot (monster or ally bot) this tick. The HOST's browser decides (pushAi);
+   * only when it is silent (gone, or lagging for 0.7 s) the server thinks for the bot itself.
+   */
+  botDecision(id, F, now) {
+    const s = this.getState();
+    const enemy = isEnemyId(id);
+    const kind = enemy ? this.player(id)?.kind : null;
+    if (s.campaign && this.aiFresh(F, now)) {
+      const inp = F.ai.input;
+      F.ai.input = { ...inp, jump: false, dash: 0, attack: false, taunt: false }; // one-shot keys are used once
+      if (F.ai.go) { this.startMove(F, F.ai.go, now); F.ai.go = null; }
+      return inp;
+    }
+    const r = monsterThink(F.f, this.walkTargets(id, F), F.mem, kind, F.difficulty, SIM_DT, this.rand);
+    if (r.go) this.startMove(F, r.go, now);
+    return r.input;
+  }
+
+  /** The host's decisions: [[botId, packedInput, moveNumber], ...] (only the room's host, only for this match). */
+  pushAi(from, msg) {
+    const s = this.getState();
+    if (!s.campaign || from !== s.hostId || msg?.m !== this.matchId || !Array.isArray(msg.d)) return;
+    const now = this.now();
+    for (const row of msg.d.slice(0, 16)) {
+      if (!Array.isArray(row)) continue;
+      const F = this.fighters.get(row[0]);
+      if (!F?.bot || !this.player(row[0])?.alive) continue;
+      const go = isEnemyId(row[0]) ? MOVE_BY_N[row[2]]?.id ?? null : null;
+      F.ai = { input: decodeInput(row[1]), go: go ?? (F.ai?.go ?? null), at: now };
+    }
+  }
+
+  /** Starts a move's windup — if it is a move of this monster's tier, off cooldown, and somebody is around. */
+  startMove(F, moveId, now) {
+    const kind = this.player(F.f.id)?.kind;
+    const m = MOVES[moveId];
+    if (!m || F.move || (F.cd[m.id] ?? 0) > now || !movesOf(kind).includes(m)) return;
+    if (['hit-recovery', 'knocked-down', 'fallen', 'stuck'].includes(F.f.state)) return;
+    const foes = this.fightersFor(F.f.id).filter((f) => f.state !== 'fallen');
+    let best = null;
+    for (const f of foes) if (!best || Math.abs(f.x - F.f.x) < Math.abs(best.x - F.f.x)) best = f;
+    if (!best || Math.abs(best.x - F.f.x) > m.range[1] * 1.6 + 150) return;
+    const dir = Math.sign(best.x - F.f.x) || F.f.facing;
+    F.f.facing = dir;
+    F.cd[m.id] = now + (m.cool + WINDUP + m.strike + RECOVER) * 1000;
+    F.move = { m, ph: 'wind', t: 0, dir, hit: new Set(), shots: 0 };
+  }
+
+  /** Runs the monster's current move (windup → strike → recovery) and returns the input to simulate. */
+  moveTick(id, F, inp, frozen, now) {
+    const f = F.f;
+    const mv = F.move;
+    if (!mv) return inp;
+    if (MOVE_CANCEL.has(f.state)) { // hurt, knocked down or dead: the move is lost
+      F.move = null;
+      Object.assign(f, { mvi: 0, mph: 0, mtl: 0 });
+      return inp;
+    }
+    if (frozen) return inp;
+    const m = mv.m;
+    const first = mv.t === 0;
+    mv.t += SIM_DT;
+    f.mvi = m.n;
+    if (mv.ph === 'wind') {
+      f.mph = 1;
+      f.mtl = Math.min(1, mv.t / WINDUP);
+      f.facing = mv.dir;
+      if (mv.t >= WINDUP) { mv.ph = 'strike'; mv.t = 0; }
+      return { ...NO_INPUT };
+    }
+    if (mv.ph === 'strike') {
+      f.mph = 2;
+      f.mtl = Math.min(1, mv.t / m.strike);
+      let out = { ...NO_INPUT };
+      if (m.shape === 'leap') out = first ? { ...NO_INPUT, x: mv.dir, jump: true, jumpHeld: true, dash: mv.dir } : { ...NO_INPUT, x: mv.dir, jumpHeld: mv.t < 0.2 };
+      else if (m.shape === 'lane') out = { ...NO_INPUT, x: mv.dir, dash: first ? mv.dir : 0 };
+      this.moveHits(id, F, mv, first, now);
+      if (mv.t >= m.strike) { mv.ph = 'rec'; mv.t = 0; }
+      return out;
+    }
+    f.mph = 3; // recovery: standing open
+    f.mtl = 0;
+    if (mv.t >= RECOVER) { F.move = null; Object.assign(f, { mvi: 0, mph: 0, mtl: 0 }); }
+    return { ...NO_INPUT };
+  }
+
+  /** Who the strike of a move reaches this tick. */
+  moveHits(id, F, mv, first, now) {
+    const f = F.f;
+    const m = mv.m;
+    const victims = this.fightersFor(id).filter((v) => v.state !== 'fallen');
+    const hit = (v) => {
+      if (mv.hit.has(v.id) || (this.mercyUntil.get(v.id) ?? 0) > now || !this.player(v.id)?.alive) return;
+      mv.hit.add(v.id);
+      const { dmg, crit } = computeDamage(m.ratio, this.player(id)?.stats, this.player(v.id)?.stats);
+      const mercy = m.kind === 'sweep' ? 0 : PHYS.invulnerable;
+      if (mercy) this.mercyUntil.set(v.id, now + (mercy * 1000) / TIME_SCALE);
+      this.dispatch({ type: 'hit', by: id, victim: v.id, dir: Math.sign(v.x - f.x) || f.facing, dmg, crit, kind: m.kind });
+      this.onState();
+    };
+    for (const v of victims) {
+      if (UNTARGETABLE.has(v.state)) continue;
+      const dx = v.x - f.x;
+      const dy = v.y - f.y;
+      if (m.shape === 'ring') {
+        if (first && Math.abs(dx) <= m.r && dy > -m.jump && dy < 80) hit(v); // a jump over the wave clears it
+      } else if (m.shape === 'front') {
+        const n = m.hits.filter((t) => t <= mv.t).length; // the claws land at their moments
+        if (n > mv.shots) {
+          mv.shots = n;
+          mv.hit.clear();
+          if (Math.sign(dx) === mv.dir && Math.abs(dx) <= m.w && dy > -m.h && dy < 30) hit(v);
+        }
+      } else if (Math.abs(dx) <= PHYS.width + 30 && Math.abs(dy) <= m.h) hit(v); // a body slam
+    }
+    if (m.shape === 'front' && mv.shots === 0) return;
   }
 
   /** Queue input frames [[seq, packedInput], ...] from a human. Out-of-order / repeated frames are dropped. */
@@ -236,8 +366,9 @@ export class Authority {
       const p = this.player(id);
       if (!p?.alive) continue;
       if (F.bot) {
-        let inp = frozen || F.f.freeze > 0 ? null : botInput(F.f, this.walkTargets(id, F), F.mem, F.difficulty, SIM_DT, this.rand);
+        let inp = frozen || F.f.freeze > 0 ? null : this.botDecision(id, F, now);
         if (inp && s.campaign?.phase === 'clear' && !isEnemyId(id)) inp = this.toTheSign(F.f, inp, s.campaign.waypoint);
+        if (isEnemyId(id)) inp = this.moveTick(id, F, inp, frozen, now);
         this.stepOne(id, F, inp, frozen);
       } else if (F.queue.length) {
         F.starve = 0;
@@ -339,6 +470,12 @@ export class Authority {
     const fs = [];
     for (const [fid, F] of this.fighters) if (fid !== id) fs.push(pack(F.f));
     const me = this.fighters.get(id);
-    return { fs, ack: me?.ack ?? 0, me: me && !me.bot ? cloneFighter(me.f) : null };
+    const out = { fs, ack: me?.ack ?? 0, me: me && !me.bot ? cloneFighter(me.f) : null };
+    const s = this.getState();
+    if (s.campaign && id === s.hostId && ++this.snapN % 2 === 0) { // the host thinks for the PvE bots: it gets their full state
+      out.ai = [];
+      for (const [fid, F] of this.fighters) if (F.bot && this.player(fid)?.alive) out.ai.push({ ...cloneFighter(F.f), kind: isEnemyId(fid) ? this.player(fid)?.kind : null });
+    }
+    return out;
   }
 }

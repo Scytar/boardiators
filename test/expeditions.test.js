@@ -83,7 +83,9 @@ test('the database: start, wait, claim; one at a time; the reward is fixed when 
   t += 1;
   const gold0 = db.getProfile(u).gold;
   const r = db.claimExpedition(u);
-  assert.deepEqual(r, e.reward);
+  const { items: gear, ...paid } = r;
+  assert.deepEqual(paid, e.reward);
+  assert.ok(gear.length >= 1, 'a trip brings gear back too');
   assert.equal(db.materials(u).hardwood, r.qty);
   assert.equal(db.getProfile(u).gold, gold0 + r.gold);
   assert.equal(db.expedition(u), null);

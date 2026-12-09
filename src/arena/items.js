@@ -15,6 +15,10 @@ import { EQUIPMENT_SLOTS } from './progression.js';
 export const ITEM_STATS = Object.freeze(['attack', 'defense', 'health', 'healthRegen', 'mpRegen', 'critChance']);
 
 export const STAT_LABEL = Object.freeze({ attack: 'Attack', defense: 'Defense', health: 'Health', healthRegen: 'Health regen', mpRegen: 'MP regen', critChance: 'Crit chance' });
+/** The six stats, same order everywhere: attack, defense, health, health regen, MP regen, crit. */
+export const STAT_ICON = Object.freeze({ attack: '⚔️', defense: '🛡️', health: '❤️', healthRegen: '💞', mpRegen: '💧', critChance: '💥' });
+/** Units on item cards, where only the icon names the stat (health is the bare number; the rest read /s or %). */
+export const STAT_SHORT = Object.freeze({ healthRegen: '/s', mpRegen: '/s', critChance: '%' });
 export const STAT_UNIT = Object.freeze({ health: ' HP', healthRegen: ' HP/s', mpRegen: ' MP/s', critChance: '%' });
 
 /** id → { name, mult (× the base stats), enchants (how many enchantments it can carry), weight (drop chance), color } */
@@ -31,6 +35,10 @@ export const PRICE_MULT = Object.freeze({ common: 1, uncommon: 2, rare: 4, epic:
 export const MAX_UPGRADE = 5;
 export const UPGRADE_BONUS = 0.1; // each upgrade level adds 10% of the item's own (rarity-scaled) base stats
 export const MAX_ENCHANT_LEVEL = 3;
+// Refinement (a page of its own, outside the rooms): sacrifice other items to raise an item's REFINE level.
+export const MAX_REFINE = 10;
+export const REFINE_BONUS = 0.06; // each refine level adds 6% of the item's base stats (on top of upgrades)
+const FODDER_RARITY = { common: 1, uncommon: 2, rare: 4, epic: 8, legendary: 16 };
 
 /** id → { name, stat, per (the stat per enchantment level, for a level-1 item: it grows with the item's required level like its base stats) } */
 export const ENCHANTS = Object.freeze({
@@ -47,7 +55,7 @@ export const ENCHANT_IDS = Object.keys(ENCHANTS);
 //
 // Every item has a REQUIRED LEVEL, one of TIER_LEVELS (1, then every 5 levels up to 40). The
 // higher the required level, the bigger its attributes: all numbers are the level-1 value ×
-// levelScale(level) = 1 + (level − 1) / 4 (so ×1 at level 1, ×2 at 5, ×3.25 at 10 … ×10.75 at 40).
+// levelScale(level) = 1 + (level − 1) / 3.8 (so ×1 at level 1, ×2.05 at 5 … ×11.26 at 40; a level-40 character in Common gear has ~10× the Power of a level-1 one).
 //
 // What an item gives depends on the slot it is made for:
 //
@@ -58,7 +66,7 @@ export const ENCHANT_IDS = Object.keys(ENCHANTS);
 
 export const TIER_LEVELS = Object.freeze([1, 5, 10, 15, 20, 25, 30, 35, 40]);
 const TIER_NAMES = { 1: 'Rough', 5: 'Leather', 10: 'Bronze', 15: 'Iron', 20: 'Steel', 25: 'Silver', 30: 'Mithril', 35: 'Obsidian', 40: 'Dragonbone' };
-export const levelScale = (level) => 1 + (Math.max(1, level) - 1) / 4;
+export const levelScale = (level) => 1 + (Math.max(1, level) - 1) / 3.8;
 
 /** Per slot: the noun, icon, the stats it gives (level-1 values) and the plain price at level 1 (gold). */
 const KINDS = {
@@ -125,7 +133,7 @@ export function itemStats(item) {
   const rar = RARITIES[item?.rarity];
   if (!def || !rar) return {};
   const out = {};
-  const up = 1 + UPGRADE_BONUS * Math.min(MAX_UPGRADE, Math.max(0, Math.floor(Number(item.up)) || 0));
+  const up = 1 + UPGRADE_BONUS * Math.min(MAX_UPGRADE, Math.max(0, Math.floor(Number(item.up)) || 0)) + REFINE_BONUS * Math.min(MAX_REFINE, Math.max(0, Math.floor(Number(item.ref)) || 0));
   for (const [stat, v] of Object.entries(def.base)) out[stat] = round(v * rar.mult * up);
   for (const [id, lv] of sanitizeEnchants(item.enchants, item.rarity)) {
     const e = ENCHANTS[id];
@@ -229,4 +237,28 @@ export function rollItem(rand = Math.random, { def, rarity, bonusLuck = 0, level
   return { def: d, rarity: r, enchants };
 }
 
+/** The painted icon (assets/ui/<name>.png) of an item definition, or of an equipment slot when empty. */
+const ICON_OF_KIND = { head: 'helm', body: 'cuirass', arms: 'gauntlets', hands: 'gladius', legs: 'greaves', feet: 'boots', accessory1: 'amulet', accessory2: 'ring' };
+export const slotIconName = (slot) => ICON_OF_KIND[slot] ?? null;
+export function itemIconName(defId) {
+  const d = ITEMS[defId];
+  if (!d) return null;
+  return d.slot === 'accessory' ? (d.icon === '💍' ? 'ring' : 'amulet') : ICON_OF_KIND[d.slot] ?? null;
+}
+
 export const SLOT_IDS_FOR_ITEMS = EQUIPMENT_SLOTS.map((s) => s[0]);
+
+// ------------------------------------------------------------ refinement ---
+
+/** Which of the nine tiers an item is (1 for level 1 … 9 for level 40). */
+const tierNo = (item) => Math.max(1, TIER_LEVELS.indexOf(requiredLevel(item)) + 1);
+
+/** What sacrificing this item is worth in refine points: rarity × tier (what it was refined to is lost). */
+export const fodderValue = (item) => (ITEMS[item?.def] && FODDER_RARITY[item.rarity] ? FODDER_RARITY[item.rarity] * tierNo(item) : 0);
+
+/** Points needed for the NEXT refine level of this item (null at the maximum): dearer with every level, and with the item's tier. */
+export function refineCost(item) {
+  const ref = Math.max(0, Math.floor(Number(item?.ref)) || 0);
+  if (!ITEMS[item?.def] || ref >= MAX_REFINE) return null;
+  return (4 + 4 * ref) * tierNo(item);
+}

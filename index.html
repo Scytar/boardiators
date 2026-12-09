@@ -5,54 +5,61 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#16151b" />
     <title>Boardiators</title>
-    <link rel="stylesheet" href="styles.css?v=0.45.0" />
+    <link rel="stylesheet" href="styles.css?v=0.57.1" />
     <!-- Cache busting: every file is loaded as "file?v=VERSION", so after an update the
          browser can never mix new and old files. Keep VERSION in sync with src/version.js
          (npm test checks it, and that every file in src/ is listed). -->
     <script type="importmap">
       {
         "imports": {
-          "./src/app.js": "./src/app.js?v=0.45.0",
-          "./src/fsm.js": "./src/fsm.js?v=0.45.0",
-          "./src/game.js": "./src/game.js?v=0.45.0",
-          "./src/music.js": "./src/music.js?v=0.45.0",
-          "./src/hub.js": "./src/hub.js?v=0.45.0",
-          "./src/room.js": "./src/room.js?v=0.45.0",
-          "./src/loopback.js": "./src/loopback.js?v=0.45.0",
-          "./src/server-config.js": "./src/server-config.js?v=0.45.0",
-          "./src/session.js": "./src/session.js?v=0.45.0",
-          "./src/account.js": "./src/account.js?v=0.45.0",
-          "./src/netmonitor.js": "./src/netmonitor.js?v=0.45.0",
-          "./src/expedition-ui.js": "./src/expedition-ui.js?v=0.45.0",
-          "./src/sfx.js": "./src/sfx.js?v=0.45.0",
-          "./src/version.js": "./src/version.js?v=0.45.0",
-          "./src/arena/bot.js": "./src/arena/bot.js?v=0.45.0",
-          "./src/arena/input.js": "./src/arena/input.js?v=0.45.0",
-          "./src/arena/netmatch.js": "./src/arena/netmatch.js?v=0.45.0",
-          "./src/arena/authority.js": "./src/arena/authority.js?v=0.45.0",
-          "./src/arena/inputcodec.js": "./src/arena/inputcodec.js?v=0.45.0",
-          "./src/arena/render.js": "./src/arena/render.js?v=0.45.0",
-          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.45.0",
-          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.45.0",
-          "./src/arena/ruins.js": "./src/arena/ruins.js?v=0.45.0",
-          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.45.0",
-          "./src/arena/maps.js": "./src/arena/maps.js?v=0.45.0",
-          "./src/arena/progression.js": "./src/arena/progression.js?v=0.45.0",
-          "./src/sheet.js": "./src/sheet.js?v=0.45.0",
-          "./src/arena/items.js": "./src/arena/items.js?v=0.45.0",
-          "./src/arena/power.js": "./src/arena/power.js?v=0.45.0",
-          "./src/arena/campaign.js": "./src/arena/campaign.js?v=0.45.0",
-          "./src/arena/grove.js": "./src/arena/grove.js?v=0.45.0",
-          "./src/arena/timber.js": "./src/arena/timber.js?v=0.45.0",
-          "./src/arena/themes.js": "./src/arena/themes.js?v=0.45.0",
-          "./src/arena/themed.js": "./src/arena/themed.js?v=0.45.0",
-          "./src/arena/backdrops.js": "./src/arena/backdrops.js?v=0.45.0",
-          "./src/arena/creatures.js": "./src/arena/creatures.js?v=0.45.0",
-          "./src/arena/creature-sheets.js": "./src/arena/creature-sheets.js?v=0.45.0",
-          "./src/arena/expeditions.js": "./src/arena/expeditions.js?v=0.45.0",
-          "./src/arena/stats.js": "./src/arena/stats.js?v=0.45.0",
-          "./src/arena/tuning.js": "./src/arena/tuning.js?v=0.45.0",
-          "./src/arena/sim.js": "./src/arena/sim.js?v=0.45.0"
+          "./src/app.js": "./src/app.js?v=0.57.1",
+          "./src/fsm.js": "./src/fsm.js?v=0.57.1",
+          "./src/game.js": "./src/game.js?v=0.57.1",
+          "./src/music.js": "./src/music.js?v=0.57.1",
+          "./src/hub.js": "./src/hub.js?v=0.57.1",
+          "./src/room.js": "./src/room.js?v=0.57.1",
+          "./src/loopback.js": "./src/loopback.js?v=0.57.1",
+          "./src/server-config.js": "./src/server-config.js?v=0.57.1",
+          "./src/session.js": "./src/session.js?v=0.57.1",
+          "./src/account.js": "./src/account.js?v=0.57.1",
+          "./src/fpsmeter.js": "./src/fpsmeter.js?v=0.57.1",
+          "./src/tooltip.js": "./src/tooltip.js?v=0.57.1",
+          "./src/social.js": "./src/social.js?v=0.57.1",
+          "./src/social-ui.js": "./src/social-ui.js?v=0.57.1",
+          "./src/social-format.js": "./src/social-format.js?v=0.57.1",
+          "./src/netmonitor.js": "./src/netmonitor.js?v=0.57.1",
+          "./src/expedition-ui.js": "./src/expedition-ui.js?v=0.57.1",
+          "./src/sfx.js": "./src/sfx.js?v=0.57.1",
+          "./src/version.js": "./src/version.js?v=0.57.1",
+          "./src/arena/bot.js": "./src/arena/bot.js?v=0.57.1",
+          "./src/arena/monster.js": "./src/arena/monster.js?v=0.57.1",
+          "./src/arena/input.js": "./src/arena/input.js?v=0.57.1",
+          "./src/arena/netmatch.js": "./src/arena/netmatch.js?v=0.57.1",
+          "./src/arena/authority.js": "./src/arena/authority.js?v=0.57.1",
+          "./src/arena/inputcodec.js": "./src/arena/inputcodec.js?v=0.57.1",
+          "./src/arena/render.js": "./src/arena/render.js?v=0.57.1",
+          "./src/arena/sprites.js": "./src/arena/sprites.js?v=0.57.1",
+          "./src/arena/colosseum.js": "./src/arena/colosseum.js?v=0.57.1",
+          "./src/arena/ruins.js": "./src/arena/ruins.js?v=0.57.1",
+          "./src/arena/mountains.js": "./src/arena/mountains.js?v=0.57.1",
+          "./src/arena/maps.js": "./src/arena/maps.js?v=0.57.1",
+          "./src/arena/progression.js": "./src/arena/progression.js?v=0.57.1",
+          "./src/refine-ui.js": "./src/refine-ui.js?v=0.57.1",
+          "./src/sheet.js": "./src/sheet.js?v=0.57.1",
+          "./src/arena/items.js": "./src/arena/items.js?v=0.57.1",
+          "./src/arena/power.js": "./src/arena/power.js?v=0.57.1",
+          "./src/arena/campaign.js": "./src/arena/campaign.js?v=0.57.1",
+          "./src/arena/grove.js": "./src/arena/grove.js?v=0.57.1",
+          "./src/arena/timber.js": "./src/arena/timber.js?v=0.57.1",
+          "./src/arena/themes.js": "./src/arena/themes.js?v=0.57.1",
+          "./src/arena/themed.js": "./src/arena/themed.js?v=0.57.1",
+          "./src/arena/backdrops.js": "./src/arena/backdrops.js?v=0.57.1",
+          "./src/arena/creatures.js": "./src/arena/creatures.js?v=0.57.1",
+          "./src/arena/creature-sheets.js": "./src/arena/creature-sheets.js?v=0.57.1",
+          "./src/arena/expeditions.js": "./src/arena/expeditions.js?v=0.57.1",
+          "./src/arena/stats.js": "./src/arena/stats.js?v=0.57.1",
+          "./src/arena/tuning.js": "./src/arena/tuning.js?v=0.57.1",
+          "./src/arena/sim.js": "./src/arena/sim.js?v=0.57.1"
         }
       }
     </script>
@@ -104,6 +111,7 @@
           </div>
           <button class="ghost sheet-open" type="button">📜 Character</button>
           <button id="expedition-open" class="ghost" type="button" hidden>🧭 Expeditions</button>
+          <button id="refine-open" class="ghost" type="button" hidden>⚒ Refine items</button>
         </div>
 
         <label class="check">
@@ -121,71 +129,102 @@
         <button id="cancel-connect" class="ghost">Cancel</button>
       </section>
 
-      <!-- LOBBY -->
+      <!-- LOBBY (16:9 stage; every device plays at this ratio) -->
       <section class="screen" data-screen="lobby">
-        <h2>Room <span id="lobby-code" class="code"></span></h2>
-        <button id="copy-link" class="ghost small">Copy invite link</button>
+        <div class="stage"><div class="stage-in">
+          <header class="rm-bar">
+            <div class="rm-left" aria-hidden="true"></div>
+            <div class="rm-title">
+              <h2>Room <span id="lobby-code" class="code"></span></h2>
+              <button id="copy-link" class="link-btn" type="button">🔗 Copy invite link</button>
+            </div>
+            <div class="rm-actions">
+              <button id="leave-lobby" class="ghost">Leave <kbd>Esc</kbd></button>
+              <button class="ghost sheet-open" type="button">📜 Character</button>
+              <button id="ready" class="primary">I'm ready</button>
+              <button id="start" class="primary">Start game</button>
+            </div>
+          </header>
 
-        <div class="settings" id="settings">
-          <label class="setting">
-            <span class="setting-label">Mode</span>
-            <select id="mode-select">
-              <option value="arena">⚔ Arena (survival of the fittest)</option>
-              <option value="clash">🛡 Team Clash (2v2 or 3v3)</option>
-              <option value="campaign">🌳 Campaign (co-op against creatures)</option>
-            </select>
-          </label>
-          <label class="setting" id="arena-setting">
-            <span class="setting-label">Arena</span>
-            <select id="map-select"></select>
-          </label>
-          <label class="setting clash-setting" hidden>
-            <span class="setting-label">Team size</span>
-            <select id="teamsize-select">
-              <option value="2">2 vs 2</option>
-              <option value="3">3 vs 3</option>
-            </select>
-          </label>
-          <label class="setting campaign-setting" hidden>
-            <span class="setting-label">Mission</span>
-            <select id="mission-select"></select>
-          </label>
-          <label class="setting campaign-setting" hidden>
-            <span class="setting-label">Difficulty</span>
-            <select id="difficulty-select"></select>
-          </label>
-          <p id="campaign-note" class="hint small-text" hidden></p>
-          <label class="setting">
-            <span class="setting-label">Health <b id="hp-val"></b></span>
-            <input type="range" id="hp-input" step="1" />
-          </label>
-          <label class="setting setting-switch">
-            <span class="setting-label">🔒 Private room <small>(hidden from Quick join)</small></span>
-            <input type="checkbox" id="private-input" role="switch" />
-          </label>
-          <p id="settings-note" class="hint small-text"></p>
-          <p id="debug-notice" class="debug-notice" hidden></p>
-        </div>
+          <div class="mode-cards" role="radiogroup" aria-label="Game mode">
+            <button type="button" class="mode-card" data-mode="campaign" role="radio"><span class="mc-art">🌳</span><span class="mc-body"><b>Campaign</b><small>Co-op against creatures in an epic journey.</small><i>1–4 players</i></span></button>
+            <button type="button" class="mode-card" data-mode="arena" role="radio"><span class="mc-art">⚔</span><span class="mc-body"><b>Arena</b><small>Fight for glory in the arena!</small><i>2–4 players</i></span></button>
+            <button type="button" class="mode-card" data-mode="clash" role="radio"><span class="mc-art">🛡</span><span class="mc-body"><b>Team Clash</b><small>Team up and fight together!</small><i>2v2 or 3v3</i></span></button>
+          </div>
 
-        <div class="color-pick">
-          <span class="setting-label">Your colour</span>
-          <div id="colors" class="colors" role="group" aria-label="Pick your colour"></div>
-        </div>
+          <div class="rm-panels">
+            <section class="rm-panel settings" id="settings">
+              <h3>Game settings</h3>
+              <label class="setting">
+                <span class="setting-label">Mode</span>
+                <select id="mode-select">
+                  <option value="arena">⚔ Arena</option>
+                  <option value="clash">🛡 Team Clash</option>
+                  <option value="campaign">🌳 Campaign</option>
+                </select>
+              </label>
+              <div class="setting" id="arena-setting">
+                <span class="setting-label">Arena</span>
+                <select id="map-select" hidden></select>
+                <button id="map-open" class="map-open" type="button"><span id="map-open-name"></span><small id="map-open-act">Change ›</small></button>
+              </div>
+              <label class="setting clash-setting" hidden>
+                <span class="setting-label">Team size</span>
+                <select id="teamsize-select">
+                  <option value="2">2 vs 2</option>
+                  <option value="3">3 vs 3</option>
+                </select>
+              </label>
+              <label class="setting campaign-setting" hidden>
+                <span class="setting-label">Mission</span>
+                <select id="mission-select"></select>
+              </label>
+              <label class="setting campaign-setting" hidden>
+                <span class="setting-label">Difficulty</span>
+                <select id="difficulty-select"></select>
+              </label>
+              <p id="campaign-note" class="hint small-text" hidden></p>
+              <label class="setting" hidden><!-- health selector removed from the UI; default health applies -->
+                <span class="setting-label">Health <b id="hp-val"></b></span>
+                <input type="range" id="hp-input" step="1" />
+              </label>
+              <label class="setting setting-switch">
+                <span class="setting-label">🔒 Private room</span>
+                <input type="checkbox" id="private-input" role="switch" />
+              </label>
+              <p id="settings-note" class="hint small-text"></p>
+              <p id="debug-notice" class="debug-notice" hidden></p>
+            </section>
 
-        <ul id="lobby-players" class="player-list"></ul>
-        <div id="lobby-teams" class="lobby-teams" hidden>
-          <section class="team" data-team="a"><h3>🔴 Team Red <small></small></h3><ul class="player-list"></ul><button type="button" class="join-team" data-join-team="a">Join Team Red</button></section>
-          <section class="team" data-team="b"><h3>🔵 Team Blue <small></small></h3><ul class="player-list"></ul><button type="button" class="join-team" data-join-team="b">Join Team Blue</button></section>
-        </div>
-        <button id="add-bot" class="ghost small add-bot" type="button" hidden>🤖 Add bot</button>
-        <div id="chat-slot-lobby" class="chat-slot-lobby"></div>
-        <p id="lobby-hint" class="hint"></p>
-        <div class="row">
-          <button id="leave-lobby" class="ghost">Leave</button>
-          <button class="ghost sheet-open" type="button">📜 Character</button>
-          <button id="ready" class="primary">I'm ready</button>
-          <button id="start" class="primary">Start game</button>
-        </div>
+            <section class="rm-panel rm-players">
+              <h3>Players <div id="colors" class="colors" role="group" aria-label="Pick your colour"></div></h3>
+              <ul id="lobby-players" class="player-list"></ul>
+              <div id="lobby-teams" class="lobby-teams" hidden>
+                <section class="team" data-team="a"><h4>🟢 Team Green <small></small></h4><ul class="player-list"></ul><button type="button" class="join-team" data-join-team="a">Join Team Green</button></section>
+                <section class="team" data-team="b"><h4>🟡 Team Yellow <small></small></h4><ul class="player-list"></ul><button type="button" class="join-team" data-join-team="b">Join Team Yellow</button></section>
+              </div>
+              <button id="add-bot" class="ghost small add-bot" type="button" hidden>🤖 Add bot</button>
+            </section>
+
+            <section class="rm-panel rm-chat">
+              <h3>Chat</h3>
+              <div id="chat-slot-lobby" class="chat-slot-lobby"></div>
+            </section>
+          </div>
+
+          <p id="lobby-hint" class="rm-banner hint"></p>
+
+          <!-- Arena picker: its own page on top of the room -->
+          <div id="map-page" class="map-page" hidden role="dialog" aria-label="Choose the arena">
+            <header class="rm-bar">
+              <div></div>
+              <div class="rm-title"><h2>Choose the arena</h2></div>
+              <div class="rm-actions"><button id="map-back" class="ghost" type="button">‹ Back <kbd>Esc</kbd></button></div>
+            </header>
+            <div id="map-cards" class="map-cards"></div>
+          </div>
+        </div></div>
+        <div class="rotate-hint">↻ Rotate your device — Boardiators is played in 16:9 landscape.</div>
       </section>
 
       <!-- GAME -->
@@ -193,24 +232,34 @@
         <div id="arena-wrap" class="arena-wrap">
           <canvas id="arena" class="arena" aria-label="Arena"></canvas>
           <!-- Screen effects over the arena only: grey veil while eliminated, red "hurt" edges -->
-          <div id="arena-fx" class="arena-fx" aria-hidden="true">
-            <div id="eliminated-veil" class="eliminated-veil"></div>
-            <div id="hurt-vignette" class="hurt-vignette"></div>
+          <div id="arena-fx" class="arena-fx">
+            <div id="eliminated-veil" class="eliminated-veil" aria-hidden="true"></div>
+            <div id="hurt-vignette" class="hurt-vignette" aria-hidden="true"></div>
+              <div id="hud" class="hud-top"></div>
+              <!-- Your portrait, HP and MP, fixed at the top left of the arena. MP: only you see it, 3 sections; the lighter part is what you're charging -->
+              <div id="me-panel" class="unit me-panel" hidden>
+                <div id="me-portrait" class="me-portrait" aria-hidden="true"></div>
+                <div class="me-bars">
+                  <div id="me-name" class="me-name"></div>
+                  <div class="bar-row hp">
+                    <span class="bar-label">HP</span>
+                    <div class="bar-track"><i id="hp-fill" class="hp-fill"></i><b id="hp-text" class="bar-text"></b></div>
+                  </div>
+                  <div id="mp" class="bar-row mp" hidden aria-label="MP">
+                    <span class="bar-label mp-label">MP</span>
+                    <div class="bar-track mp-track">
+                      <i id="mp-fill" class="mp-fill"></i>
+                      <i id="mp-charge" class="mp-charge"></i>
+                      <b class="mp-div" style="left: 33.333%"></b>
+                      <b class="mp-div" style="left: 66.667%"></b>
+                    </div>
+                  </div>
+                </div>
+              </div>
           </div>
-          <div id="hud" class="hud-top"></div>
           <div id="campaign-hud" class="campaign-hud" role="status" hidden></div>
           <!-- Everyone sees this while a match runs with debug-tuned gameplay values -->
           <div id="debug-banner" class="debug-banner" role="status" hidden></div>
-          <!-- Your MP (only you see it): 3 sections; the lighter part is what you're charging -->
-          <div id="mp" class="mp" hidden aria-label="MP">
-            <span class="mp-label">MP</span>
-            <div class="mp-track">
-              <i id="mp-fill" class="mp-fill"></i>
-              <i id="mp-charge" class="mp-charge"></i>
-              <b class="mp-div" style="left: 33.333%"></b>
-              <b class="mp-div" style="left: 66.667%"></b>
-            </div>
-          </div>
           <p id="spectate" class="spectate" hidden>Eliminated — watching the fight</p>
         </div>
 
@@ -251,7 +300,7 @@
             </ul>
           </details>
           <div class="row">
-            <button id="copy-link-game" class="ghost small">Copy invite</button>
+            <button id="copy-link-game" class="ghost small">Invite friends</button>
             <button id="leave-game" class="ghost small">Leave game</button>
           </div>
           <p class="hint small-text">Drag the ☰ button to any corner.</p>
@@ -295,6 +344,7 @@
     <button id="chat-btn" class="chat-btn" type="button" aria-label="Open chat (T)" title="Chat (T)">💬<b id="chat-unread" class="chat-unread" hidden></b></button>
     <div id="chat-peek" class="chat-peek" aria-hidden="true"></div>
 
+    <div id="fps-monitor" class="fps-monitor" data-level="good" role="status" aria-live="off" hidden><span class="net-dot"></span><b id="fps-text">…</b></div>
     <div id="net-monitor" class="net-monitor" data-level="wait" role="status" aria-live="off" hidden><span class="net-dot"></span><b id="net-text">…</b></div>
 
     <button id="settings-btn" class="settings-btn open-audio" type="button" aria-label="Audio settings" title="Audio settings">⚙</button>
@@ -314,13 +364,27 @@
       </form>
     </dialog>
 
-    <dialog id="sheet-dialog" class="modal sheet-modal" aria-labelledby="sheet-title">
-      <form method="dialog">
-        <h2 id="sheet-title">📜 Character sheet</h2>
-        <div id="sheet-body" class="sheet-body"></div>
-        <button class="primary" value="close">Done</button>
-      </form>
-    </dialog>
+    <!-- Character page: the sheet and the bag / shop side by side (replaces the old modal) -->
+    <section id="char-page" class="page" hidden role="dialog" aria-label="Character">
+      <header class="page-bar">
+        <h2>📜 Character</h2>
+        <button id="char-close" class="ghost" type="button">‹ Back <kbd>Esc</kbd></button>
+      </header>
+      <div class="page-cols">
+        <div id="sheet-body" class="page-col sheet-body"></div>
+        <div id="sheet-side" class="page-col sheet-body"></div>
+      </div>
+      <footer class="page-info"><span class="info-i">i</span><span>Manage your equipment and prepare for battle! Drag an item from the Bag onto its slot.</span></footer>
+    </section>
+
+    <!-- Refinement page (outside the rooms) -->
+    <section id="refine-page" class="page" hidden role="dialog" aria-label="Refine items">
+      <header class="page-bar">
+        <h2>⚒ Refine items</h2>
+        <button id="refine-close" class="ghost" type="button">‹ Back <kbd>Esc</kbd></button>
+      </header>
+      <div id="refine-body" class="page-cols"></div>
+    </section>
 
     <dialog id="expedition-dialog" class="modal sheet-modal" aria-labelledby="expedition-title">
       <form method="dialog">
@@ -343,9 +407,20 @@
       </form>
     </dialog>
 
+    <dialog id="leave-dialog" class="modal" aria-labelledby="leave-title">
+      <form method="dialog">
+        <h2 id="leave-title">Leave the room?</h2>
+        <p class="hint">You will leave this room and return to the menu.</p>
+        <div class="row">
+          <button value="stay" class="ghost">Stay <small>(Esc)</small></button>
+          <button value="leave" id="leave-confirm" class="primary">Leave</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="audio-dialog" class="modal" aria-labelledby="audio-title">
       <form method="dialog">
-        <h2 id="audio-title">Audio</h2>
+        <h2 id="audio-title">Settings</h2>
         <div class="audio-row">
           <button type="button" class="mute-btn" id="bgm-mute" aria-pressed="false" title="Mute music">🎵</button>
           <label for="bgm-vol">Music</label>
@@ -358,9 +433,55 @@
           <input type="range" id="sfx-vol" min="0" max="100" step="1" />
           <output id="sfx-val" for="sfx-vol"></output>
         </div>
+        <label class="audio-row fps-row"><input type="checkbox" id="fps-toggle" /> <span>Show FPS</span></label>
         <p class="hint">Saved in this browser for next time.</p>
         <button class="primary" value="close">Done</button>
       </form>
+    </dialog>
+
+
+    <!-- Friends: the button is on every screen; invitations pop up beside it and stay until answered -->
+    <button id="friends-btn" class="friends-btn" type="button" aria-label="Friends" title="Friends">👥<span class="fcount"></span></button>
+    <div id="invite-popups" class="invite-popups" aria-live="polite"></div>
+    <div id="friends-peek" class="friends-peek" role="status"></div>
+
+    <dialog id="friends-dialog" class="modal friends-modal" aria-labelledby="friends-title">
+      <div class="friends-head">
+        <h2 id="friends-title">Friends</h2>
+        <label class="notify-opt" title="Show a system notification for messages and invitations while this tab is in the background"><input type="checkbox" id="friends-notify" /> 🔔 Alerts</label>
+        <button type="button" id="friends-close" class="ghost small" aria-label="Close">✕</button>
+      </div>
+      <div id="friends-tabs" class="friends-tabs">
+        <button type="button" data-tab="chat">Chat<span class="tb"></span></button>
+        <button type="button" data-tab="friends">Friends<span class="tb"></span></button>
+        <button type="button" data-tab="requests">Requests<span class="tb"></span></button>
+        <button type="button" data-tab="add">Add<span class="tb"></span></button>
+      </div>
+      <select id="friends-thread" aria-label="Conversation"></select>
+      <ol id="friends-log" class="friends-log" aria-live="polite"></ol>
+      <div id="friends-body" class="friends-body" hidden></div>
+      <form id="friends-compose" class="friends-compose" autocomplete="off">
+        <input id="friends-input" maxlength="500" placeholder="/FriendName message" aria-label="Direct message" enterkeyhint="send" />
+        <button type="submit" class="small">Send</button>
+      </form>
+    </dialog>
+
+    <dialog id="profile-dialog" class="modal profile-modal" aria-label="Player profile">
+      <div id="profile-body"></div>
+      <div class="row"><button type="button" id="profile-close" class="ghost small">Close</button></div>
+    </dialog>
+
+    <dialog id="invite-dialog" class="modal" aria-labelledby="invite-title">
+      <div class="friends-head">
+        <h2 id="invite-title">Invite friends</h2>
+        <button type="button" id="invite-close" class="ghost small" aria-label="Close">✕</button>
+      </div>
+      <p class="hint">Room <span id="invite-code" class="code"></span>. Your friend gets a pop-up with a Join button.</p>
+      <ul id="invite-list" class="flist"></ul>
+      <div class="row">
+        <button type="button" id="invite-friends" class="ghost small">Friends list</button>
+        <button type="button" id="invite-copy" class="ghost small">Copy link instead</button>
+      </div>
     </dialog>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>

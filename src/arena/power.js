@@ -16,7 +16,7 @@
 // Pure maths, no DOM: used by the server (expedition checks) and the sheet.
 
 import { buildStats } from './stats.js';
-import { pointsForLevel, bonusFromPoints, STAT_POINTS } from './progression.js';
+import { growthBonus } from './progression.js';
 import { ITEMS, TIER_LEVELS, gearBonus } from './items.js';
 
 const HEARTS = 5; // the lobby's default health: Power is about the build, so it is always measured with the same
@@ -39,20 +39,21 @@ export function powerOf(stats) {
   return { power: Math.round(100 * Math.sqrt(off * sur)), offense: Math.round(off * 100) / 100, survival: Math.round(sur * 100) / 100, critFactor: Math.round(p.critFactor * 100) / 100, mpFactor: Math.round(p.mpFactor * 100) / 100 };
 }
 
-/** The Power of a character: points spent + the worn items it is high enough level for. */
+/** The Power of a character: its growth for the level (progression.js; `points` are no longer spent and are ignored) + the worn items it is high enough level for. */
 export function characterPower(points, wornItems, level) {
-  const bonus = bonusFromPoints(points);
+  const bonus = growthBonus(level);
   for (const [k, v] of Object.entries(gearBonus(wornItems.filter((i) => (ITEMS[i.def]?.level ?? 1) <= level)))) bonus[k] = (bonus[k] ?? 0) + v;
   return powerOf(buildStats(HEARTS, {}, bonus));
 }
 
-/** The Power of a "typical" character of this level (points spread evenly, a full set of Common gear of the best tier it can wear). Recommended Power for content is based on this. */
+/** The Power of a character of this level with no equipment at all (a level 40 is ~10 × a level 1). */
+export const barePower = (level) => characterPower({}, [], level).power;
+
+/** The Power of a "typical" character of this level (its growth + a full set of Common gear of the best tier it can wear). Recommended Power for content is based on this. */
 export function referencePower(level) {
   const L = Math.max(1, level);
-  const each = pointsForLevel(L) / STAT_POINTS.length;
-  const points = Object.fromEntries(STAT_POINTS.map(([k]) => [k, each]));
   const tier = [...TIER_LEVELS].filter((t) => t <= L).pop();
   const worn = ['head', 'body', 'arms', 'hands', 'legs', 'feet'].map((s) => ({ def: `${s}_${tier}`, rarity: 'common', up: 0, enchants: [] }));
   worn.push({ def: `acc_attack_${tier}`, rarity: 'common' }, { def: `acc_health_${tier}`, rarity: 'common' });
-  return characterPower(points, worn, L).power;
+  return characterPower({}, worn, L).power;
 }

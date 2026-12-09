@@ -44,7 +44,7 @@ test('Team Clash: 6 can join a 3v3; shrinking the teams or leaving the mode with
 
 test('Team Clash: players switch teams by themselves while the other team has room', () => {
   const L = lobby(4, { teamSize: 2 }); // red: p1 p3, blue: p2 p4 (both full)
-  assert.equal(L.act({ type: 'setTeam', team: 'b' }), 'Team Blue is full');
+  assert.equal(L.act({ type: 'setTeam', team: 'b' }), 'Team Yellow is full');
   assert.equal(L.act({ type: 'setTeam', team: 'a' }), null, 'already there: nothing to do');
   L.act({ type: 'leave' }, 'p4');
   assert.equal(L.act({ type: 'setTeam', team: 'b' }), null);

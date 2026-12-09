@@ -9,18 +9,23 @@
 import { StateMachine } from './fsm.js';
 import { connect, wsTransport } from './session.js';
 import { loopbackTransport } from './loopback.js';
-import { createAccount } from './account.js';
+import { createAccount, apiBase } from './account.js';
+import { createSocial } from './social.js';
+import { createSocialUi } from './social-ui.js';
+import { serverUrl } from './server-config.js';
 import { describeConnection } from './netmonitor.js';
+import { createFpsMeter } from './fpsmeter.js';
 import { sfx, unlockAudio, audioUnlocked, onAudioUnlock, setSfxVolume, setSfxMuted, sfxVolume, isSfxMuted } from './sfx.js';
 import { VERSION } from './version.js';
 import { startMusic, setMusicVolume, setMusicMuted, musicVolume, isMusicMuted, musicHardDream, musicToDream, musicToMain, musicDebug } from './music.js';
 import { heartsOf, buildStats, STAT_DEFS, BOT_HP } from './arena/stats.js';
 import { XP, loadProfile, saveProfile, addXp, movePoint, levelOf, pointsForLevel, pointsSpent, sanitizePoints } from './arena/progression.js';
 import { renderSheet } from './sheet.js';
+import { renderRefine } from './refine-ui.js';
 import { EXPEDITIONS } from './arena/expeditions.js';
 import { itemName, MATERIALS } from './arena/items.js';
 import { renderExpeditions, tickTimers } from './expedition-ui.js';
-import { RULES, COLORS, Phase, TEAMS, capacityFor, isClash, teamCount, won, playerById, entityById, notReady, colorOwners, countdownLeft, mapName, minPlayersFor } from './game.js';
+import { RULES, COLORS, Phase, TEAMS, allies, capacityFor, isClash, teamCount, won, playerById, entityById, notReady, colorOwners, countdownLeft, mapName, minPlayersFor } from './game.js';
 import { MISSIONS, MISSION_IDS, DIFFICULTIES, DIFFICULTY_IDS, GATHER_MS, stageOf, stageCount, isBossStage, lockedReason, missionLocked, difficultyLocked, missionReward } from './arena/campaign.js';
 import { MAPS, MAP_IDS } from './arena/maps.js';
 import { startNetMatch } from './arena/netmatch.js';
@@ -175,7 +180,7 @@ function wireSession(session) {
     const gainedLevels = levelOf(p.xp).level - before;
     if (gainedLevels > 0) {
       sfx.charged(3);
-      toast(`Level up! Level ${levelOf(p.xp).level}: ${gainedLevels * 3} new attribute points (📜 Character)`);
+      toast(`Level up! Level ${levelOf(p.xp).level}: your gladiator grew stronger`);
     }
   };
   session.onError = (msg) => toast(msg);
@@ -269,6 +274,9 @@ function setChatOpen(open) {
   }
 }
 
+/** The room chat without what players you blocked wrote. */
+const chatOf = (s) => (s.chat ?? []).filter((m) => !social.isBlocked(s.players.find((p) => p.id === m.by)?.uid));
+
 /** Called for every new state: sounds, unread badge, peek bubble. */
 function onChatState(s) {
   const c = ctx.chat;
@@ -278,7 +286,7 @@ function onChatState(s) {
     Object.assign(c, { session: ctx.session, seen: last, heard: last });
   }
   const myId = ctx.session?.myId;
-  const fresh = (s.chat ?? []).filter((m) => m.seq > c.heard && m.by !== myId);
+  const fresh = chatOf(s).filter((m) => m.seq > c.heard && m.by !== myId);
   c.heard = Math.max(c.heard, last);
   if (fresh.length) {
     sfx.chat();
@@ -299,6 +307,8 @@ function chatLine(m, myId) {
   const who = document.createElement('b');
   who.textContent = m.name;
   who.style.color = m.color;
+  const uid = ctx.session?.state.players.find((p) => p.id === m.by)?.uid;
+  if (uid && account.user && uid !== account.user.id) { who.classList.add('plink'); who.onclick = () => socialUi.showProfile(uid); }
   const text = document.createElement('span');
   text.textContent = ` ${m.text}`; // textContent: never interpreted as HTML
   li.append(who, text);
@@ -306,7 +316,7 @@ function chatLine(m, myId) {
 }
 
 function renderChat(s) {
-  const msgs = s.chat ?? [];
+  const msgs = chatOf(s);
   const myId = ctx.session?.myId;
   const key = `${msgs[0]?.seq ?? 0}-${msgs[msgs.length - 1]?.seq ?? 0}`;
   if (key !== renderedChatKey) {
@@ -333,8 +343,10 @@ $('#chat-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = chatInput.value.trim();
   chatInput.value = '';
-  if (text) dispatch({ type: 'chat', text });
+  if (text.startsWith('/')) socialUi.sendLine(text, null); // /FriendName message: a direct message, not for the room
+  else if (text) dispatch({ type: 'chat', text });
   else if (chatWhere === 'game') setChatOpen(false); // Enter on an empty message closes the chat
+  else chatInput.blur(); // in the room: unfocus so the hotkeys work again
 });
 chatBtn.addEventListener('click', () => setChatOpen(!ctx.chat.open));
 $('#chat-close').addEventListener('click', () => setChatOpen(false));
@@ -362,6 +374,13 @@ chatReady = true;
 // Modal with volume + mute for music (BGM) and sound effects (SFX).
 
 const audioDialog = $('#audio-dialog');
+const fps = createFpsMeter({ el: $('#fps-monitor'), text: $('#fps-text') });
+$('#fps-toggle').checked = safeStorage('get', 'bd-fps') === '1';
+fps.set($('#fps-toggle').checked);
+$('#fps-toggle').addEventListener('change', (e) => {
+  fps.set(e.target.checked);
+  safeStorage('set', 'bd-fps', e.target.checked ? '1' : '0');
+});
 const audioUi = {
   bgm: { vol: $('#bgm-vol'), val: $('#bgm-val'), mute: $('#bgm-mute'), on: '🎵', off: '🔇',
     get: musicVolume, set: setMusicVolume, muted: isMusicMuted, setMuted: setMusicMuted },
@@ -398,6 +417,16 @@ document.querySelectorAll('.open-audio').forEach((btn) =>
     audioDialog.showModal();
   }),
 );
+// O: open / close Settings from any screen (not while typing or with another dialog open)
+addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 'o' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const el = document.activeElement;
+  if (el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return;
+  if (audioDialog.open) { audioDialog.close(); return; }
+  if (document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  document.querySelector('.open-audio')?.click();
+});
 audioDialog.addEventListener('click', (e) => {
   if (e.target === audioDialog) audioDialog.close(); // click on the backdrop
 });
@@ -496,30 +525,100 @@ $('#ready').onclick = () => {
   const me = playerById(ctx.session.state, ctx.session.myId);
   dispatch({ type: 'ready', ready: !me?.ready });
 };
-$('#leave-lobby').onclick = leave;
+const leaveDialog = $('#leave-dialog');
+$('#leave-lobby').onclick = () => leaveDialog.showModal();
+leaveDialog.addEventListener('close', () => { if (leaveDialog.returnValue === 'leave') leave(); leaveDialog.returnValue = ''; });
+// Room hotkeys: Esc = leave (asks first; Esc again on the prompt stays), P = ready / start, C = character
+addEventListener('keydown', (e) => {
+  if (!$('[data-screen=lobby]').classList.contains('active') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (sheetDialog.open) { if (e.key === 'Escape' || (e.key.toLowerCase() === 'c' && !(document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)))) { e.preventDefault(); sheetDialog.close(); } return; } // the character page: Esc / C go back
+  if (!mapPage.hidden) { if (e.key === 'Escape') { e.preventDefault(); mapPage.hidden = true; } return; } // the arena page: Esc goes back
+  if (leaveDialog.open) { if (e.key === 'Escape') { e.preventDefault(); leaveDialog.close(); } return; } // Esc again: stay
+  if (document.querySelector('dialog[open]')) return; // dialogs handle their own keys (Esc closes them)
+  const el = document.activeElement;
+  const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT');
+  const k = e.key.toLowerCase();
+  if (e.key === 'Escape') { e.preventDefault(); leaveDialog.showModal(); return; }
+  if (typing) return;
+  if (k === 'p') {
+    const b = $('#start').hidden ? $('#ready') : $('#start');
+    if (!b.disabled) b.click();
+  } else if (k === 'c') document.querySelector('.screen[data-screen=lobby] .sheet-open')?.click();
+});
 $('#leave-game').onclick = leave;
 $('#over-leave').onclick = leave;
 $('#error-back').onclick = () => app.send('BACK');
 
-async function copyInvite() {
+function inviteLink() {
   const url = new URL(location.href);
   url.search = '';
   url.searchParams.set('room', ctx.session.roomCode);
   if ($('#local-mode').checked) url.searchParams.set('local', '');
-  try {
-    await navigator.clipboard.writeText(url.toString());
-    toast('Invite link copied');
-  } catch {
-    toast(url.toString());
-  }
+  return url.toString();
 }
-$('#copy-link').onclick = copyInvite;
-$('#copy-link-game').onclick = copyInvite;
+$('#copy-link').onclick = () => socialUi.openInvite();
+$('#copy-link-game').onclick = () => socialUi.openInvite();
 
 // Settings (host only). The slider updates its label live and sends on release.
 const mapSelect = $('#map-select');
 for (const id of MAP_IDS) mapSelect.append(new Option(MAPS[id].name, id));
 mapSelect.addEventListener('change', () => dispatch({ type: 'settings', patch: { map: mapSelect.value } }));
+
+// ---- Arena picker page: one card per arena, with a preview drawn from the map itself ----
+const mapPage = $('#map-page');
+const NS = 'http://www.w3.org/2000/svg';
+function mapPreview(m) {
+  const svg = document.createElementNS(NS, 'svg');
+  const W = m.width, H = m.height;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+  const add = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); svg.append(e); };
+  for (const line of m.ground) {
+    const pts = line.map(([x, y]) => `${x},${y}`).join(' ');
+    const [fx] = line[0], [lx] = line[line.length - 1];
+    add('polygon', { points: `${pts} ${lx},${H} ${fx},${H}`, fill: '#2a2430', stroke: '#8a7a4a', 'stroke-width': 8, 'stroke-linejoin': 'round' });
+  }
+  for (const [[x1, y1], [x2, y2]] of m.platforms) add('line', { x1, y1, x2, y2, stroke: '#f2b632', 'stroke-width': 12, 'stroke-linecap': 'round' });
+  return svg;
+}
+function buildMapCards() {
+  $('#map-cards').replaceChildren(...MAP_IDS.map((id) => {
+    const m = MAPS[id];
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'map-card';
+    card.dataset.map = id;
+    const art = document.createElement('span');
+    art.className = 'map-art';
+    art.style.backgroundImage = `url('assets/backgrounds/${id}.png'), linear-gradient(#3b2f4a, #c0794a)`;
+    art.append(mapPreview(m));
+    const name = document.createElement('b');
+    name.textContent = m.name;
+    const info = document.createElement('small');
+    info.textContent = `${m.width > 1500 ? 'Wide arena' : 'Single screen'} · ${m.platforms.length} platforms`;
+    card.append(art, name, info);
+    card.addEventListener('click', () => {
+      if (mapSelect.disabled) return;
+      mapSelect.value = id;
+      mapSelect.dispatchEvent(new Event('change'));
+      mapPage.hidden = true;
+    });
+    return card;
+  }));
+}
+buildMapCards();
+$('#map-open').addEventListener('click', () => { mapPage.hidden = false; });
+$('#map-back').addEventListener('click', () => { mapPage.hidden = true; });
+function syncMapUi(s, host) {
+  const name = MAPS[s.settings.map]?.name ?? s.settings.map;
+  $('#map-open-name').textContent = name;
+  $('#map-open-act').textContent = host ? 'Change ›' : 'View ›';
+  for (const c of document.querySelectorAll('.map-card')) {
+    c.classList.toggle('selected', c.dataset.map === s.settings.map);
+    c.disabled = !host;
+  }
+  if (document.querySelector('[data-screen=lobby]:not(.active)')) mapPage.hidden = true;
+}
 
 // ---- campaign settings (lobby) ----
 const modeSelect = $('#mode-select');
@@ -596,7 +695,7 @@ $('#lobby-players').addEventListener('click', (e) => {
 // you're not typing (chat, dialogs).
 const input = createInput({
   enabled: () => {
-    if (app.state !== 'game' || audioDialog.open || ctx.chat.open) return false;
+    if (app.state !== 'game' || audioDialog.open || ctx.chat.open || document.querySelector('dialog[open]')) return false;
     const el = document.activeElement;
     return !(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA'));
   },
@@ -651,6 +750,16 @@ function stopLoop() {
   $('#countdown').hidden = true;
 }
 
+/** How a fighter relates to you, for its outline: 'me' (white), 'ally' (blue) or 'enemy' (red). Campaign: the party are allies, monsters enemies. Team Clash: by team. Arena: everyone else is an enemy. */
+function relationTo(s, myId, id) {
+  if (id === myId) return 'me';
+  if (!playerById(s, myId)) return null; // a spectator without a fighter
+  const isEnemyEntity = typeof id === 'string' && id[0] === 'e';
+  if (s.campaign) return isEnemyEntity ? 'enemy' : 'ally';
+  if (isClash(s)) return allies(s, myId, id) ? 'ally' : 'enemy';
+  return 'enemy';
+}
+
 function tickArena(draw) {
   const s = S();
   const m = ctx.match;
@@ -663,7 +772,7 @@ function tickArena(draw) {
   for (const v of view) {
     const p = entityById(s, v.id);
     if (!p?.alive) continue;
-    fighters.push({ f: v.f, player: p, me: v.id === myId, say: balloonFor(s, p.id) });
+    fighters.push({ f: v.f, player: p, me: v.id === myId, rel: relationTo(s, myId, p.id), say: balloonFor(s, p.id) });
     actionSounds(v.id, v.f);
   }
   const c = s.campaign;
@@ -704,6 +813,86 @@ function updateCampaignHud(s) {
     el.textContent = line;
   }
   el.hidden = false;
+}
+
+/** "Lv 12 Name": the level in its own span so it can be styled. */
+function setNameLine(el, level, name) {
+  const lv = document.createElement('span');
+  lv.className = 'lv';
+  lv.textContent = `Lv ${level}`;
+  el.replaceChildren(lv, ` ${name}`);
+}
+
+/** Everyone but you, as small panels to the right of yours: a health bar and the level, no numbers. Campaign enemies too (the boss first, at most 4). */
+function drawOthers(s, me) {
+  const box = $('#hud');
+  const unit = (e, level, { player }) => {
+    const el = document.createElement('div');
+    el.className = `unit enemy${e.alive ? '' : ' dead'}${e.boss ? ' boss' : ''}`;
+    el.style.setProperty('--c', e.color);
+    if (e.team && isClash(s)) el.dataset.team = e.team;
+    const portrait = document.createElement('div');
+    portrait.className = 'me-portrait' + (player ? '' : ' plain');
+    if (!player) portrait.textContent = e.name.trim().charAt(0).toUpperCase();
+    const bars = document.createElement('div');
+    bars.className = 'me-bars';
+    const name = document.createElement('div');
+    name.className = 'me-name';
+    setNameLine(name, level, e.name);
+    const row = document.createElement('div');
+    row.className = 'bar-row hp';
+    const label = document.createElement('span');
+    label.className = 'bar-label';
+    label.textContent = 'HP';
+    const track = document.createElement('div');
+    track.className = 'bar-track';
+    const fill = document.createElement('i');
+    fill.className = 'hp-fill' + (e.alive && e.hp / Math.max(1, e.maxHp) <= 0.25 ? ' low' : '');
+    fill.style.width = `${Math.max(0, Math.min(100, (e.hp / Math.max(1, e.maxHp)) * 100))}%`;
+    track.append(fill);
+    row.append(label, track);
+    bars.append(name, row);
+    el.append(portrait, bars);
+    return el;
+  };
+  const rest = s.players.filter((p) => p.id !== me?.id);
+  if (isClash(s)) { // Team Clash: everyone's panel, grouped by team (yours first), one row per team
+    const rows = [];
+    for (const team of [me?.team ?? 'a', (me?.team ?? 'a') === 'a' ? 'b' : 'a']) {
+      const members = rest.filter((p) => p.team === team);
+      if (!members.length) continue;
+      const row = document.createElement('div');
+      row.className = 'hud-team';
+      row.dataset.team = team;
+      row.append(...members.map((p) => unit(p, p.level ?? 1, { player: true })));
+      rows.push(row);
+    }
+    box.replaceChildren(...rows);
+    return;
+  }
+  const others = rest.map((p) => unit(p, p.level ?? 1, { player: true }));
+  const c = s.campaign;
+  if (c) {
+    const lvl = EXPEDITIONS[(MISSIONS[c.missionId]?.expedition ?? 1) - 1]?.level ?? 1;
+    const alive = (c.enemies ?? []).filter((e) => e.alive).sort((a, b) => Number(Boolean(b.boss)) - Number(Boolean(a.boss)));
+    others.push(...alive.slice(0, 4).map((e) => unit(e, lvl, { player: false })));
+  }
+  box.replaceChildren(...others);
+}
+
+/** Your portrait, name and HP bar (top left of the arena). */
+function drawMePanel(s, me) {
+  const panel = $('#me-panel');
+  const show = Boolean(me) && s.phase !== Phase.LOBBY;
+  panel.hidden = !show;
+  if (!show) return;
+  panel.style.setProperty('--c', me.color);
+  const hp = Math.max(0, Math.ceil(me.hp));
+  const max = Math.max(1, Math.round(me.maxHp));
+  setNameLine($('#me-name'), me.level ?? 1, me.name);
+  $('#hp-fill').style.width = `${Math.min(100, (hp / max) * 100)}%`;
+  $('#hp-fill').classList.toggle('low', hp > 0 && hp / max <= 0.25);
+  $('#hp-text').textContent = `${hp} / ${max}`;
 }
 
 /** Your MP bar: dark blue = MP, lighter blue = the part being charged. Only you see it. */
@@ -968,6 +1157,11 @@ function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots, team } = {}) 
   const name = document.createElement('span');
   name.className = 'pname';
   name.textContent = p.name;
+  if (p.uid && account.user && p.uid !== account.user.id) { // a signed-in player: their name opens their profile
+    name.classList.add('plink');
+    name.title = 'View profile';
+    name.onclick = () => socialUi.showProfile(p.uid);
+  }
   if (p.level > 1) name.append(Object.assign(document.createElement('small'), { className: 'lv', textContent: `Lv ${p.level}` }));
   li.append(dot, name);
   if (inGame) {
@@ -1160,6 +1354,25 @@ function renderLobby(s) {
     : me?.ready
       ? 'Waiting for the host to start…'
       : 'Pick a colour and press Ready.';
+  syncModeCards(s, host);
+  syncMapUi(s, host);
+}
+
+// Mode cards on the room screen drive the (hidden) mode select
+function syncModeCards(s, host) {
+  for (const card of document.querySelectorAll('.mode-card')) {
+    const on = card.dataset.mode === s.settings.mode;
+    card.classList.toggle('selected', on);
+    card.setAttribute('aria-checked', String(on));
+    card.disabled = !host;
+  }
+}
+for (const card of document.querySelectorAll('.mode-card')) {
+  card.addEventListener('click', () => {
+    if (card.disabled || card.dataset.mode === modeSelect.value) return;
+    modeSelect.value = card.dataset.mode;
+    modeSelect.dispatchEvent(new Event('change'));
+  });
 }
 
 function renderGame(s) {
@@ -1168,23 +1381,9 @@ function renderGame(s) {
   const me = playerById(s, meId);
   $('#mode-tag').textContent = isClash(s) ? `Team Clash ${s.settings.teamSize}v${s.settings.teamSize} · ${mapName(s)}` : s.campaign ? `${MISSIONS[s.campaign.missionId].name} · ${DIFFICULTIES[s.campaign.difficulty].name}` : mapName(s);
 
-  // Top HUD: everyone's health
-  $('#hud').classList.toggle('many', s.players.length > 4);
-  $('#hud').replaceChildren(
-    ...s.players.map((p) => {
-      const el = document.createElement('span');
-      el.className = 'hud-chip' + (p.alive ? '' : ' dead') + (p.id === meId ? ' me' : '');
-      el.style.setProperty('--c', p.color);
-      if (p.team && isClash(s)) el.dataset.team = p.team;
-      const nm = document.createElement('b');
-      nm.textContent = p.name;
-      const hp = document.createElement('i');
-      hp.textContent = hearts(p.hp, p.maxHp);
-      el.title = `${p.hp} / ${p.maxHp} HP`;
-      el.append(nm, hp);
-      return el;
-    }),
-  );
+  // Top left of the map: your panel, then the others' (health bar and level only) to the right of it
+  drawMePanel(s, me);
+  drawOthers(s, me);
   $('#spectate').hidden = !(s.phase === Phase.PLAYING && me && !me.alive);
 
   // Panel (only when open)
@@ -1320,7 +1519,13 @@ function syncSavedBots(s) {
 
 var profile = loadProfile((k) => safeStorage('get', k)); // guests: this browser. Signed in: the server's copy (see adoptProfile)
 var lastLoadoutAt = 0;
-const sheetDialog = $('#sheet-dialog');
+const charPage = $('#char-page');
+const sheetDialog = { // the character used to be a modal: it is a page now, same small API
+  get open() { return !charPage.hidden; },
+  showModal() { charPage.hidden = false; },
+  close() { charPage.hidden = true; },
+};
+$('#char-close').addEventListener('click', () => sheetDialog.close());
 
 function setProfile(next) {
   profile = next;
@@ -1365,6 +1570,7 @@ function updateAccountUi() {
   $('#account-hint').hidden = Boolean(account.user);
   $('#account-user').hidden = !account.user;
   $('#expedition-open').hidden = !account.user;
+  $('#refine-open').hidden = !account.user;
   if (account.user) {
     $('#account-name').textContent = account.user.name;
     $('#name').placeholder = account.user.name.slice(0, 16);
@@ -1387,13 +1593,31 @@ async function submitLogin(create) {
 $('#login-form').onsubmit = (e) => { e.preventDefault(); submitLogin(false); };
 $('#signup-btn').onclick = () => submitLogin(true);
 account.onChange = () => {
+  syncSocial();
   adoptProfile();
   updateAccountUi();
   if (account.user) toast(`Signed in as ${account.user.name}`);
 };
 account.onError = (m) => toast(m);
+
+// ---- friends: one socket per signed-in page, whatever the screen ----
+const social = createSocial({ base: apiBase(), wsUrl: serverUrl().replace(/\/ws$/, '/social'), token: () => account.token });
+const socialUi = createSocialUi({
+  social,
+  user: () => account.user,
+  roomCode: () => (ctx.session && (app.state === 'lobby' || app.state === 'game') ? ctx.session.roomCode : null),
+  inviteLink,
+  toast,
+  ping: (kind) => (kind === 'invite' ? sfx.invite() : sfx.message()),
+  joinRoom: (code) => {
+    const go = () => app.send('JOIN', { kind: 'client', code, name: readName(), mode: netMode() });
+    if (app.state === 'lobby' || app.state === 'game') { leave(); go(); } else if (app.state === 'connecting') { app.send('CANCEL'); go(); } else go();
+  },
+});
+const syncSocial = () => (account.user ? social.connect() : social.disconnect());
 $('#signout').onclick = () => account.signOut();
 account.init().then(() => {
+  syncSocial();
   adoptProfile();
   updateAccountUi();
 });
@@ -1416,26 +1640,36 @@ async function itemAction(fn) {
 
 function drawSheet() {
   const s = S();
-  renderSheet($('#sheet-body'), profile, {
+  if (sheetTab === 'char') sheetTab = 'bag'; // the sheet is always on the left of the page
+  const common = {
     hearts: s?.settings?.maxHp ?? RULES.hpDefault,
+    hero: true,
     onMove: (stat, delta) => setProfile(movePoint(profile, stat, delta)),
     onReset: () => setProfile({ ...profile, points: {} }),
-    inv: account.user
-      ? {
-          items: account.items,
-          tab: sheetTab,
-          onTab: (t) => { sheetTab = t; drawSheet(); },
-          onEquip: (id, slot) => itemAction(() => account.equip(id, slot)),
-          onUnequip: (slot) => itemAction(() => account.unequip(slot)),
-          onUpgrade: (id) => itemAction(() => account.upgrade(id)),
-          onSell: (id) => itemAction(() => account.sell(id)),
-          onBuy: (def) => itemAction(() => account.buy(def)),
-          onCraft: (def) => itemAction(() => account.craft(def)),
-          onEnchant: (id, e) => itemAction(() => account.enchant(id, e)),
-          materials: account.materials,
-        }
-      : null,
+  };
+  const inv = (tab) => ({
+    page: true,
+    items: account.items,
+    tab,
+    onTab: (t) => { sheetTab = t; drawSheet(); },
+    onEquip: (id, slot) => itemAction(() => account.equip(id, slot)),
+    onUnequip: (slot) => itemAction(() => account.unequip(slot)),
+    onUpgrade: (id) => itemAction(() => account.upgrade(id)),
+    onSell: (id) => itemAction(() => account.sell(id)),
+    onBuy: (def) => itemAction(() => account.buy(def)),
+    onCraft: (def) => itemAction(() => account.craft(def)),
+    onEnchant: (id, e) => itemAction(() => account.enchant(id, e)),
+    materials: account.materials,
   });
+  const side = $('#sheet-side');
+  if (account.user) {
+    renderSheet($('#sheet-body'), profile, { ...common, inv: inv('char') });
+    renderSheet(side, profile, { ...common, inv: inv(sheetTab) });
+    side.hidden = false;
+  } else {
+    renderSheet($('#sheet-body'), profile, { ...common, inv: null });
+    side.hidden = true;
+  }
 }
 
 // ---- expeditions (signed in) ----
@@ -1471,10 +1705,31 @@ $('#expedition-open').addEventListener('click', () => {
 });
 expDialog.addEventListener('close', () => stopTicks());
 
+// ---- refinement page (signed in, main menu) ----
+const refinePage = $('#refine-page');
+function drawRefine() {
+  renderRefine($('#refine-body'), {
+    items: account.items,
+    onRefine: async (id, ids) => {
+      try {
+        await account.refine(id, ids);
+        profile = account.profile;
+        sfx.click?.();
+        toast('Refined!');
+      } catch (e) {
+        toast(e.message);
+      }
+      drawRefine();
+    },
+  });
+}
+$('#refine-open').addEventListener('click', () => { drawRefine(); refinePage.hidden = false; });
+$('#refine-close').addEventListener('click', () => { refinePage.hidden = true; });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !refinePage.hidden && !document.querySelector('dialog[open]')) refinePage.hidden = true; });
+
 function updateSheetUi() {
   const { level } = levelOf(profile.xp);
-  const free = pointsForLevel(level) - pointsSpent(profile.points);
-  for (const b of document.querySelectorAll('.sheet-open')) b.textContent = free > 0 ? `📜 Character (${free})` : '📜 Character';
+  for (const b of document.querySelectorAll('.sheet-open')) b.textContent = `📜 Character · Lv ${level}`;
 }
 
 for (const b of document.querySelectorAll('.sheet-open')) {
@@ -1539,7 +1794,7 @@ function awardXp(prev, next) {
   setProfile(r.profile);
   if (r.levelsGained > 0) {
     sfx.charged(3);
-    toast(`Level up! Level ${levelOf(profile.xp).level}: ${r.levelsGained * 3} new attribute points (📜 Character)`);
+    toast(`Level up! Level ${levelOf(profile.xp).level}: your gladiator grew stronger`);
   }
 }
 
@@ -1678,3 +1933,22 @@ function safeStorage(op, key, value) {
 window.bd = { app, ctx, account, sfx, music: musicDebug, match: () => ctx.match };
 
 document.getElementById('version').textContent = `v${VERSION}`;
+
+// ---- No page scrolling, whatever the browser zoom / window size ----
+// The room and match are viewport-relative; the other screens (title, connecting, error) are
+// shrunk to fit whenever their content would not.
+function fitScreens() {
+  for (const el of document.querySelectorAll('.screen')) {
+    el.style.transform = '';
+    if (!el.classList.contains('active') || ['lobby', 'game'].includes(el.dataset.screen)) continue;
+    const r = el.getBoundingClientRect();
+    const k = Math.min(1, (innerHeight - 24) / Math.max(1, r.height), (innerWidth - 24) / Math.max(1, r.width));
+    if (k < 1) el.style.transform = `scale(${k})`;
+  }
+}
+let fitQueued = false;
+const queueFit = () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitScreens(); }); } };
+addEventListener('resize', queueFit);
+new MutationObserver(queueFit).observe(document.querySelector('main'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+new ResizeObserver(queueFit).observe(document.querySelector('main'));
+queueFit();

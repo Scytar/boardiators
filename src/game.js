@@ -14,7 +14,7 @@
 import { MAPS, MAP_IDS, DEFAULT_MAP } from './arena/maps.js';
 import { sanitizeTuning, tuningCount, fallDamageFor, statOverridesFor } from './arena/tuning.js';
 import { buildStats, HP_PER_HEART, STAT_DEFS, BOT_HP } from './arena/stats.js';
-import { sanitizePoints, bonusFromPoints, MAX_LEVEL } from './arena/progression.js';
+import { sanitizePoints, growthBonus, MAX_LEVEL } from './arena/progression.js';
 import { ITEM_STATS } from './arena/items.js';
 import { MISSIONS, MISSION_IDS, DEFAULT_MISSION, DIFFICULTY_IDS, ENEMY_KINDS, summonsOf, stageOf, stageCount, isBossStage, enemyBonus, GATHER_MS } from './arena/campaign.js';
 
@@ -108,7 +108,7 @@ export const isEnemyId = (id) => typeof id === 'string' && id[0] === 'e';
 /** How many can be in the room: 4 in Arena and Campaign, 2 × the team size in Team Clash. */
 export const capacityFor = (s) => (s.settings.mode === 'clash' ? s.settings.teamSize * 2 : 4);
 export const TEAM_SIZES = Object.freeze([2, 3]);
-export const TEAMS = Object.freeze({ a: { name: 'Team Red', hex: '#e4572e' }, b: { name: 'Team Blue', hex: '#2f80d6' } });
+export const TEAMS = Object.freeze({ a: { name: 'Team Green', hex: '#1f7a3a' }, b: { name: 'Team Yellow', hex: '#ffd91a' } });
 export const isClash = (s) => s.settings.mode === 'clash';
 export const teamCount = (s, team) => s.players.filter((p) => p.team === team).length;
 /** Where a player starts in Team Clash: their team and their place within it (null outside Team Clash). */
@@ -160,7 +160,7 @@ export function reduce(state, action, senderId, now = 0) {
 
 const handlers = {
   // ---- lobby ----
-  join(s, { name }, sender) {
+  join(s, { name, uid }, sender) {
     if (s.phase !== Phase.LOBBY) return 'Game already in progress';
     if (playerById(s, sender)) return 'Already joined';
     if (s.players.length >= capacityFor(s)) return 'Room is full';
@@ -171,7 +171,7 @@ const handlers = {
     const owners = colorOwners(s);
     const c = [COLORS[seat], ...COLORS].find((x) => !owners.has(x.id));
     s.players.push({
-      id: sender, name: cleanName, seat, colorId: c.id, color: c.hex, colorName: c.name,
+      id: sender, name: cleanName, seat, ...(Number.isInteger(uid) ? { uid } : {}), colorId: c.id, color: c.hex, colorName: c.name,
       connected: true, ready: false, alive: true, ...vitals(s.settings.maxHp),
       ...(isClash(s) ? { team: teamCount(s, 'a') <= teamCount(s, 'b') ? 'a' : 'b' } : {}),
     });
@@ -317,7 +317,7 @@ const handlers = {
     const lv = clamp(Math.round(Number(level)) || 1, 1, MAX_LEVEL);
     p.level = lv;
     p.points = sanitizePoints(points, lv);
-    p.pointBonus = bonusFromPoints(p.points);
+    p.pointBonus = growthBonus(lv); // the level's own growth (no points to spend any more)
     p.bonus = mergeBonus(p.pointBonus, p.gear);
     Object.assign(p, vitals(s.settings.maxHp, {}, p.bonus));
   },
@@ -334,7 +334,7 @@ const handlers = {
       if (Number.isFinite(v) && v > 0) gear[k] = Math.min(v, 5000);
     }
     p.gear = gear;
-    p.bonus = mergeBonus(p.pointBonus ?? bonusFromPoints(p.points), gear);
+    p.bonus = mergeBonus(p.pointBonus ?? growthBonus(p.level), gear);
     Object.assign(p, vitals(s.settings.maxHp, {}, p.bonus));
   },
 

@@ -76,6 +76,29 @@ export function bonusFromPoints(points) {
   return out;
 }
 
+/**
+ * AUTOMATIC growth: no attributes to spend any more. A character's own stats (before any equipment)
+ * grow with the level so that a level 40 gladiator has 10 × the Power of a level 1 (power.js):
+ * attack, defense, health and the two regens rise a little every level; critical chance only
+ * every 5th level (5, 10 … 40), each step carrying the crit of the five levels it skips: +3.125%, +25% in total.
+ */
+export const GROWTH = Object.freeze({ attack: 505, defense: 100, health: 133, healthRegen: 1.5, mpRegen: 4, critPerStep: 25 / 8, critEvery: 5 });
+export function growthBonus(level) {
+  const L = Math.max(1, Math.min(MAX_LEVEL, level | 0));
+  const t = (L - 1) / (MAX_LEVEL - 1);
+  const r = (v, d = 1000) => Math.round(v * d) / d;
+  const out = {
+    attack: r(GROWTH.attack * t),
+    defense: r(GROWTH.defense * t),
+    health: r(GROWTH.health * t),
+    healthRegen: r(GROWTH.healthRegen * t),
+    mpRegen: r(GROWTH.mpRegen * t),
+    critChance: GROWTH.critPerStep * Math.floor(L / GROWTH.critEvery),
+  };
+  for (const k in out) if (!out[k]) delete out[k];
+  return out;
+}
+
 export const defaultProfile = () => ({ xp: 0, gold: 0, points: {}, equipment: {} });
 
 /** Cleans anything read from storage into a valid profile. */

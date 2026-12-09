@@ -172,6 +172,7 @@ export async function connect(transport, { room, name, token = null, clock = Dat
 
   session.dispatch = (action) => transport.send({ t: 'action', action });
   session.sendInputs = (frames) => transport.send({ t: 'in', f: frames });
+  session.sendAi = (m, d) => transport.send({ t: 'ai', m, d });
   session.leave = () => {
     ended = true;
     clearInterval(pinger);

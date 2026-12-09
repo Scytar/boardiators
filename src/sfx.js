@@ -114,6 +114,8 @@ export const sfx = {
   // Room
   enterRoom: () => notes([[523, 0, 0.12], [659, 0.08, 0.12], [784, 0.16, 0.22]], { type: 'triangle', vol: 0.5 }),
   playerJoin: () => notes([[587, 0, 0.1], [880, 0.08, 0.16]], { type: 'sine', vol: 0.45 }),
+  message: () => notes([[880, 0, 0.08], [1175, 0.07, 0.14]], { type: 'sine', vol: 0.4 }), // a direct message
+  invite: () => notes([[659, 0, 0.1], [784, 0.09, 0.1], [988, 0.18, 0.1], [1319, 0.27, 0.22]], { type: 'triangle', vol: 0.5 }), // somebody invites you
   playerLeave: () => notes([[587, 0, 0.1], [392, 0.08, 0.18]], { type: 'sine', vol: 0.45 }),
   // Start
   countdown: () => tone(440, { dur: 0.12, type: 'square', vol: 0.25 }),

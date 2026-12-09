@@ -83,8 +83,9 @@ export function drawSheetCreature(g, entry, f, time, { frozen = false } = {}) {
   g.imageSmoothingEnabled = false;
   g.translate(Math.round(f.x), Math.round(f.y));
   g.scale(f.facing < 0 ? -SHEET_SCALE : SHEET_SCALE, SHEET_SCALE);
-  if (frozen) g.filter = 'saturate(0.25) brightness(1.15)';
-  else if (f.state === 'hit-recovery' && (f.t ?? 1) < 0.1) g.filter = 'brightness(2)';
+  const ring = g.filter && g.filter !== 'none' ? `${g.filter} ` : '';
+  if (frozen) g.filter = `${ring}saturate(0.25) brightness(1.15)`;
+  else if (f.state === 'hit-recovery' && (f.t ?? 1) < 0.1) g.filter = `${ring}brightness(2)`;
   g.drawImage(sheet, col * man.frame.w, a.row * man.frame.h, man.frame.w, man.frame.h, -man.anchor.x, -man.anchor.y, man.frame.w, man.frame.h);
   g.restore();
 }
