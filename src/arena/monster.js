@@ -21,13 +21,14 @@ import { NO_INPUT } from './sim.js';
 export const WINDUP = 1; // seconds of visible anticipation before any monster hits
 export const RECOVER = 0.5; // seconds standing open after a move
 
-/** shape: 'ring' (radius r, ground waves: jump over them) · 'front' (box ahead: w × h) · 'lane' (rush length w) · 'leap' (hop of reach w) */
+/** Downing, like a gladiator's attacks: `knockdowns` always · `knockdownsInAir` only a victim off the ground · `knockdownsLast` only the last claw of a multi-hit move; none = a stagger.
+ * shape: 'ring' (radius r, ground waves: jump over them) · 'front' (box ahead: w × h) · 'lane' (rush length w) · 'leap' (hop of reach w) */
 export const MOVES = Object.freeze({
-  pounce: { id: 'pounce', n: 1, name: 'Pounce', tier: 'small', range: [50, 210], cool: 2.2, strike: 0.4, ratio: 0.9, kind: 'chain', shape: 'leap', w: 210, h: 70 },
-  charge: { id: 'charge', n: 2, name: 'Charge', tier: 'medium', range: [110, 430], cool: 3, strike: 0.6, ratio: 1.1, kind: 'chain', shape: 'lane', w: 430, h: 70 },
-  flurry: { id: 'flurry', n: 3, name: 'Flurry', tier: 'fast', range: [0, 120], cool: 2, strike: 0.6, ratio: 0.55, kind: 'chain', shape: 'front', w: 105, h: 80, hits: [0.1, 0.3, 0.5] },
-  slam: { id: 'slam', n: 4, name: 'Slam', tier: 'heavy', range: [0, 190], cool: 3, strike: 0.3, ratio: 1.5, kind: 'sweep', shape: 'ring', r: 190, jump: 50 },
-  nova: { id: 'nova', n: 5, name: 'Nova', tier: 'boss', range: [0, 360], cool: 5, strike: 0.3, ratio: 1.4, kind: 'sweep', shape: 'ring', r: 360, jump: 95 },
+  pounce: { id: 'pounce', n: 1, name: 'Pounce', tier: 'small', range: [50, 210], cool: 2.2, strike: 0.4, ratio: 0.9, knockdownsInAir: true, shape: 'leap', w: 210, h: 70 },
+  charge: { id: 'charge', n: 2, name: 'Charge', tier: 'medium', range: [110, 430], cool: 3, strike: 0.6, ratio: 1.1, knockdowns: true, shape: 'lane', w: 430, h: 70 },
+  flurry: { id: 'flurry', n: 3, name: 'Flurry', tier: 'fast', range: [0, 120], cool: 2, strike: 0.6, ratio: 0.55, knockdownsLast: true, shape: 'front', w: 105, h: 80, hits: [0.1, 0.3, 0.5] },
+  slam: { id: 'slam', n: 4, name: 'Slam', tier: 'heavy', range: [0, 190], cool: 3, strike: 0.3, ratio: 1.5, knockdowns: true, shape: 'ring', r: 190, jump: 50 },
+  nova: { id: 'nova', n: 5, name: 'Nova', tier: 'boss', range: [0, 360], cool: 5, strike: 0.3, ratio: 1.4, knockdowns: true, shape: 'ring', r: 360, jump: 95 },
 });
 export const MOVE_BY_N = Object.freeze([null, ...Object.values(MOVES)]);
 
@@ -68,7 +69,7 @@ export function monsterThink(me, others, mem, kind, difficulty, dt, rand = Math.
   const level = Math.abs(target.y - me.y) < 120;
   const ready = movesOf(kind).filter((m) => !mem.cd[m.id] && dist >= m.range[0] && dist <= m.range[1]);
   if (ready.length && level) input.x = 0; // in range of a move: stand and use it
-  if (mem.busy > 0 || mem.think > 0 || me.state === 'hit-recovery' || me.state === 'knocked-down' || !ready.length || !level) return { input, go: null };
+  if (mem.busy > 0 || mem.think > 0 || me.state === 'hit-recovery' || me.state === 'downed' || me.state === 'knocked-down' || !ready.length || !level) return { input, go: null };
   mem.think = typeof difficulty === 'number' ? difficulty : 1;
   if (rand() > 0.85) return { input, go: null }; // not every time it can
   const m = ready[Math.floor(rand() * ready.length)];

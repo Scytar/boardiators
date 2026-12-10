@@ -48,7 +48,7 @@ const ROWS = [
   ['Combo', 'PHYS.attack3Active.0', 'Finisher hits from (after the anticipation)', 'game s', 0, 3, 0.01],
   ['Combo', 'PHYS.attack3Active.1', 'Finisher hits until', 'game s', 0, 3, 0.01],
   ['Combo', 'PHYS.comboLunge', 'Finisher step (× normal)', '×', 0, 5, 0.05],
-  ['Combo', 'PHYS.flinchRecovery', 'Flinch after hits 1 and 2', 'game s', 0, 3, 0.01],
+  ['Combo', 'PHYS.flinchRecovery', 'Stagger after a hit that does not down', 'game s', 0, 3, 0.01],
   ['Combo', 'PHYS.flinchPush', 'Flinch pushback', 'px/s', 0, 2000, 10],
   ['Thrust (ground attack)', 'PHYS.attackLunge', 'Forward step', 'px/s', 0, 2000, 10],
   ['Thrust (ground attack)', 'PHYS.attackBuffer', 'Attack buffer', 'game s', 0, 1, 0.01],
@@ -66,10 +66,10 @@ const ROWS = [
 
   ['Getting hit', 'PHYS.knockback.0', 'Knockback sideways', 'px/s', 0, 5000, 10],
   ['Getting hit', 'PHYS.knockback.1', 'Knockback upwards', 'px/s', 0, 5000, 10],
-  ['Getting hit', 'PHYS.hitRecovery', 'Stun', 'game s', 0, 5, 0.01],
-  ['Getting hit', 'PHYS.invulnerable', 'Mercy (invulnerable) after a hit', 'game s', 0, 10, 0.05],
-  ['Getting hit', 'PHYS.heavyHitRecovery', 'Heavy stun (hit while charging)', 'game s', 0, 10, 0.05],
-  ['Getting hit', 'PHYS.heavyInvulnerable', 'Extra mercy after a heavy stun', 'game s', 0, 10, 0.05],
+  ['Getting hit', 'PHYS.downTime', 'Down: landing → up again (untargetable)', 'game s', 0, 10, 0.05],
+  ['Getting hit', 'PHYS.getUpGrace', 'Grace after getting up (untargetable, pauses with a time freeze)', 'game s', 0, 10, 0.05],
+  ['Getting hit', 'PHYS.chargeDownTime', 'Down by an MP-charge break (starts at once)', 'game s', 0, 10, 0.05],
+  ['Getting hit', 'PHYS.hitGuard', 'Referee guard against a replayed hit (lag compensation)', 'game s', 0, 1, 0.01],
 
   ['Attack ratios (% of the damage)', 'RATIO.attacking', 'Ground attack, hit 1', '%', 0, 2000, 5],
   ['Attack ratios (% of the damage)', 'RATIO.attacking-2', 'Ground attack, hit 2', '%', 0, 2000, 5],

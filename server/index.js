@@ -169,6 +169,7 @@ export function createGameServer({ port = 8080, allowedOrigins = [], maxRooms = 
             else if (path === '/api/expedition/start') db.startExpedition(user.id, body.id, body.hours);
             else if (path === '/api/expedition/claim') reward = db.claimExpedition(user.id);
             else if (path === '/api/expedition/abandon') db.abandonExpedition(user.id);
+            else if (Array.isArray(body.itemIds)) db.sellMany(user.id, body.itemIds);
             else db.sell(user.id, body.itemId);
           } catch (e) {
             return send(400, { error: e.message }), true;

@@ -57,3 +57,41 @@ test('the host decides: its moves start a 1 s windup, and the hit only lands aft
   assert.ok(wound !== null, 'the windup started');
   if (landedAt !== null) assert.ok((landedAt - wound) / 60 >= WINDUP - 0.05, `the hit came ${(landedAt - wound) / 60}s after the windup began`);
 });
+
+test('monster moves say whether they knock down, like the gladiators\' attacks', () => {
+  assert.equal(MOVES.slam.knockdowns, true);
+  assert.equal(MOVES.nova.knockdowns, true);
+  assert.equal(MOVES.charge.knockdowns, true);
+  assert.equal(MOVES.pounce.knockdownsInAir, true, 'a pounce only knocks down somebody in the air');
+  assert.equal(MOVES.pounce.knockdowns, undefined);
+  assert.equal(MOVES.flurry.knockdownsLast, true, 'only the last claw');
+  assert.equal(MOVES.flurry.knockdowns, undefined);
+});
+
+test('a slam hurts AND knocks the player down; a knocked-down player cannot be hit again', async () => {
+  const w = world({ seed: 5 });
+  const a = await w.client('Ana');
+  const room = await start(w, a);
+  await w.run(4000); // past the countdown
+  const A = room.authority;
+  const e = room.state.campaign.enemies.find((x) => movesOf(x.kind).some((m) => m.id === 'slam')) ?? room.state.campaign.enemies[0];
+  const F = A.fighters.get(e.id);
+  const mine = A.fighters.get(a.session.myId).f;
+  Object.assign(F.f, { x: mine.x + 60, y: mine.y });
+  const hpNow = () => room.state.players.find((p) => p.id === a.session.myId).hp; // the state object is replaced on every dispatch
+  const hp0 = hpNow();
+  const mv = { m: MOVES.slam, ph: 'strike', t: 0, dir: 1, hit: new Set(), shots: 0 };
+  F.move = mv;
+  A.moveHits(e.id, F, mv, true, A.now());
+  assert.ok(hpNow() < hp0, 'the slam does damage');
+  assert.equal(room.state.lastHit.knockdown, true);
+  assert.equal(mine.state, 'downed', 'and knocks the player down');
+  // once it has landed it is untargetable: a second slam does nothing
+  for (let i = 0; i < 400 && mine.state === 'downed'; i++) await w.run(1000 / 60);
+  assert.equal(mine.state, 'knocked-down');
+  const hp1 = hpNow();
+  const again = { m: MOVES.slam, ph: 'strike', t: 0, dir: 1, hit: new Set(), shots: 0 };
+  await w.run(300);
+  A.moveHits(e.id, F, again, true, A.now());
+  assert.equal(hpNow(), hp1, 'untargetable while getting up');
+});

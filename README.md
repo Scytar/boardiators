@@ -389,3 +389,33 @@ The room is drawn on a fixed **16:9 stage** that scales to any screen (letterbox
 
 - **Character page look (v0.57.0):** framed gold panels over the ruined-colosseum backdrop, your gladiator's idle animation (`assets/ui/gladiator-idle.png`, an animated PNG cut from the supplied GIF) beside the attributes, painted item and slot icons (`assets/ui/*.png`, cut from the supplied spritesheet; `itemIconName` / `slotIconName` in `items.js` pick them, an emoji stands in if one is missing) and an info bar at the bottom. Stat icons stay the emojis chosen earlier.
 - **Bag and shop grid (v0.57.1):** items on the character page are cards in two columns: icon, name and stats on top, the action buttons (Wear / Take off, ⬆ upgrade in green, ✨ enchant, Sell) in a row below.
+
+- **Sell mode and confirmations (v0.58.0):** the per-item Sell button is gone. `💰 Sell`, level with "Sort by", enters sell mode: tap any items that are not worn (a ✔ marks them), then "Sell N 🪙 total" asks once for the whole batch (`POST /api/sell` with `itemIds`, all or nothing, `db.sellMany`). Upgrading, enchanting, selling and refining all ask first (`confirmAction` in `app.js`; Esc cancels).
+- **Monster performance (v0.58.1):** creatures were drawn with a canvas `filter` (four drop-shadows for the outline plus the recolour and wind-up tint). A canvas filter runs once per shape drawn, so a monster of dozens of shapes cost dozens of filter passes per frame and the frame rate fell with every monster on screen. `drawCreature` now paints the creature once into an off-screen layer with no filter, stamps a coloured silhouette of it at four offsets for the outline, and applies the recolour/tint as one filter on the finished picture.
+- **Damage popups (v0.59.0):** a number is thrown up and sideways, peaks, then falls (`src/arena/popup-arc.js`). Sideways it always goes the way the blow went (attacker → victim, the hit's `dir`) at a random speed under a cap (70 px/s, 95 for crits); crits also fly higher and last longer.
+
+## Knockdowns (v0.60.0)
+
+Mercy time after a hit is gone. Every attack now has two properties instead (`ATTACKS` in `sim.js`, `MOVES` in `monster.js`):
+
+- `knockdowns`: it always knocks the victim down.
+- `knockdownsInAir`: it only knocks down a victim that is off the ground (on the ground it staggers). Monster moves can also use `knockdownsLast` (only the last claw of a multi-hit move).
+
+A blow with neither only **staggers** (`PHYS.flinchRecovery`): no launch, no mercy, so it can be followed up (and a victim can be stun-locked: that is what the MP-charge break below is for).
+
+| Attack | Knocks down |
+| --- | --- |
+| Combo hit 1 and 2 | never |
+| Combo hit 3 (finisher) | always |
+| Jump attack | only in the air |
+| Dash attack | always |
+| Special 1 (spin) | always |
+| Special 2 (sweep strike) | the plunge always; the leg sweep keeps the victim lying, hittable, so the plunge can land |
+| Special 3 (golden chariot) | never |
+| Monsters | Slam, Nova, Charge always; Pounce only in the air; Flurry on its last claw |
+
+**A knockdown:** the victim is launched (`downed`), with no control until it lands. When it lands it is **untargetable** while it lies there and gets up (`PHYS.downTime`, 1 s), then has `PHYS.getUpGrace` (1 s) more untargetable. While it is still in the air it can be hit for damage, but that changes nothing about its fall. Both timers run on game time after the time-freeze check, so a freeze pauses them: freezing a fighter that just got up can't burn its grace.
+
+**MP-charge break:** a hit on someone charging at least one full MP section loses the charge and knocks them down **at once** (in the air too, no waiting to land) for `PHYS.chargeDownTime` (2 s), whatever the blow was. The grace second follows.
+
+Debug panel (Getting hit): down time, grace, charge-break time, and the referee's replay guard (`PHYS.hitGuard`, a very short window that only stops lag compensation from counting one blow twice).

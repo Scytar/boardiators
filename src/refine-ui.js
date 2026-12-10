@@ -30,6 +30,9 @@ function row(item, extra = []) {
 }
 
 /** Draws the page into `root` (two columns). */
+/** Forget the picked sacrifices (after a confirmed refine). */
+export function clearFodder() { fodder.clear(); }
+
 export function renderRefine(root, { items, onRefine }) {
   if (!items.some((i) => i.id === targetId)) targetId = null;
   fodder = new Set([...fodder].filter((id) => id !== targetId && items.some((i) => i.id === id && !i.slot)));
@@ -71,7 +74,11 @@ export function renderRefine(root, { items, onRefine }) {
       const go = el('button', 'primary', `Refine to ✦${next.ref}`);
       go.type = 'button';
       go.disabled = have < cost;
-      go.addEventListener('click', () => { const ids = [...fodder]; fodder.clear(); onRefine(target.id, ids); });
+      go.addEventListener('click', () => {
+        const ids = [...fodder];
+        const names = ids.map((id) => itemName(items.find((i) => i.id === id)));
+        onRefine(target.id, ids, { title: `Refine to ✦${next.ref}?`, text: `${itemName(target)} gets stronger, but the ${ids.length} item${ids.length === 1 ? '' : 's'} below are destroyed for good.`, lines: names.length > 8 ? [...names.slice(0, 7), `…and ${names.length - 7} more`] : names, ok: 'Refine', danger: true });
+      });
       const auto = el('button', 'ghost small', 'Pick the cheapest enough');
       auto.type = 'button';
       auto.addEventListener('click', () => {

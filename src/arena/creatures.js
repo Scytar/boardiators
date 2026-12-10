@@ -2,7 +2,7 @@
 // Bark Brute and the Grove Warden. Each is built from a few shapes and animated from the fighter's
 // state (idle, walking, attacking…), so any state the combat sim puts an enemy in has a pose.
 //
-//   drawCreature(g, kind, f, time, { frozen })
+//   drawCreature(g, kind, f, time, { frozen, ring, tint })
 //
 // The art faces right, with the feet at (f.x, f.y); it is mirrored for f.facing < 0. The hitbox is
 // the same for every creature (PHYS.width × PHYS.height); the bigger creatures are only drawn bigger.
@@ -84,7 +84,7 @@ function pose(f, time) {
     dashing: s === 'dashing' || s === 'dash-attacking' || s === 'jump-dashing',
     atk: mv ? clamp(f.mtl ?? 0) : striking ? clamp(t / (s === 'attacking-3' || s === 'plunging' ? 0.55 : 0.4)) : -1,
     big: (mv && (f.mvi === 4 || f.mvi === 5)) || s === 'attacking-3' || s === 'plunging' || s === 'special' || s === 'summoning',
-    hurt: s === 'hit-recovery',
+    hurt: s === 'hit-recovery' || s === 'downed',
     down: s === 'knocked-down' || s === 'stuck',
     air: s === 'jumping' || s === 'jump-attacking' || s === 'jump-dashing',
     idleT: time / 1000,
@@ -340,19 +340,63 @@ for (const theme of THEME_ORDER) {
 for (const [k, l] of Object.entries(LOOKS)) { CREATURE_SCALE[k] = l.scale; CREATURE_HEIGHT[k] = l.height; }
 
 /** Draws creature `kind` for the fighter `f` (world coordinates, feet at f.x, f.y). `opts.frozen` drains the colour; `opts.hit` flashes it. */
+// A creature is dozens of shapes and a canvas `filter` runs once PER SHAPE, so filtering while drawing
+// (the outline's four drop-shadows, the recolour, the wind-up tint) made every monster cost dozens of
+// filter passes a frame. Instead the creature is painted once into a small off-screen layer with no
+// filter at all; the outline is a coloured silhouette of that layer stamped at four offsets, and the
+// recolour / tint / flash is one filter on the finished picture.
+const layers = {};
+function layer(name, w, h) {
+  const c = (layers[name] ??= document.createElement('canvas'));
+  if (c.width < w || c.height < h) { // grows in steps and never shrinks: reallocating is the slow part
+    c.width = Math.max(c.width, Math.ceil(w / 128) * 128);
+    c.height = Math.max(c.height, Math.ceil(h / 128) * 128);
+  }
+  return c;
+}
+const OUTLINE_STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+/** `opts`: { frozen, ring: outline colour or null, tint: extra CSS filter (the wind-up flash) } */
 export function drawCreature(g, kind, f, time, opts = {}) {
   const look = LOOKS[kind];
   const draw = DRAW[look?.base ?? kind] ?? DRAW.sprite;
   const p = pose(f, time);
+  const s = CREATURE_SCALE[kind] ?? 1;
+  const H = CREATURE_HEIGHT[kind] ?? 100;
+  const halfW = Math.ceil(H * 1.1 + 30); // the box the creature is drawn in (world units around its feet)
+  const up = Math.ceil(H * 1.2 + 30);
+  const down = 24;
+  const k = Math.min(2.5, Math.hypot(g.getTransform().a, g.getTransform().b)) || 1; // layer pixels per world unit
+  const W = Math.ceil(halfW * 2 * k);
+  const Hp = Math.ceil((up + down) * k);
+  const art = layer('art', W, Hp);
+  const a = art.getContext('2d');
+  a.setTransform(1, 0, 0, 1, 0, 0);
+  a.clearRect(0, 0, W, Hp);
+  a.setTransform(k, 0, 0, k, halfW * k, up * k);
+  a.scale((f.facing < 0 ? -1 : 1) * s, s);
+  a.lineJoin = 'round';
+  draw(a, p);
+  a.setTransform(1, 0, 0, 1, 0, 0);
+
   g.save();
   g.translate(Math.round(f.x), Math.round(f.y));
-  const s = CREATURE_SCALE[kind] ?? 1;
-  g.scale((f.facing < 0 ? -1 : 1) * s, s);
-  g.lineJoin = 'round';
-  const ring = g.filter && g.filter !== 'none' ? `${g.filter} ` : ''; // the outline the renderer set (red = enemy)
-  if (opts.frozen) g.filter = `${ring}saturate(0.25) brightness(1.15)`;
-  else if (f.state === 'hit-recovery' && (f.t ?? 1) < 0.1) g.filter = `${ring}brightness(2.2)`;
-  else if (look) g.filter = `${ring}${look.filter}`;
-  draw(g, p);
+  const rect = [-halfW, -up, halfW * 2, up + down];
+  if (opts.ring) {
+    const sil = layer('sil', W, Hp);
+    const c = sil.getContext('2d');
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalCompositeOperation = 'source-over';
+    c.clearRect(0, 0, W, Hp);
+    c.drawImage(art, 0, 0, W, Hp, 0, 0, W, Hp);
+    c.globalCompositeOperation = 'source-in';
+    c.fillStyle = opts.ring;
+    c.fillRect(0, 0, W, Hp);
+    c.globalCompositeOperation = 'source-over';
+    for (const [ox, oy] of OUTLINE_STEPS) g.drawImage(sil, 0, 0, W, Hp, rect[0] + ox * 1.5, rect[1] + oy * 1.5, rect[2], rect[3]);
+  }
+  const effect = opts.frozen ? 'saturate(0.25) brightness(1.15)' : f.state === 'hit-recovery' && (f.t ?? 1) < 0.1 ? 'brightness(2.2)' : look?.filter ?? '';
+  g.filter = [opts.tint, effect].filter(Boolean).join(' ') || 'none';
+  g.drawImage(art, 0, 0, W, Hp, ...rect);
   g.restore();
 }

@@ -567,6 +567,24 @@ export function openDb(path = ':memory:', { now = Date.now } = {}) {
         return gold;
       });
     },
+    /** Sell several bag items at once, all or nothing. Returns the gold you got. */
+    sellMany(userId, itemIds) {
+      const ids = [...new Set((Array.isArray(itemIds) ? itemIds : []).map(Number))];
+      if (!ids.length) throw new Error('Pick something to sell');
+      if (ids.length > 200) throw new Error('Too many items at once');
+      return tx(() => {
+        let gold = 0;
+        for (const id of ids) {
+          const r = q.item.get(id, userId);
+          if (!r) throw new Error('You do not own one of those items');
+          if (r.slot) throw new Error('Take it off before selling it');
+          gold += sellValue({ def: r.def_id, rarity: r.rarity, up: r.up });
+        }
+        for (const id of ids) q.deleteItem.run(id, userId);
+        api.addGold(userId, gold);
+        return gold;
+      });
+    },
     publicUser: (id) => publicUser(q.userRow.get(id)),
     // ---- friends ----
     /** Players whose name or username starts with `text` (not you). */

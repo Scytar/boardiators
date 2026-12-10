@@ -25,6 +25,7 @@ import { THEMES } from './themes.js';
 import { paintMountains, drawMountainMist } from './mountains.js';
 import { paintGrove, drawSign, onBackground } from './grove.js';
 import { drawCreature, CREATURE_HEIGHT } from './creatures.js';
+import { throwPopup, popupAt } from './popup-arc.js';
 import { MOVE_BY_N } from './monster.js';
 import { loadCreatureSheets, drawSheetCreature, SHEET_HEIGHT } from './creature-sheets.js';
 import { ENEMY_KINDS } from './campaign.js';
@@ -87,7 +88,8 @@ export const STATE_LABEL = {
   dashing: 'DASHING',
   jumping: 'JUMPING',
   'jump-dashing': 'JUMP-DASHING',
-  'hit-recovery': 'HIT-RECOVERY',
+  'hit-recovery': 'STAGGER',
+  downed: 'DOWNED',
   attacking: 'ATTACK 1',
   'attacking-2': 'ATTACK 2',
   'attacking-3': 'FINISHER',
@@ -296,17 +298,19 @@ export function createRenderer(canvas) {
       g.save();
       g.globalAlpha = blink ? 0.4 : 1;
       const ringC = OUTLINE[rel];
-      if (ringC) g.filter = `drop-shadow(1.5px 0 0 ${ringC}) drop-shadow(-1.5px 0 0 ${ringC}) drop-shadow(0 1.5px 0 ${ringC}) drop-shadow(0 -1.5px 0 ${ringC})`; // monsters: red
+      const look = { frozen: f.freeze > 0, ring: ringC, tint: '' };
       if (f.mph === 1) { // anticipation: it crouches, shakes and flashes red for a full second before the move lands
         const k = f.mtl ?? 0;
         const flash = Math.sin(time / (130 - 80 * k)) > 0 ? 0.7 : 0.15;
         g.translate(f.x + Math.sin(time / 22) * 2.5 * k, f.y);
         g.scale(1 + 0.08 * k, 1 - 0.16 * k);
         g.translate(-f.x, -f.y);
-        g.filter = `${g.filter === 'none' ? '' : `${g.filter} `}sepia(${0.4 + 0.5 * k}) saturate(${2 + 4 * k}) hue-rotate(-35deg) brightness(${1 + flash * k})`;
+        look.tint = `sepia(${0.4 + 0.5 * k}) saturate(${2 + 4 * k}) hue-rotate(-35deg) brightness(${1 + flash * k})`;
       }
-      if (creatureSheets[player.kind]) drawSheetCreature(g, creatureSheets[player.kind], f, time, { frozen: f.freeze > 0 });
-      else drawCreature(g, player.kind, f, time, { frozen: f.freeze > 0 });
+      if (creatureSheets[player.kind]) { // one drawImage: a filter on it is a single pass
+        g.filter = [ringC && `drop-shadow(1.5px 0 0 ${ringC}) drop-shadow(-1.5px 0 0 ${ringC}) drop-shadow(0 1.5px 0 ${ringC}) drop-shadow(0 -1.5px 0 ${ringC})`, look.tint].filter(Boolean).join(' ') || 'none';
+        drawSheetCreature(g, creatureSheets[player.kind], f, time, { frozen: look.frozen });
+      } else drawCreature(g, player.kind, f, time, look);
       g.restore();
     } else if (sprites) drawSprite(f, player, me, rel, blink, time);
     else drawBox(f, player, me, rel, blink, x, y, w, h);
@@ -335,7 +339,7 @@ export function createRenderer(canvas) {
     if (ring) filters.push(`drop-shadow(1px 0 0 ${ring}) drop-shadow(-1px 0 0 ${ring}) drop-shadow(0 1px 0 ${ring}) drop-shadow(0 -1px 0 ${ring})`);
     if (filters.length) g.filter = filters.join(' ');
     g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H);
-    if (f.state === 'hit-recovery' && f.t < 0.1) {
+    if ((f.state === 'hit-recovery' || f.state === 'downed') && f.t < 0.1) {
       g.filter = 'none';
       g.globalCompositeOperation = 'lighter';
       g.globalAlpha = 0.6;
@@ -964,17 +968,15 @@ export function createRenderer(canvas) {
     for (let i = popups.length - 1; i >= 0; i--) {
       const p = popups[i];
       const age = (time - p.born) / 1000;
-      const life = p.crit ? 1.5 : 1.1;
+      const life = p.arc.life;
       if (age > life) {
         popups.splice(i, 1);
         continue;
       }
-      const fd = order.find((o) => o.player.id === p.id);
-      if (fd) [p.x, p.y] = [fd.f.x, fd.f.y - PHYS.height - 34];
-      const rise = 38 * (1 - (1 - age / life) ** 2);
+      const { dx, dy } = popupAt(p.arc, age); // thrown away from the attacker, up then down
       g.globalAlpha = Math.min(1, (life - age) * 3);
       const pop = 1 + 0.45 * Math.max(0, 1 - age * 7); // a quick pop when it appears
-      text(p.text, p.x + (p.crit ? 0 : 14), p.y - rise, (p.crit ? 36 : 20) * pop, p.crit ? '#ffd24a' : '#ff6b6b', 800);
+      text(p.text, p.x + dx, p.y + dy, (p.crit ? 36 : 20) * pop, p.crit ? '#ffd24a' : '#ff6b6b', 800);
       g.globalAlpha = 1;
     }
   }
@@ -1017,9 +1019,9 @@ export function createRenderer(canvas) {
       corpses.length = 0;
     },
     /** A floating number over a fighter (damage taken; `crit` for a critical hit). */
-    popup(id, amount, crit = false) {
+    popup(id, amount, crit = false, dir = 1) {
       const at = lastSeen.get(id);
-      if (at) popups.push({ id, text: crit ? `CRIT ${amount}!` : `-${amount}`, crit, born: performance.now(), x: at[0], y: at[1] });
+      if (at) popups.push({ id, text: crit ? `CRIT ${amount}!` : `-${amount}`, crit, born: performance.now(), x: at[0], y: at[1], arc: throwPopup(dir, crit) });
       if (popups.length > 30) popups.shift();
     },
     /** Where the world is drawn on the canvas (CSS px), clipped to the canvas. */

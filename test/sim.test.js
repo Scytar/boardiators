@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  spawnFighter, stepFighter, applyHit, knockDown, pin, hurtbox, findHits, chargedSections, chariotX, attackBox, pack, unpack,
+  spawnFighter, stepFighter, applyHit, knockDown, pin, hurtbox, canBeHit, ATTACKS, applyHitEffect, findHits, chargedSections, chariotX, attackBox, pack, unpack,
   NO_INPUT, PHYS, MP, FREEZE, timeFreeze, STATE_NAMES, SIM_DT, TIME_SCALE,
 } from '../src/arena/sim.js';
 import { colosseum } from './helpers.js';
@@ -18,7 +18,7 @@ const secs = (s) => Math.round(s / (SIM_DT * TIME_SCALE)); // game seconds → f
 const at = (x, y = WORLD.floorY) => Object.assign(spawnFighter('a', 0), { x, y });
 
 test('the states exist (8 basic, attacks, specials, fallen)', () => {
-  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down', 'summoning', 'attacking-2', 'attacking-3'].sort());
+  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'downed', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down', 'summoning', 'attacking-2', 'attacking-3'].sort());
 });
 
 test('idle ⇄ walking, facing follows the input', () => {
@@ -172,17 +172,111 @@ test('taunt: committed for its whole duration', () => {
   assert.equal(f.state, 'idle');
 });
 
-test('hit-recovery: knocked back, no control, then mercy invulnerability', () => {
+test('a hit that does not knock down: a stagger on the spot, no control, no mercy', () => {
   const f = at(400);
   applyHit(f, -1);
   assert.equal(f.state, 'hit-recovery');
+  assert.equal(f.grounded, true, 'no launch');
   run(f, I({ x: 1, jump: true }), 3);
   assert.equal(f.state, 'hit-recovery');
   assert.ok(f.x < 400 && f.vx < 0);
   assert.equal(f.facing, 1, 'faces the attacker');
-  run(f, I(), secs(PHYS.hitRecovery));
+  assert.equal(canBeHit(f), true, 'and can be hit again: that is how a combo follows up');
+  run(f, I(), secs(PHYS.flinchRecovery + 0.05));
   assert.notEqual(f.state, 'hit-recovery');
-  assert.ok(f.invuln > 0);
+  assert.equal(f.invuln, 0, 'no mercy afterwards');
+});
+
+test('knockdown: launched with no control until it lands, then untargetable while getting up, then a second of grace', () => {
+  const f = at(400);
+  applyHit(f, 1, true);
+  assert.equal(f.state, 'downed');
+  assert.equal(f.grounded, false);
+  assert.equal(f.invuln, 0, 'no mercy while it flies');
+  assert.equal(canBeHit(f), true, 'still hittable in the air (damage only)');
+  run(f, I({ x: -1, jump: true, jumpHeld: true, attack: true }), 5);
+  assert.equal(f.state, 'downed', 'no control in the air');
+  assert.ok(f.vx > 0, 'keeps flying away from the blow');
+  applyHit(f, 1, true); // hit again in the air: damage only, the same fall
+  assert.equal(f.state, 'downed');
+  let n = 0;
+  while (f.state === 'downed' && n++ < 300) run(f, I());
+  assert.equal(f.state, 'knocked-down', 'on landing it lies down');
+  assert.equal(f.dnd, true);
+  assert.equal(canBeHit(f), false, 'untargetable from the landing');
+  run(f, I({ attack: true, x: 1 }), secs(PHYS.downTime - 0.1));
+  assert.equal(f.state, 'knocked-down');
+  assert.equal(canBeHit(f), false);
+  run(f, I(), secs(0.2));
+  assert.notEqual(f.state, 'knocked-down', `up again after about ${PHYS.downTime}s`);
+  assert.ok(f.invuln > PHYS.getUpGrace * 0.9, 'and still untargetable for the grace second');
+  assert.equal(canBeHit(f), false);
+  run(f, I(), secs(PHYS.getUpGrace));
+  assert.equal(canBeHit(f), true, 'then fair game');
+  assert.equal(f.dnd, false);
+});
+
+test('knockdown: the grace after getting up stops with a time freeze, so freezing someone cannot burn it', () => {
+  const f = Object.assign(at(400), { invuln: PHYS.getUpGrace });
+  f.freeze = 0.5; // real seconds
+  run(f, I(), Math.round(0.5 / SIM_DT) - 1);
+  assert.equal(f.invuln, PHYS.getUpGrace, 'untouched while frozen');
+  run(f, I(), 3);
+  assert.ok(f.invuln < PHYS.getUpGrace, 'ticks again afterwards');
+  // and so does the getting up itself
+  const g = at(400);
+  applyHit(g, 1, true);
+  let n = 0;
+  while (g.state === 'downed' && n++ < 300) run(g, I());
+  const t0 = g.t;
+  g.freeze = 0.3;
+  run(g, I(), Math.round(0.3 / SIM_DT) - 1);
+  assert.equal(g.t, t0, 'the down timer waits too');
+});
+
+test('each attack knocks down always, only in the air, or never', () => {
+  const flags = (s) => [ATTACKS[s].knockdowns, ATTACKS[s].knockdownsInAir];
+  assert.deepEqual(flags('attacking'), [false, false], 'hit 1 never');
+  assert.deepEqual(flags('attacking-2'), [false, false], 'hit 2 never');
+  assert.deepEqual(flags('attacking-3'), [true, false], 'the finisher always');
+  assert.deepEqual(flags('jump-attacking'), [false, true], 'the jump attack only in the air');
+  assert.deepEqual(flags('dash-attacking'), [true, false], 'the dash attack always');
+  assert.deepEqual(flags('special'), [true, false], 'the spin always');
+  assert.deepEqual(flags('sweeping'), [true, false]);
+  assert.deepEqual(flags('plunging'), [true, false]);
+  for (const a of Object.values(ATTACKS)) assert.ok(typeof a.knockdowns === 'boolean' && typeof a.knockdownsInAir === 'boolean');
+  // the jump attack: a staggering blow on the ground, a knockdown in the air
+  const swing = () => Object.assign(at(400), { id: 'a', facing: 1, state: 'jump-attacking', t: PHYS.jumpAttackActive[0] + 0.02, atkId: 1, grounded: false });
+  const grounded = Object.assign(at(430), { id: 'v' });
+  const airborne = Object.assign(at(430, WORLD.floorY - 80), { id: 'v', grounded: false });
+  assert.equal(findHits([{ id: 'a', f: swing() }, { id: 'v', f: grounded }], new Set())[0].knockdown, false);
+  assert.equal(findHits([{ id: 'a', f: swing() }, { id: 'v', f: airborne }], new Set())[0].knockdown, true);
+  // the finisher and the chariot
+  const fin = Object.assign(at(400), { id: 'a', facing: 1, state: 'attacking-3', t: PHYS.attack3Active[0] + 0.02, atkId: 1 });
+  assert.equal(findHits([{ id: 'a', f: fin }, { id: 'v', f: Object.assign(at(440), { id: 'v' }) }], new Set())[0].knockdown, true);
+  const driver = Object.assign(at(300), { id: 'a', chariot: { id: 1, x0: 300, y: WORLD.floorY, dir: 1, age: 0.2 } });
+  const trampled = findHits([{ id: 'a', f: driver }, { id: 'v', f: Object.assign(at(420), { id: 'v' }) }], new Set());
+  assert.equal(trampled.length, 1);
+  assert.equal(trampled[0].kind, 'chariot');
+  assert.equal(trampled[0].knockdown, false, 'the third special never knocks down');
+  // applyHitEffect follows the event
+  const x = at(400);
+  applyHitEffect(x, { dir: 1, knockdown: false });
+  assert.equal(x.state, 'hit-recovery');
+  const y = at(400);
+  applyHitEffect(y, { dir: 1, knockdown: true });
+  assert.equal(y.state, 'downed');
+});
+
+test('knockdown state survives the network (pack/unpack)', () => {
+  const f = at(400);
+  applyHit(f, 1, true);
+  let n = 0;
+  while (f.state === 'downed' && n++ < 300) run(f, I());
+  const u = unpack(pack(f));
+  assert.equal(u.state, 'knocked-down');
+  assert.equal(u.dnd, true);
+  assert.equal(u.dur, PHYS.downTime);
 });
 
 test('findHits: one hit per swing per victim, not through invulnerability', () => {
@@ -193,7 +287,7 @@ test('findHits: one hit per swing per victim, not through invulnerability', () =
   run(a, I(), secs(0.1));
   const seen = new Set();
   const all = [{ id: 'a', f: a }, { id: 'b', f: b }, { id: 'c', f: c }];
-  assert.deepEqual(findHits(all, seen), [{ by: 'a', victim: 'b', dir: 1, ratio: 100, kind: 'chain' }]);
+  assert.deepEqual(findHits(all, seen), [{ by: 'a', victim: 'b', dir: 1, ratio: 100, knockdown: false }]);
   assert.deepEqual(findHits(all, seen), [], 'same swing does not hit twice');
   run(a, I(), secs(1));
   run(a, I({ attack: true }));
@@ -290,33 +384,39 @@ test('MP: no skill in the air; the spin deals 1', () => {
   assert.ok(g.mp > 95);
 });
 
-test('MP: hit while charging at least one section → charge lost, heavy hit recovery, longer mercy', () => {
+test('MP: hit while charging at least one section → charge lost, knocked down at once for the long getting-down', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
   const f = Object.assign(at(400), { mp: 90 });
   run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.5)); // ≈ 50 charged
   const charged = f.charge;
   const before = f.mp;
   assert.ok(charged > MP.section);
-  applyHit(f, 1);
+  applyHit(f, 1); // even a blow that would only stagger
   assert.equal(f.heavy, true);
   assert.ok(Math.abs(f.mp - (before - charged)) < 0.01, 'lost what was charged');
   assert.equal(f.charging, false);
-  run(f, I({ attackHeld: true }), secs(PHYS.hitRecovery + 0.05));
-  assert.equal(f.state, 'hit-recovery', 'still stunned (longer than a normal hit)');
-  run(f, I({ attackHeld: true }), secs(PHYS.heavyHitRecovery - PHYS.hitRecovery));
-  assert.notEqual(f.state, 'hit-recovery');
-  assert.ok(f.invuln > PHYS.heavyInvulnerable * 0.9, 'still invulnerable well after regaining control');
+  assert.equal(f.state, 'knocked-down', 'down at once: it does not wait to land');
+  assert.equal(f.grounded, false, 'still in the air, already getting down');
+  assert.equal(canBeHit(f), false, 'untargetable from that moment');
+  assert.equal(f.dur, PHYS.chargeDownTime);
+  run(f, I({ attackHeld: true }), secs(PHYS.chargeDownTime - 0.1));
+  assert.equal(f.state, 'knocked-down', 'the getting down takes the long time');
+  run(f, I({ attackHeld: true }), secs(0.2));
+  assert.notEqual(f.state, 'knocked-down');
+  assert.ok(f.invuln > PHYS.getUpGrace * 0.9, 'then the grace second');
   assert.equal(f.charging, false, 'holding the key from before does not restart the charge');
-  // Below the first section: a normal hit, MP kept
+  // Below the first section: a normal stagger, MP kept
   const g = Object.assign(at(400), { mp: 90 });
   run(g, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.5));
   applyHit(g, 1);
   assert.equal(g.heavy, false);
+  assert.equal(g.state, 'hit-recovery');
   assert.ok(g.mp >= 90);
-  // Exactly one full section charged: already heavy
+  // Exactly one full section charged: already enough
   const h = Object.assign(at(400), { mp: 90, charging: true, charge: MP.section });
   applyHit(h, 1);
   assert.equal(h.heavy, true);
+  assert.equal(h.state, 'knocked-down');
 });
 
 test('MP: charging does not slow you down and is not sent to other players', () => {
@@ -412,6 +512,7 @@ test('sweep strike: release 2 sections (holding a direction picks the side) → 
   knockDown(foe, sweep[0].dir);
   assert.equal(foe.state, 'knocked-down');
   assert.equal(foe.invuln, 0, 'no mercy: the plunge has to land');
+  assert.equal(canBeHit(foe), true, 'and a swept foe is still hittable');
   // untargetable through the whole move (a foe swinging at it misses)
   const swing = Object.assign(at(440), { id: 'sw', state: 'attacking', t: PHYS.attackActive[0] + 0.01, atkId: 1, facing: -1 });
   assert.equal(findHits([{ id: 'f', f }, { id: 'sw', f: swing }], new Set()).filter((h) => h.victim === 'f').length, 0);
@@ -440,7 +541,8 @@ test('sweep strike: release 2 sections (holding a direction picks the side) → 
   assert.equal(pinHit.ratio, 200);
   pin(foe, pinHit.dir);
   assert.equal(foe.state, 'knocked-down');
-  assert.ok(foe.invuln > 0);
+  assert.equal(foe.dnd, true, 'the pin is a knockdown: untargetable while it gets up');
+  assert.equal(canBeHit(foe), false);
   // stuck for 0.5 real seconds, and hittable meanwhile
   const swing2 = Object.assign(at(f.x + 40), { id: 'sw2', state: 'attacking', t: PHYS.attackActive[0] + 0.01, atkId: 1, facing: -1 });
   assert.equal(findHits([{ id: 'f', f }, { id: 'sw2', f: swing2 }], new Set()).filter((h) => h.victim === 'f').length, 1);
@@ -608,7 +710,7 @@ test('projectiles ignore the time freeze: a frozen caster\'s chariot keeps movin
   assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], new Set())[0]?.kind, 'chariot');
 });
 
-test('3-hit combo: presses chain through the buffer; hits 1–2 flinch, the finisher launches', () => {
+test('3-hit combo: presses chain through the buffer; hits 1–2 stagger, the finisher knocks down', () => {
   const a = Object.assign(at(400), { id: 'a', facing: 1 });
   const v = Object.assign(at(400 + PHYS.width + 30), { id: 'v' });
   const all = [{ id: 'a', f: a }, { id: 'v', f: v }];
@@ -620,8 +722,8 @@ test('3-hit combo: presses chain through the buffer; hits 1–2 flinch, the fini
     stepFighter(v, I());
     states.push(a.state);
     for (const h of findHits(all, seen)) {
-      hits.push(h.kind ?? 'full');
-      applyHit(v, h.dir, h.kind === 'chain');
+      hits.push(h.knockdown ? 'knockdown' : 'stagger');
+      applyHit(v, h.dir, h.knockdown);
     }
   };
   frame(I({ attack: true }));
@@ -641,18 +743,18 @@ test('3-hit combo: presses chain through the buffer; hits 1–2 flinch, the fini
     run(b, inp);
     stepFighter(w, I());
     for (const h of findHits(all2, seen2)) {
-      kinds.push([h.kind ?? 'full', b.state]);
-      applyHit(w, h.dir, h.kind === 'chain');
-      if (h.kind === 'chain') assert.equal(w.grounded, true, 'a flinch does not launch');
-      if (h.kind === 'chain') assert.equal(w.invuln, 0, 'and gives no mercy');
-      if (!h.kind) launched = !w.grounded && w.invuln > 0;
+      kinds.push([h.knockdown ? 'knockdown' : 'stagger', b.state]);
+      applyHit(w, h.dir, h.knockdown);
+      if (!h.knockdown) assert.equal(w.grounded, true, 'a stagger does not launch');
+      assert.equal(w.invuln, 0, 'no mercy after any blow');
+      if (h.knockdown) launched = !w.grounded && w.state === 'downed';
     }
   };
   tick(I({ attack: true }));
   for (let i = 0; i < secs(0.1); i++) tick(I({ attack: true })); // mashing (buffer)
   for (let i = 0; i < secs(1.2); i++) tick(I({ attack: true }));
-  assert.deepEqual(kinds.map((k) => k[0]), ['chain', 'chain', 'full'], JSON.stringify(kinds));
+  assert.deepEqual(kinds.map((k) => k[0]), ['stagger', 'stagger', 'knockdown'], JSON.stringify(kinds));
   assert.deepEqual(kinds.map((k) => k[1]), ['attacking', 'attacking-2', 'attacking-3']);
-  assert.equal(launched, true, 'the finisher launches, with mercy');
+  assert.equal(launched, true, 'the finisher launches the victim, who is downed');
   assert.ok(PHYS.attack3Active[0] > 0.1, 'with an anticipation before it');
 });

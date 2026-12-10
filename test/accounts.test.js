@@ -333,6 +333,25 @@ test('a signed-in player\'s worn items change their stats in the room (and a cli
   assert.equal(s.players[0].bonus.attack, 12.6);
 });
 
+test('sellMany: all or nothing, never a worn item, one payment', () => {
+  const db = openDb(':memory:');
+  const u = db.signUp(`sm${Math.random().toString(36).slice(2, 8)}`, 'secret pass').id;
+  const a = db.grantItem(u, { def: 'hands_1', rarity: 'common' });
+  const b = db.grantItem(u, { def: 'head_1', rarity: 'rare' });
+  const worn = db.grantItem(u, { def: 'body_1', rarity: 'epic' });
+  db.equip(u, worn.id, 'body');
+  const before = db.getProfile(u).gold;
+  assert.throws(() => db.sellMany(u, [a.id, worn.id]), /Take it off/);
+  assert.throws(() => db.sellMany(u, [a.id, 99999]), /do not own/);
+  assert.throws(() => db.sellMany(u, []), /Pick something/);
+  assert.equal(db.getProfile(u).gold, before, 'a refused sale changes nothing');
+  assert.equal(db.listItems(u).length, 3);
+  const want = sellValue({ def: 'hands_1', rarity: 'common', up: 0 }) + sellValue({ def: 'head_1', rarity: 'rare', up: 0 });
+  assert.equal(db.sellMany(u, [a.id, b.id, a.id]), want, 'a repeated id is counted once');
+  assert.equal(db.getProfile(u).gold, before + want);
+  assert.deepEqual(db.listItems(u).map((i) => i.id), [worn.id]);
+});
+
 test('API: equip, buy, upgrade, sell over HTTP; errors are plain messages', async () => {
   const { token, user, items } = await (await post('/auth/google', { credential: idToken({ sub: 'shop1', email: 's@ex.com', name: 'Shopper' }) })).json();
   assert.equal(items.length, 3, 'a new player gets a starter kit');

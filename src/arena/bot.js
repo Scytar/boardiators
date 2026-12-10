@@ -22,6 +22,8 @@ const HW = PHYS.width / 2;
 
 export const BOT_REACT = { normal: 0.32, hard: 0.14 }; // seconds between decisions
 // `difficulty` can also be a number: the seconds between decisions (the campaign's enemies, see arena/campaign.js).
+/** Hit-stunned, launched or lying down: no control. */
+const stunned = (f) => f.state === 'hit-recovery' || f.state === 'downed' || f.state === 'knocked-down';
 const isHard = (d) => d === 'hard' || (typeof d === 'number' && d <= 0.5);
 
 export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, rand = Math.random) {
@@ -32,7 +34,7 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   if (mem.charge) {
     const target = nearest(me, others);
     const enough = chargedSections(me.charge) >= mem.charge;
-    if (me.state === 'hit-recovery' || (!me.charging && mem.chargeT > 0.6) || enough) {
+    if (stunned(me) || (!me.charging && mem.chargeT > 0.6) || enough) {
       mem.charge = 0; // release
       mem.wait = 0.3;
       // holding towards the target on release: the sweep strike and the chariot go their way
@@ -64,7 +66,7 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   mem.wait = (typeof difficulty === 'number' ? difficulty : BOT_REACT[difficulty] ?? BOT_REACT.normal) * (0.75 + rand() * 0.5);
 
   const target = nearest(me, others);
-  if (!target || me.state === 'hit-recovery' || me.state === 'fallen') {
+  if (!target || stunned(me) || me.state === 'fallen') {
     Object.assign(mem, { x: 0, down: false });
     return { ...NO_INPUT };
   }
@@ -159,7 +161,7 @@ const platforms = () => MAP.platforms.map((line) => ({ x: line[0][0], w: line[li
 
 /** Reflexes: jump walls, leap over pits, keep going once committed to a leap. */
 function terrain(me, mem, out) {
-  if (me.state === 'fallen' || me.state === 'hit-recovery') return;
+  if (me.state === 'fallen' || stunned(me)) return;
   if (me.grounded && mem.x) {
     const ahead = me.x + mem.x * (HW + 26);
     const g = groundAt(ahead);

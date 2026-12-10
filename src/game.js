@@ -418,9 +418,9 @@ const handlers = {
   },
 
   // ---- match: the host's arena reports a sword hit (host only) ----
-  // kind: 'sweep' (knocked down, no damage) or 'pin' (the sweep strike's plunge).
+  // kind: 'sweep' (knocked down, no damage), 'pin' (the sweep strike's plunge) or 'chariot'. knockdown: this blow knocks the victim down.
   // dmg: whole HP, already worked out by the referee from attack, defense and crit (see arena/stats.js).
-  hit(s, { by, victim, dir, dmg = HP_PER_HEART, crit = false, kind }, sender, now) {
+  hit(s, { by, victim, dir, dmg = HP_PER_HEART, crit = false, kind, knockdown = false }, sender, now) {
     if (sender !== s.hostId) return 'Only the host referees hits';
     if (s.phase !== Phase.PLAYING) return 'Not playing';
     if (now < s.startsAt) return 'Not started';
@@ -430,12 +430,12 @@ const handlers = {
     if (s.campaign && isEnemyId(a.id) === isEnemyId(v.id)) return 'No friendly fire';
     if (allies(s, a.id, v.id)) return 'No friendly fire';
     if (s.campaign && s.campaign.phase !== 'fight' && s.campaign.phase !== 'clear') return 'Not fighting';
-    const k = ['sweep', 'pin', 'chariot', 'chain'].includes(kind) ? kind : undefined;
+    const k = ['sweep', 'pin', 'chariot'].includes(kind) ? kind : undefined;
     const damage = k === 'sweep' ? 0 : clamp(Math.round(Number(dmg)) || 1, 1, MAX_HIT);
     const isCrit = damage > 0 && crit === true;
     v.hp = Math.max(0, v.hp - damage);
     const seq = (s.lastHit?.seq ?? 0) + 1;
-    s.lastHit = { seq, by: a.id, victim: v.id, dir: dir < 0 ? -1 : 1, hp: v.hp, dmg: damage, ...(isCrit ? { crit: true } : {}), ...(k ? { kind: k } : {}) };
+    s.lastHit = { seq, by: a.id, victim: v.id, dir: dir < 0 ? -1 : 1, hp: v.hp, dmg: damage, ...(isCrit ? { crit: true } : {}), ...(k ? { kind: k } : {}), ...(knockdown === true ? { knockdown: true } : {}) };
     if (k === 'sweep') {
       log(s, `${a.name} swept ${v.name} off their feet`);
       return;

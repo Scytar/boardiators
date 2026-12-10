@@ -285,6 +285,10 @@ function matsLine(inv) {
   return el('p', 'sheet-mats', have.length ? have.map(([id, n]) => `${MATERIALS[id]?.icon ?? ''} ${n} ${MATERIALS[id]?.name ?? id}`).join(' · ') : 'No minerals yet: send your gladiator on an expedition (main menu) to bring some back.');
 }
 
+let sellMode = false; // the bag is picking items to sell
+const sellPick = new Set(); // ids picked in sell mode
+/** Leaves sell mode (after a confirmed sale). */
+export function endSellMode() { sellMode = false; sellPick.clear(); }
 let enchantFor = null; // id of the bag item whose enchant options are open
 
 /** Border + glow in the item's rarity colour; the glow grows with the rarity (styles.css: [data-rarity]). */
@@ -344,9 +348,18 @@ function renderBag(body, profile, inv) {
     renderBag(body, profile, inv);
   });
   sorter.append(pick);
+  const sellable = items.filter((i) => !i.slot);
+  for (const id of [...sellPick]) if (!sellable.some((i) => i.id === id)) sellPick.delete(id);
+  const sellToggle = el('button', 'ghost small sell-toggle' + (sellMode ? ' on' : ''), sellMode ? '✖ Cancel' : '💰 Sell');
+  sellToggle.type = 'button';
+  sellToggle.title = sellMode ? 'Leave sell mode' : 'Pick several items and sell them at once';
+  sellToggle.disabled = !sellable.length && !sellMode;
+  sellToggle.addEventListener('click', () => { sellMode = !sellMode; sellPick.clear(); enchantFor = null; renderBag(body, profile, inv); });
+  const bar = el('div', 'bag-bar');
+  bar.append(sorter, sellToggle);
   for (const it of items) {
     const buttons = [];
-    if (it.slot) buttons.push(button('Take off', () => inv.onUnequip(it.slot)));
+    if (sellMode) { /* no actions while picking */ } else if (it.slot) buttons.push(button('Take off', () => inv.onUnequip(it.slot)));
     else {
       const free = EQUIPMENT_SLOTS.map((s) => s[0]).filter((id) => fitsSlot(it, id));
       const target = free.find((id) => !inv.items.some((i) => i.slot === id)) ?? free[0];
@@ -358,28 +371,51 @@ function renderBag(body, profile, inv) {
     const mat = materialFor(requiredLevel(it));
     const mats = upgradeMaterials(it);
     const haveMat = inv.materials?.[mat] ?? 0;
-    const upBtn = button(cost ? `⬆ ${cost} 🪙 ${mats}${MATERIALS[mat].icon}` : 'Max', () => inv.onUpgrade(it.id), { disabled: !cost || gold < cost || haveMat < mats, title: cost ? `Upgrade to +${(it.up ?? 0) + 1}: ${cost} gold and ${mats} ${MATERIALS[mat].name} (you have ${haveMat}). Each level adds 10% of the base stats, max +${MAX_UPGRADE}` : 'Fully upgraded' });
+    const upBtn = button(cost ? `⬆ ${cost} 🪙 ${mats}${MATERIALS[mat].icon}` : 'Max', () => inv.onUpgrade(it.id, { title: `Upgrade to +${(it.up ?? 0) + 1}?`, text: `${itemName(it)} costs ${cost} gold and ${mats} ${MATERIALS[mat].name}. The gold and minerals are spent for good.`, ok: 'Upgrade' }), { disabled: !cost || gold < cost || haveMat < mats, title: cost ? `Upgrade to +${(it.up ?? 0) + 1}: ${cost} gold and ${mats} ${MATERIALS[mat].name} (you have ${haveMat}). Each level adds 10% of the base stats, max +${MAX_UPGRADE}` : 'Fully upgraded' });
     upBtn.classList.add('up');
-    buttons.push(upBtn);
-    if (RARITIES[it.rarity]?.enchants > 0) buttons.push(button('✨', () => { enchantFor = enchantFor === it.id ? null : it.id; renderBag(body, profile, inv); }, { title: 'Enchant' }));
-    if (!it.slot) buttons.push(button(`Sell ${sellValue(it)} 🪙`, () => inv.onSell(it.id)));
+    if (!sellMode) buttons.push(upBtn);
+    if (!sellMode && RARITIES[it.rarity]?.enchants > 0) buttons.push(button('✨', () => { enchantFor = enchantFor === it.id ? null : it.id; renderBag(body, profile, inv); }, { title: 'Enchant' }));
     const row = itemRow(it, buttons, { level, worn, points: profile.points, compare: compareSlots(it) });
-    if (it.slot) row.classList.add('worn');
+    if (sellMode) {
+      if (it.slot) { row.classList.add('worn', 'locked'); row.title = 'Worn items cannot be sold: take it off first'; }
+      else {
+        row.classList.add('sellable');
+        row.classList.toggle('picked', sellPick.has(it.id));
+        row.addEventListener('click', () => { if (sellPick.has(it.id)) sellPick.delete(it.id); else sellPick.add(it.id); renderBag(body, profile, inv); });
+      }
+    } else if (it.slot) row.classList.add('worn');
     else { row.draggable = true; row.addEventListener('dragstart', (e) => dragStart(e, it, 'bag')); row.addEventListener('dragend', dragEnd); }
     list.append(row);
-    if (enchantFor === it.id) {
+    if (!sellMode && enchantFor === it.id) {
       const opts = el('div', 'enchant-opts');
       for (const id of ENCHANT_IDS) {
         const c = enchantCost(it, id);
         const m = MATERIALS[mat];
         const label = c.error ? `${ENCHANTS[id].name}` : `${ENCHANTS[id].name} ${['', 'I', 'II', 'III'][c.level]}: ${c.gold} 🪙 ${c.materials}${m.icon}`;
-        opts.append(button(label, () => inv.onEnchant(it.id, id), { disabled: Boolean(c.error) || gold < c.gold || haveMat < c.materials, title: c.error ?? `${ENCHANTS[id].name}: +${ENCHANTS[id].per} ${STAT_ICON[ENCHANTS[id].stat]} ${STAT_LABEL[ENCHANTS[id].stat]} per level, scaled by the item's level` }));
+        opts.append(button(label, () => inv.onEnchant(it.id, id, { title: `${ENCHANTS[id].name}?`, text: `${itemName(it)}: ${label.replace(/^[^:]*: /, '') || ''} will be spent. An enchant replaces any enchant of the same kind.`, ok: 'Enchant' }), { disabled: Boolean(c.error) || gold < c.gold || haveMat < c.materials, title: c.error ?? `${ENCHANTS[id].name}: +${ENCHANTS[id].per} ${STAT_ICON[ENCHANTS[id].stat]} ${STAT_LABEL[ENCHANTS[id].stat]} per level, scaled by the item's level` }));
       }
       list.append(opts);
     }
   }
   if (!items.length) list.append(el('p', 'hint', 'Your bag is empty. Win matches to find items, or buy some in the shop.'));
-  body.replaceChildren(tabsBar(inv, 'bag', profile), matsLine(inv), sorter, list);
+  const parts = [tabsBar(inv, 'bag', profile), matsLine(inv), bar, list];
+  if (sellMode) {
+    const picked = sellable.filter((i) => sellPick.has(i.id));
+    const total = picked.reduce((n, i) => n + sellValue(i), 0);
+    const foot = el('div', 'sell-bar');
+    foot.append(el('span', 'sell-sum', picked.length ? `${picked.length} selected · ${total} 🪙` : 'Tap the items you want to sell'));
+    const all = button(picked.length === sellable.length ? 'Clear' : 'Select all', () => { if (picked.length === sellable.length) sellPick.clear(); else for (const i of sellable) sellPick.add(i.id); renderBag(body, profile, inv); });
+    const go = el('button', 'primary small', `Sell ${picked.length || ''} 🪙 ${total || ''}`.replace(/\s+/g, ' ').trim());
+    go.type = 'button';
+    go.disabled = !picked.length;
+    go.addEventListener('click', () => {
+      const names = picked.map((i) => itemName(i));
+      inv.onSellMany(picked.map((i) => i.id), { title: `Sell ${picked.length} item${picked.length === 1 ? '' : 's'}?`, text: `You get ${total} gold. This cannot be undone.`, lines: names.length > 8 ? [...names.slice(0, 7), `…and ${names.length - 7} more`] : names, ok: `Sell for ${total} 🪙`, danger: true });
+    });
+    foot.append(all, go);
+    parts.push(foot);
+  }
+  body.replaceChildren(...parts);
 }
 
 let shopKind = 'hands'; // which kind of item the shop shows

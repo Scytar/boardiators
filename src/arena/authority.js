@@ -22,7 +22,7 @@
 // rooms in one process, one at a time).
 
 import { computeDamage } from './stats.js';
-import { UNTARGETABLE, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, timeFreeze, applyHit, knockDown, pin, findHits, pack, PHYS, NO_INPUT } from './sim.js';
+import { canBeHit, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, timeFreeze, applyHitEffect, findHits, pack, PHYS, NO_INPUT } from './sim.js';
 import { monsterThink, MOVES, MOVE_BY_N, WINDUP, RECOVER, movesOf } from './monster.js';
 import { entityById, isEnemyId, spawnSlot, isClash, allies } from '../game.js';
 import { DIFFICULTIES, summonsOf, GATHER_MS, REVIVE_MS } from './campaign.js';
@@ -37,7 +37,7 @@ export const BANK_CAP = 6;
 const STARVE_TICKS = 30; // no input for half a second: the fighter just stands there (and falls)
 const HISTORY = 40;
 const AI_STALE_MS = 700; // the host's decisions older than this are ignored: the server thinks for itself again
-const MOVE_CANCEL = new Set(['hit-recovery', 'knocked-down', 'fallen', 'stuck']);
+const MOVE_CANCEL = new Set(['hit-recovery', 'downed', 'knocked-down', 'fallen', 'stuck']);
 
 let active = null; // whose map/tuning the sim globals currently hold
 let activeMap = null;
@@ -232,7 +232,7 @@ export class Authority {
     const kind = this.player(F.f.id)?.kind;
     const m = MOVES[moveId];
     if (!m || F.move || (F.cd[m.id] ?? 0) > now || !movesOf(kind).includes(m)) return;
-    if (['hit-recovery', 'knocked-down', 'fallen', 'stuck'].includes(F.f.state)) return;
+    if (MOVE_CANCEL.has(F.f.state)) return;
     const foes = this.fightersFor(F.f.id).filter((f) => f.state !== 'fallen');
     let best = null;
     for (const f of foes) if (!best || Math.abs(f.x - F.f.x) < Math.abs(best.x - F.f.x)) best = f;
@@ -286,17 +286,18 @@ export class Authority {
     const f = F.f;
     const m = mv.m;
     const victims = this.fightersFor(id).filter((v) => v.state !== 'fallen');
-    const hit = (v) => {
+    const hit = (v, last = false) => {
       if (mv.hit.has(v.id) || (this.mercyUntil.get(v.id) ?? 0) > now || !this.player(v.id)?.alive) return;
       mv.hit.add(v.id);
       const { dmg, crit } = computeDamage(m.ratio, this.player(id)?.stats, this.player(v.id)?.stats);
-      const mercy = m.kind === 'sweep' ? 0 : PHYS.invulnerable;
-      if (mercy) this.mercyUntil.set(v.id, now + (mercy * 1000) / TIME_SCALE);
-      this.dispatch({ type: 'hit', by: id, victim: v.id, dir: Math.sign(v.x - f.x) || f.facing, dmg, crit, kind: m.kind });
+      this.mercyUntil.set(v.id, now + (PHYS.hitGuard * 1000) / TIME_SCALE);
+      // the same two properties as a gladiator's attack: `knockdowns` always, `knockdownsInAir` only off the ground, and a multi-hit move can knock down on its last hit only (`knockdownsLast`)
+      const knockdown = Boolean(m.knockdowns || (m.knockdownsInAir && !v.grounded) || (m.knockdownsLast && last));
+      this.dispatch({ type: 'hit', by: id, victim: v.id, dir: Math.sign(v.x - f.x) || f.facing, dmg, crit, knockdown });
       this.onState();
     };
     for (const v of victims) {
-      if (UNTARGETABLE.has(v.state)) continue;
+      if (!canBeHit(v)) continue;
       const dx = v.x - f.x;
       const dy = v.y - f.y;
       if (m.shape === 'ring') {
@@ -306,7 +307,7 @@ export class Authority {
         if (n > mv.shots) {
           mv.shots = n;
           mv.hit.clear();
-          if (Math.sign(dx) === mv.dir && Math.abs(dx) <= m.w && dy > -m.h && dy < 30) hit(v);
+          if (Math.sign(dx) === mv.dir && Math.abs(dx) <= m.w && dy > -m.h && dy < 30) hit(v, n === m.hits.length);
         }
       } else if (Math.abs(dx) <= PHYS.width + 30 && Math.abs(dy) <= m.h) hit(v); // a body slam
     }
@@ -429,12 +430,12 @@ export class Authority {
         if (!this.player(hit.victim)?.alive || !this.player(hit.by)?.alive) continue;
         if (st.campaign && isEnemyId(hit.by) === isEnemyId(hit.victim)) continue; // one team: no friendly fire
         if (allies(st, hit.by, hit.victim)) continue; // Team Clash too
-        // a sweep gives no mercy (the plunge has to land); the pin's lasts while they lie there
-        const mercy = hit.kind === 'sweep' || hit.kind === 'chain' ? 0 : hit.kind === 'pin' ? PHYS.invulnerable + PHYS.knockedDownTime - PHYS.pinnedAt : PHYS.invulnerable;
-        if (mercy) this.mercyUntil.set(hit.victim, now + (mercy * 1000) / TIME_SCALE);
+        // no mercy any more: a down makes the victim untargetable itself. This is only a short guard against a rewound
+        // body (lag compensation) being hit twice by the same blow.
+        this.mercyUntil.set(hit.victim, now + (PHYS.hitGuard * 1000) / TIME_SCALE);
         // attack_ratio × attack × 1/(100 + defense), see arena/stats.js
         const { dmg, crit } = computeDamage(hit.ratio, this.player(hit.by)?.stats, this.player(hit.victim)?.stats);
-        this.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg, crit, kind: hit.kind });
+        this.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg, crit, knockdown: hit.knockdown, kind: hit.kind });
         this.onState();
       }
     }
@@ -462,7 +463,7 @@ export class Authority {
     if (!h || h.seq <= this.lastHitSeq) return;
     this.lastHitSeq = h.seq;
     const F = this.fighters.get(h.victim);
-    if (F && !h.fall) (h.kind === 'sweep' ? knockDown : h.kind === 'pin' ? pin : (f, d) => applyHit(f, d, h.kind === 'chain'))(F.f, h.dir);
+    if (F && !h.fall) applyHitEffect(F.f, h);
   }
 
   /** What `id` is told every snapshot: the others (compact), its own fighter in full, and the last input it was simulated with. */

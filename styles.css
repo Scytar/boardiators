@@ -885,3 +885,17 @@ img.sheet-slot-icon { opacity: 0.4; filter: grayscale(0.6) brightness(0.8); }
 #sheet-side .enchant-opts, #sheet-side .bag-empty { grid-column: 1 / -1; }
 .item-actions { flex-wrap: wrap; }
 .item-actions button { flex: 1 1 auto; min-width: max-content; font-size: 0.8rem; padding: 5px 8px; }
+
+/* ---- Sell mode and the confirmation dialog (v0.58) ---- */
+.bag-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bag-bar .bag-sort { flex: 1 1 auto; min-width: 0; }
+.sell-toggle { flex: none; }
+.sell-toggle.on { border-color: #e0564a; color: #ffb4ac; }
+.item-row.sellable { cursor: pointer; position: relative; }
+.item-row.sellable:hover { filter: brightness(1.15); }
+.item-row.picked { outline: 3px solid #f2b632; outline-offset: 1px; background: rgba(242, 182, 50, 0.14); }
+.item-row.picked::after { content: '✔'; position: absolute; top: 6px; right: 8px; width: 1.4rem; height: 1.4rem; display: grid; place-items: center; border-radius: 50%; background: #f2b632; color: #1b1206; font-weight: 800; }
+.sell-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 10px; border: 2px solid #9a7430; border-radius: 10px; background: rgba(12, 10, 18, 0.96); box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.5); }
+.sell-bar .sell-sum { flex: 1; font-weight: 700; }
+.confirm-lines { max-height: 40vh; overflow-y: auto; margin: 8px 0; padding-left: 1.2rem; font-size: 0.9rem; text-align: left; }
+#confirm-ok.danger { background: linear-gradient(#e0564a, #a52f26); border-color: #ffb4ac; color: #fff; }

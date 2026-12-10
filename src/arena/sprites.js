@@ -36,8 +36,6 @@ export const ANIMS = {
   // frames 1–3 cover PHYS.dashAttackActive (0.07–0.25 s), then a long recovery
   'dash-attacking': { row: 9, durs: [0.07, 0.06, 0.06, 0.06, 0.3, PHYS.dashAttackTime - 0.55], loop: false },
   'hit-recovery': { row: 10, durs: [0.12, 0.14, 0.12], loop: false },
-  // hit while charging: same frames, held much longer (PHYS.heavyHitRecovery)
-  'hit-recovery-heavy': { row: 10, durs: [0.2, 0.4, PHYS.heavyHitRecovery - 0.6], loop: false },
   // the special: one spin is 8 frames, played twice
   special: { row: 11, durs: Array(16).fill(PHYS.specialTime / 16), cols: [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7], loop: false },
   // the sweep strike. Sweep: frames 1–3 cover PHYS.sweepActive (0.08–0.2 s)
@@ -55,8 +53,8 @@ export const ANIMS = {
 // Debug tuning can change how long moves last; the animations stretch to match.
 const TIMED_BY = {
   dashing: 'dashTime', 'jump-dashing': 'dashTime', attacking: 'attackTime', 'attacking-2': 'attack2Time', 'attacking-3': 'attack3Time', taunting: 'tauntTime',
-  'jump-attacking': 'jumpAttackTime', 'dash-attacking': 'dashAttackTime', 'hit-recovery': 'hitRecovery',
-  'hit-recovery-heavy': 'heavyHitRecovery', special: 'specialTime', sweeping: 'sweepTime', stuck: 'stuckTime',
+  'jump-attacking': 'jumpAttackTime', 'dash-attacking': 'dashAttackTime', 'hit-recovery': 'flinchRecovery',
+  special: 'specialTime', sweeping: 'sweepTime', stuck: 'stuckTime',
   'knocked-down': 'knockedDownTime', summoning: 'summonTime',
 };
 const BASE_DURS = Object.fromEntries(Object.entries(ANIMS).map(([n, a]) => [n, a.durs.slice()]));
@@ -73,13 +71,14 @@ export function rebuildAnims() {
 export function pickFrame(f, time) {
   let name = f.state;
   if (name === 'jumping') name = f.vy < 0 ? 'jump-up' : 'jump-fall';
-  if (name === 'hit-recovery' && f.heavy) name = 'hit-recovery-heavy';
+  if (name === 'downed') name = 'hit-recovery'; // launched: the hurt frames, held until it lands
   const a = ANIMS[name] ?? ANIMS.idle;
   const total = a.durs.reduce((s, d) => s + d, 0);
   // Looping animations run on the wall clock (slowed to the game's pace) so
   // they keep moving; the rest on time-in-state (already game time).
   const clock = ((time / 1000) * TIME_SCALE) % total;
   let t = a.loop || name === 'jump-fall' ? clock : Math.min(f.t ?? 0, total - 1e-6);
+  if (name === 'knocked-down' && f.dur > 0 && !a.loop) t = Math.min((f.t ?? 0) * (total / f.dur), total - 1e-6); // a down can be longer (MP-charge break) or shorter than a sweep: stretch the animation to fit
   let i = 0;
   while (i < a.durs.length - 1 && t >= a.durs[i]) t -= a.durs[i++];
   return { row: a.row, col: a.cols ? a.cols[i] : i };

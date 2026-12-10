@@ -57,7 +57,7 @@ export function animFor(man, f) {
   else if (s === 'dashing' || s === 'jump-dashing' || s === 'dash-attacking') name = pick('charge', 'retreat_hop', 'attack', 'walk');
   else if (s === 'summoning' || s === 'special') name = pick('summon', 'roar', 'attack');
   else if (s === 'attacking' || s === 'attacking-2' || s === 'attacking-3' || s === 'jump-attacking' || s === 'sweeping' || s === 'plunging') name = pick('attack');
-  else if (s === 'hit-recovery') name = pick('hurt', 'idle');
+  else if (s === 'hit-recovery' || s === 'downed') name = pick('hurt', 'idle');
   else if (s === 'knocked-down' || s === 'stuck') name = pick('knocked_down', 'hurt', 'idle');
   else if (s === 'jumping') name = pick('walk', 'idle');
   else name = pick('idle');

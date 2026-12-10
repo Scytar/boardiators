@@ -20,8 +20,8 @@ import { VERSION } from './version.js';
 import { startMusic, setMusicVolume, setMusicMuted, musicVolume, isMusicMuted, musicHardDream, musicToDream, musicToMain, musicDebug } from './music.js';
 import { heartsOf, buildStats, STAT_DEFS, BOT_HP } from './arena/stats.js';
 import { XP, loadProfile, saveProfile, addXp, movePoint, levelOf, pointsForLevel, pointsSpent, sanitizePoints } from './arena/progression.js';
-import { renderSheet } from './sheet.js';
-import { renderRefine } from './refine-ui.js';
+import { renderSheet, endSellMode } from './sheet.js';
+import { renderRefine, clearFodder } from './refine-ui.js';
 import { EXPEDITIONS } from './arena/expeditions.js';
 import { itemName, MATERIALS } from './arena/items.js';
 import { renderExpeditions, tickTimers } from './expedition-ui.js';
@@ -531,6 +531,7 @@ leaveDialog.addEventListener('close', () => { if (leaveDialog.returnValue === 'l
 // Room hotkeys: Esc = leave (asks first; Esc again on the prompt stays), P = ready / start, C = character
 addEventListener('keydown', (e) => {
   if (!$('[data-screen=lobby]').classList.contains('active') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (confirmDialog.open) return; // the confirmation handles its own Esc
   if (sheetDialog.open) { if (e.key === 'Escape' || (e.key.toLowerCase() === 'c' && !(document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)))) { e.preventDefault(); sheetDialog.close(); } return; } // the character page: Esc / C go back
   if (!mapPage.hidden) { if (e.key === 'Escape') { e.preventDefault(); mapPage.hidden = true; } return; } // the arena page: Esc goes back
   if (leaveDialog.open) { if (e.key === 'Escape') { e.preventDefault(); leaveDialog.close(); } return; } // Esc again: stay
@@ -957,7 +958,7 @@ function actionSounds(id, f) {
   else if (f.state === 'sweeping') sfx.sweep();
   else if (f.state === 'summoning') sfx.chariot();
   else if (f.state === 'stuck') sfx.impact();
-  else if (f.state === 'knocked-down' && was !== 'knocked-down') sfx.thud();
+  else if (f.state === 'knocked-down' && was !== 'knocked-down') (f.heavy ? sfx.mpBreak : sfx.thud)(); // an MP-charge break goes down at once, in the air
   else if (f.state === 'hit-recovery' && f.heavy) sfx.mpBreak();
   else if (f.state === 'taunting') sfx.taunt();
 }
@@ -1075,7 +1076,7 @@ function playStateSounds(prev, next) {
   // floating damage numbers (gold and bigger for a critical hit)
   const hit = next.lastHit;
   if (hit && hit.seq > (prev.lastHit?.seq ?? 0) && hit.dmg > 0 && next.phase !== Phase.LOBBY) {
-    renderer.popup(hit.victim, hit.dmg, Boolean(hit.crit));
+    renderer.popup(hit.victim, hit.dmg, Boolean(hit.crit), hit.dir);
     if (hit.crit) sfx.crit();
   }
 
@@ -1625,7 +1626,25 @@ account.init().then(() => {
 let sheetTab = 'char'; // 'char' | 'bag' | 'shop' (signed in)
 
 /** Items, gold and gear are decided by the server: ask, show its answer, and tell the room (it reads my worn items from the database). */
-async function itemAction(fn) {
+// ---- confirmation for what cannot be undone (selling, upgrading, enchanting, refining) ----
+const confirmDialog = $('#confirm-dialog');
+/** ask: { title, text, lines?, ok, danger? } -> Promise<boolean> (Esc or Cancel: false) */
+function confirmAction(ask) {
+  $('#confirm-title').textContent = ask.title;
+  $('#confirm-text').textContent = ask.text ?? '';
+  $('#confirm-lines').replaceChildren(...(ask.lines ?? []).map((t) => Object.assign(document.createElement('li'), { textContent: t })));
+  const ok = $('#confirm-ok');
+  ok.textContent = ask.ok ?? 'OK';
+  ok.classList.toggle('danger', Boolean(ask.danger));
+  confirmDialog.returnValue = '';
+  return new Promise((resolve) => {
+    confirmDialog.addEventListener('close', () => resolve(confirmDialog.returnValue === 'yes'), { once: true });
+    confirmDialog.showModal();
+  });
+}
+
+async function itemAction(fn, ask = null) {
+  if (ask && !(await confirmAction(ask))) return;
   try {
     await fn();
     profile = account.profile;
@@ -1654,11 +1673,11 @@ function drawSheet() {
     onTab: (t) => { sheetTab = t; drawSheet(); },
     onEquip: (id, slot) => itemAction(() => account.equip(id, slot)),
     onUnequip: (slot) => itemAction(() => account.unequip(slot)),
-    onUpgrade: (id) => itemAction(() => account.upgrade(id)),
-    onSell: (id) => itemAction(() => account.sell(id)),
+    onUpgrade: (id, ask) => itemAction(() => account.upgrade(id), ask),
+    onSellMany: (ids, ask) => itemAction(() => account.sellMany(ids), ask).then(() => { if (!account.items.some((i) => ids.includes(i.id))) endSellMode(); drawSheet(); }),
     onBuy: (def) => itemAction(() => account.buy(def)),
     onCraft: (def) => itemAction(() => account.craft(def)),
-    onEnchant: (id, e) => itemAction(() => account.enchant(id, e)),
+    onEnchant: (id, e, ask) => itemAction(() => account.enchant(id, e), ask),
     materials: account.materials,
   });
   const side = $('#sheet-side');
@@ -1710,7 +1729,9 @@ const refinePage = $('#refine-page');
 function drawRefine() {
   renderRefine($('#refine-body'), {
     items: account.items,
-    onRefine: async (id, ids) => {
+    onRefine: async (id, ids, ask) => {
+      if (!(await confirmAction(ask))) return;
+      clearFodder();
       try {
         await account.refine(id, ids);
         profile = account.profile;

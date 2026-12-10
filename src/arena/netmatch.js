@@ -17,7 +17,7 @@
 //   const m = startNetMatch({ session, input });
 //   m.pump();  m.view();  m.onState(state);  m.me();  m.stop();
 
-import { SIM_DT, spawnFighter, stepFighter, timeFreeze, applyHit, knockDown, pin, unpack } from './sim.js';
+import { SIM_DT, spawnFighter, stepFighter, timeFreeze, applyHitEffect, unpack } from './sim.js';
 import { applyTuning } from './tuning.js';
 import { setMap } from './sim.js';
 import { spawnSlot } from '../game.js';
@@ -194,7 +194,7 @@ export function startNetMatch({ session, input, clock = () => performance.now(),
       if (h && h.seq > lastHitSeq) {
         lastHitSeq = h.seq;
         // The server already knocked me back; do it here too, at once, instead of waiting for the next snapshot.
-        if (h.victim === myId && !h.fall) (h.kind === 'sweep' ? knockDown : h.kind === 'pin' ? pin : (f, d) => applyHit(f, d, h.kind === 'chain'))(mine, h.dir);
+        if (h.victim === myId && !h.fall) applyHitEffect(mine, h);
       }
     },
     /** My own fighter (the predicted one). */
