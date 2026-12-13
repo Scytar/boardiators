@@ -15,7 +15,7 @@ import { TEAMS } from '../game.js';
 
 /** Outline colour by relation to the viewer: white = you, blue = allies, red = enemies. */
 const OUTLINE = { me: '#ffffff', ally: '#3b9bff', enemy: '#ff3b3b' };
-import { MAP, PHYS, MP, CAMERA, TIME_SCALE, ATTACKS, attackBox, chariotX, groundAt, platformY } from './sim.js';
+import { MAP, PHYS, MP, CAMERA, TIME_SCALE, ATTACKS, attacksOf, attackBox, chariotX, arrowX, arrowY, arrowVy, ARROW, groundAt, platformY } from './sim.js';
 import { paintColosseum } from './colosseum.js';
 import { paintRuins, drawRuinsLight, drawRuinsFront } from './ruins.js';
 import { onBackdrop } from './backdrops.js';
@@ -96,6 +96,7 @@ export const STATE_LABEL = {
   'jump-attacking': 'JUMP-ATTACK',
   'dash-attacking': 'DASH-ATTACK',
   special: 'SPECIAL',
+  volley: 'VOLLEY',
   sweeping: 'SWEEP',
   leaping: 'LEAP',
   plunging: 'PLUNGE',
@@ -292,7 +293,7 @@ export function createRenderer(canvas) {
     g.fill();
 
     if (me) drawCharge(f, time); // only you see your own charge
-    if (f.state === 'special') drawSpin(f, player.color, true);
+    if (f.state === 'special' && !(f.weapon && f.weapon !== 'sword')) drawSpin(f, player.color, true);
     if (player.kind && f.mph === 1) drawTelegraph(f, time);
     if (player.kind) { // a campaign creature: drawn in code (creatures.js)
       g.save();
@@ -316,7 +317,8 @@ export function createRenderer(canvas) {
     else drawBox(f, player, me, rel, blink, x, y, w, h);
     drawSlash(f, player.color);
     drawSkillFx(f, player.color);
-    if (f.state === 'special') drawSpin(f, player.color, false);
+    if (f.state === 'special' && !(f.weapon && f.weapon !== 'sword')) drawSpin(f, player.color, false);
+    drawWeaponFx(f, player.color, time);
     drawOverhead({ f, player, me, say }, player.kind ? f.y - ((creatureSheets[player.kind] ? SHEET_HEIGHT : CREATURE_HEIGHT)[player.kind] ?? PHYS.height) : y);
   }
 
@@ -386,7 +388,7 @@ export function createRenderer(canvas) {
   }
 
   function drawCharge(f, time) {
-    const lv = f.charging ? 1 + Math.floor(f.charge / MP.section) : 0;
+    const lv = f.charging && f.holdT >= MP.showAfter ? 1 + Math.floor(f.charge / MP.section) : 0;
     if (!lv) return;
     const pulse = 0.75 + 0.25 * Math.sin(time / 90);
     const r = 34 + 10 * Math.min(lv, 4);
@@ -446,10 +448,19 @@ export function createRenderer(canvas) {
     'attacking-2': { from: -5, to: -165, r: 92, ry: 16, fwd: 6, up: 0.52 }, // front → behind, along the far side
     'attacking-3': { from: -115, to: 80, r: 96, fwd: 10, up: 0.62 }, // top → bottom
   };
+  // The axe's chops: tall, heavy arcs (the spear and the bow have their own effects, see drawWeaponFx).
+  const AXE_SLASHES = {
+    attacking: { from: -125, to: 55, r: 104, fwd: 6, up: 0.75 },
+    'attacking-2': { from: -125, to: 55, r: 104, fwd: 6, up: 0.75 },
+    'attacking-3': { from: -140, to: 90, r: 120, fwd: 10, up: 0.85 },
+    'jump-attacking': { from: -120, to: 80, r: 100, fwd: 8, up: 0.6 },
+    'dash-attacking': { from: 60, to: -130, r: 120, fwd: 20, up: 0.8 },
+  };
   function drawSlash(f, color) {
-    const sl = SLASHES[f.state];
+    const w = f.weapon ?? 'sword';
+    const sl = w === 'sword' ? SLASHES[f.state] : w === 'axe' ? AXE_SLASHES[f.state] : null;
     if (!sl) return;
-    const [a0, a1] = ATTACKS[f.state].active;
+    const [a0, a1] = attacksOf(f)[f.state].active;
     const fade = 0.14; // the trail lingers a little after the hit window
     if (f.t < a0 || f.t > a1 + fade) return;
     const p = Math.min(1, (f.t - a0) / (a1 - a0));
@@ -484,12 +495,104 @@ export function createRenderer(canvas) {
     g.restore();
   }
 
+  /** The spear's thrust streak, the axe's ground slam and the bow's draw flash (the arrows themselves: drawArrows). */
+  function drawWeaponFx(f, color, time) {
+    const w = f.weapon;
+    if (!w || w === 'sword') return;
+    const m = attacksOf(f)[f.state];
+    if (!m) return;
+    if (w === 'spear') {
+      const box = attackBox(f);
+      if (!box) return;
+      const [a0, a1] = m.active;
+      const p = Math.min(1, (f.t - a0) / Math.max(0.01, a1 - a0));
+      const tip = f.facing > 0 ? box.x + box.w : box.x; // the lance's point...
+      const tail = f.facing > 0 ? box.x : box.x + box.w;
+      const x0 = tail + (tip - tail) * Math.max(0, p - 0.6);
+      const y = box.y + box.h / 2;
+      g.save();
+      g.globalAlpha = 0.85;
+      g.fillStyle = color;
+      g.beginPath();
+      g.moveTo(x0, y); g.lineTo(tip, y - 3 + 3 * (1 - p)); g.lineTo(tip + f.facing * 14, y); g.lineTo(tip, y + 3 - 3 * (1 - p)); g.closePath();
+      g.fill();
+      g.globalAlpha = 1;
+      g.strokeStyle = '#fffaf0';
+      g.lineWidth = 3;
+      g.beginPath(); g.moveTo(x0 + (tip - x0) * 0.3, y); g.lineTo(tip + f.facing * 14, y); g.stroke();
+      g.restore();
+    } else if (w === 'axe' && f.state === 'special') {
+      const [a0, a1] = m.active;
+      const fade = 0.25;
+      if (f.t < a0 || f.t > a1 + fade) return;
+      const p = Math.min(1, (f.t - a0) / (a1 - a0 + fade));
+      g.save();
+      g.globalAlpha = 1 - p;
+      g.strokeStyle = '#ffe9b0';
+      g.lineWidth = 6 - 3 * p;
+      g.beginPath();
+      g.ellipse(f.x, f.y - 6, 40 + 90 * p, 8 + 8 * p, 0, 0, Math.PI * 2);
+      g.stroke();
+      g.restore();
+    } else if (w === 'bow' && m.shoot) {
+      const first = m.shoot[0].at;
+      if (f.t > first + 0.18) return;
+      const pull = Math.min(1, f.t / first); // the bow draws, then snaps
+      g.save();
+      g.strokeStyle = color;
+      g.lineWidth = 4;
+      g.globalAlpha = 0.9;
+      g.translate(f.x + f.facing * 24, f.y - PHYS.height * 0.62);
+      g.scale(f.facing, 1);
+      g.beginPath();
+      g.arc(-6, 0, 26, -1.1, 1.1); // the bow
+      g.stroke();
+      g.strokeStyle = '#fffaf0';
+      g.lineWidth = 1.5;
+      g.beginPath(); // the string, drawn back until the release
+      g.moveTo(-6 + 11, -23);
+      g.lineTo(f.t > first ? 5 : 5 - 22 * pull, 0);
+      g.lineTo(-6 + 11, 23);
+      g.stroke();
+      g.restore();
+    }
+  }
+
+  /** Arrows in flight: a shaft with a head and fletching, a short glow trail behind. */
+  function drawArrows(f, color) {
+    for (const a of f.arrows ?? []) {
+      const hx = arrowX(a);
+      const hy = arrowY(a);
+      g.save();
+      g.translate(hx, hy);
+      g.scale(a.dir, 1);
+      g.rotate(Math.atan2(arrowVy(a), Math.abs(a.speed))); // it points where it's going: nose down as it falls
+      const grad = g.createLinearGradient(-ARROW.len * 1.6, 0, 0, 0);
+      grad.addColorStop(0, 'rgba(255,255,255,0)');
+      grad.addColorStop(1, color);
+      g.strokeStyle = grad;
+      g.lineWidth = 5;
+      g.globalAlpha = 0.55;
+      g.beginPath(); g.moveTo(-ARROW.len * 1.6, 0); g.lineTo(0, 0); g.stroke();
+      g.globalAlpha = 1;
+      g.strokeStyle = '#e8d9b5';
+      g.lineWidth = 2.5;
+      g.beginPath(); g.moveTo(-ARROW.len, 0); g.lineTo(-4, 0); g.stroke();
+      g.fillStyle = '#fffaf0';
+      g.beginPath(); g.moveTo(0, 0); g.lineTo(-10, -5); g.lineTo(-10, 5); g.closePath(); g.fill();
+      g.strokeStyle = color;
+      g.lineWidth = 2;
+      g.beginPath(); g.moveTo(-ARROW.len, 0); g.lineTo(-ARROW.len - 6, -5); g.moveTo(-ARROW.len, 0); g.lineTo(-ARROW.len - 6, 5); g.stroke();
+      g.restore();
+    }
+  }
+
   /** The sweep strike's effects: the sweep along the ground, the plunge's streak, the impact; dust when knocked down. */
   function drawSkillFx(f, color) {
     const st = f.state;
     g.save();
     if (st === 'sweeping') {
-      const [a0, a1] = ATTACKS.sweeping.active;
+      const [a0, a1] = attacksOf(f).sweeping.active;
       const fade = 0.1;
       if (f.t >= a0 && f.t <= a1 + fade) {
         const p = Math.min(1, (f.t - a0) / (a1 - a0));
@@ -1032,7 +1135,7 @@ export function createRenderer(canvas) {
       const y1 = Math.min(viewH, viewH / 2 + (MAP.height - camera.cy) * camera.zoom);
       return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
     },
-    draw({ fighters, time = performance.now(), follow = null, sign = null }) {
+    draw({ fighters, ghosts = [], time = performance.now(), follow = null, sign = null }) {
       resize();
       camera.update(viewW, viewH, follow, time);
       g.save();
@@ -1049,7 +1152,9 @@ export function createRenderer(canvas) {
         drawFighter(fd, time);
       }
       drawWaves(time);
-      for (const fd of order) if (fd.f.chariot) drawChariot(fd.f.chariot, time); // ethereal: over everyone
+      const flying = ghosts.length ? [...order, ...ghosts] : order; // ghosts: the dead, whose projectiles are still in the air
+      for (const fd of flying) if (fd.f.chariot) drawChariot(fd.f.chariot, time); // ethereal: over everyone
+      for (const fd of flying) if (fd.f.arrows?.length) drawArrows(fd.f, fd.player.color);
       drawPopups(order, time);
       drawWorldFront(time);
       g.restore();

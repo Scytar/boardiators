@@ -16,6 +16,7 @@ import { sanitizeTuning, tuningCount, fallDamageFor, statOverridesFor } from './
 import { buildStats, HP_PER_HEART, STAT_DEFS, BOT_HP } from './arena/stats.js';
 import { sanitizePoints, growthBonus, MAX_LEVEL } from './arena/progression.js';
 import { ITEM_STATS } from './arena/items.js';
+import { WEAPON_IDS } from './arena/weapons.js';
 import { MISSIONS, MISSION_IDS, DEFAULT_MISSION, DIFFICULTY_IDS, ENEMY_KINDS, summonsOf, stageOf, stageCount, isBossStage, enemyBonus, GATHER_MS } from './arena/campaign.js';
 
 // All tunable numbers live here.
@@ -334,6 +335,7 @@ const handlers = {
       if (Number.isFinite(v) && v > 0) gear[k] = Math.min(v, 5000);
     }
     p.gear = gear;
+    p.weapon = WEAPON_IDS.includes(bonus?.weapon) ? bonus.weapon : 'sword'; // the worn Weapon item decides the moves
     p.bonus = mergeBonus(p.pointBonus ?? growthBonus(p.level), gear);
     Object.assign(p, vitals(s.settings.maxHp, {}, p.bonus));
   },
@@ -426,7 +428,7 @@ const handlers = {
     if (now < s.startsAt) return 'Not started';
     const a = entityById(s, by);
     const v = entityById(s, victim);
-    if (!a?.alive || !v?.alive || a.id === v.id) return 'Invalid hit';
+    if (!a || !v?.alive || a.id === v.id || (!a.alive && !['arrow', 'chariot'].includes(kind))) return 'Invalid hit'; // a dead fighter's arrows and chariot still count
     if (s.campaign && isEnemyId(a.id) === isEnemyId(v.id)) return 'No friendly fire';
     if (allies(s, a.id, v.id)) return 'No friendly fire';
     if (s.campaign && s.campaign.phase !== 'fight' && s.campaign.phase !== 'clear') return 'Not fighting';

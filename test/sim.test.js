@@ -18,7 +18,7 @@ const secs = (s) => Math.round(s / (SIM_DT * TIME_SCALE)); // game seconds → f
 const at = (x, y = WORLD.floorY) => Object.assign(spawnFighter('a', 0), { x, y });
 
 test('the states exist (8 basic, attacks, specials, fallen)', () => {
-  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'downed', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down', 'summoning', 'attacking-2', 'attacking-3'].sort());
+  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'downed', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down', 'summoning', 'attacking-2', 'attacking-3', 'volley'].sort());
 });
 
 test('idle ⇄ walking, facing follows the input', () => {
@@ -330,6 +330,17 @@ test('MP: starts at 10%, regenerates 2%/s in half-second ticks', () => {
   f.mp = 99.5;
   run(f, I(), realFrames(2));
   assert.equal(f.mp, MP.max, 'capped');
+});
+
+test('MP: holding attack charges in any state (hit-recovery, downed, knocked down, fallen); the effect shows after MP.showAfter', () => {
+  assert.equal(MP.showAfter, 0.3);
+  for (const state of ['hit-recovery', 'downed', 'knocked-down', 'fallen', 'special']) {
+    const f = Object.assign(at(400), { mp: 80, state, dur: 5, t: 0 });
+    run(f, I({ attackHeld: true }), Math.round(0.5 / SIM_DT));
+    assert.equal(f.charging, true, `${state} charges`);
+    assert.ok(f.charge > 0, `${state} has charge`);
+    assert.ok(f.holdT >= MP.showAfter, 'hold time is what the renderer reads');
+  }
 });
 
 test('MP: hold attack to charge (a section per 0.6 s, up to your MP); release on the ground to spin', () => {

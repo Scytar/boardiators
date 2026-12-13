@@ -7,7 +7,7 @@
 // and every browser calls applyTuning(s.matchTuning) before simulating, so all
 // peers run the same physics. An empty object = the normal game.
 
-import { PHYS, MP, FREEZE, CAMERA, RATIO, TIME_SCALE, setTimeScale, rebuildAttacks } from './sim.js';
+import { PHYS, MP, ARROW, FREEZE, CAMERA, RATIO, TIME_SCALE, setTimeScale, rebuildAttacks } from './sim.js';
 import { BOT_REACT } from './bot.js';
 import { STAT_DEFS } from './stats.js';
 
@@ -84,9 +84,11 @@ const ROWS = [
   ['Pits', 'PHYS.respawnTime', 'Respawn wait', 'real s', 0, 30, 0.5],
   ['Pits', 'PHYS.respawnInvulnerable', 'Invulnerable after respawning', 'real s', 0, 30, 0.5],
 
+  ['Weapons', 'ARROW.gravity', 'Arrow gravity (the drop-off)', 'px/s²', 0, 3000, 25],
   ['MP', 'MP.start', 'Starting MP', 'MP', 0, 100, 1],
   ['MP', 'MP.regenTick', 'Regeneration tick', 'real s', 0.05, 10, 0.05],
   ['MP', 'MP.secondsPerSection', 'Charge time per section (bar)', 'real s', 0.05, 10, 0.05],
+  ['MP', 'MP.showAfter', 'Hold before the charge effect shows', 'real s', 0, 2, 0.05],
   ['MP', 'MP.chargeDelay', 'Hold before charging starts', 'real s', 0, 3, 0.05],
   ['MP', 'MP.buffer', 'Channel buffer (a section counts from 1 − this)', '×', 0, 0.5, 0.01],
 
@@ -130,7 +132,7 @@ function get(path) {
   if (obj === 'STATS') return STAT_DEFS.find((d) => d[0] === key)[6];
   if (obj === 'BOT') return BOT_REACT[key];
   if (path === 'MP.secondsPerSection') return MP.section / MP.chargePerSec;
-  const o = { PHYS, MP, FREEZE, CAMERA, RATIO }[obj];
+  const o = { PHYS, MP, ARROW, FREEZE, CAMERA, RATIO }[obj];
   return i === undefined ? o[key] : o[key][Number(i)];
 }
 
@@ -140,7 +142,7 @@ function set(path, v) {
   if (obj === 'RULES' || obj === 'STATS') return; // read by the reducer from s.matchTuning
   if (obj === 'BOT') return void (BOT_REACT[key] = v);
   if (path === 'MP.secondsPerSection') return void (MP.chargePerSec = MP.section / v);
-  const o = { PHYS, MP, FREEZE, CAMERA, RATIO }[obj];
+  const o = { PHYS, MP, ARROW, FREEZE, CAMERA, RATIO }[obj];
   if (i === undefined) o[key] = v;
   else o[key] = o[key].map((x, j) => (j === Number(i) ? v : x)); // a fresh array each time
 }

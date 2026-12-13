@@ -17,6 +17,7 @@ import { describeConnection } from './netmonitor.js';
 import { createFpsMeter } from './fpsmeter.js';
 import { sfx, unlockAudio, audioUnlocked, onAudioUnlock, setSfxVolume, setSfxMuted, sfxVolume, isSfxMuted } from './sfx.js';
 import { VERSION } from './version.js';
+import { bootAssets, preloadAll, preloadMatch } from './preload.js';
 import { startMusic, setMusicVolume, setMusicMuted, musicVolume, isMusicMuted, musicHardDream, musicToDream, musicToMain, musicDebug } from './music.js';
 import { heartsOf, buildStats, STAT_DEFS, BOT_HP } from './arena/stats.js';
 import { XP, loadProfile, saveProfile, addXp, movePoint, levelOf, pointsForLevel, pointsSpent, sanitizePoints } from './arena/progression.js';
@@ -42,6 +43,15 @@ $('#name').value = safeStorage('get', 'bd-name') ?? '';
 $('#name').addEventListener('input', () => safeStorage('set', 'bd-name', $('#name').value.trim().slice(0, 16)));
 $('#join-code').value = (params.get('room') ?? '').toUpperCase();
 $('#local-mode').checked = params.has('local');
+
+// ------------------------------------------------------ Startup loader ---
+// #boot (index.html) covers the page until the menu art and the character page's pictures are in.
+{
+  const boot = $('#boot');
+  const fill = $('#boot-fill');
+  const hide = () => { boot.classList.add('done'); setTimeout(() => boot.remove(), 500); };
+  preloadAll(bootAssets(), { timeout: 8000, onProgress: (n, t) => (fill.style.width = `${(100 * n) / Math.max(1, t)}%`) }).then(hide, hide);
+}
 
 // ------------------------------------------------------------- Context ---
 
@@ -120,6 +130,16 @@ const app = new StateMachine({
         setPanel(false);
         input.reset();
         c.match = startNetMatch({ session: c.session, input });
+        {
+          // The map's backdrop and the creature sheets are normally in already (the lobby warmed them up);
+          // if not, a loader covers the arena until they are (6 s at most).
+          const load = preloadMatch(c.session.state, { timeout: 6000 });
+          const cover = $('#stage-loading');
+          if (!load.ready) {
+            cover.hidden = false;
+            load.promise.then(() => (cover.hidden = true));
+          }
+        }
         c.overAt = c.session.state.phase === Phase.OVER ? performance.now() : 0;
         renderer.clearCorpses();
         fighterStates.clear();
@@ -129,6 +149,7 @@ const app = new StateMachine({
         startLoop();
       },
       exit: (c) => {
+        $('#stage-loading').hidden = true;
         stopLoop();
         c.match?.stop();
         c.match = null;
@@ -770,9 +791,13 @@ function tickArena(draw) {
   const myId = ctx.session.myId;
   const view = m.view();
   const fighters = [];
+  const ghosts = [];
   for (const v of view) {
     const p = entityById(s, v.id);
-    if (!p?.alive) continue;
+    if (!p?.alive) {
+      if (p && (v.f.arrows?.length || v.f.chariot)) ghosts.push({ f: v.f, player: p }); // dead, but its projectiles are still in the air
+      continue;
+    }
     fighters.push({ f: v.f, player: p, me: v.id === myId, rel: relationTo(s, myId, p.id), say: balloonFor(s, p.id) });
     actionSounds(v.id, v.f);
   }
@@ -782,7 +807,7 @@ function tickArena(draw) {
     const mates = fighters.filter((fd) => !fd.player.id.startsWith('e'));
     sign = { lit: c.phase === 'clear', gather: c.gatherAt ? 1 - clamp((c.gatherAt - ctx.session.now()) / GATHER_MS, 0, 1) : 0, here: mates.filter((fd) => Math.abs(fd.f.x - c.waypoint.x) <= c.waypoint.w / 2).length, total: mates.length };
   }
-  renderer.draw({ fighters, follow: m.me(), sign });
+  renderer.draw({ fighters, ghosts, follow: m.me(), sign });
   updateCampaignHud(s);
   placeArenaFx();
   updateMpBar(m.me(), playerById(s, myId));
@@ -1139,6 +1164,7 @@ function showScreen(name) {
 
 function render() {
   const s = S();
+  if (s && app.state === 'lobby') preloadMatch(s); // warm the chosen map's art while players gather
   updateDebugUi(s);
   if (s) syncLoadout(s);
   if (!s) return;

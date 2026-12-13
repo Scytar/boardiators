@@ -13,7 +13,7 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { sanitizeProfile, defaultProfile, levelOf } from '../src/arena/progression.js';
-import { fodderValue, refineCost, ITEMS, RARITIES, MAX_UPGRADE, MATERIALS, fitsSlot, sanitizeEnchants, gearBonus, rollItem, requiredLevel, buyPrice, upgradeCost, sellValue, materialFor, upgradeMaterials, enchantCost, craftCost } from '../src/arena/items.js';
+import { fodderValue, refineCost, ITEMS, RARITIES, MAX_UPGRADE, MATERIALS, fitsSlot, sanitizeEnchants, gearBonus, weaponOfItem, rollItem, requiredLevel, buyPrice, upgradeCost, sellValue, materialFor, upgradeMaterials, enchantCost, craftCost } from '../src/arena/items.js';
 import { characterPower } from '../src/arena/power.js';
 import { expeditionById, checkStart, rollReward } from '../src/arena/expeditions.js';
 import { EQUIPMENT_SLOTS } from '../src/arena/progression.js';
@@ -405,7 +405,9 @@ export function openDb(path = ':memory:', { now = Date.now } = {}) {
     /** What the worn items add to the fighter's stats. */
     gear(userId) {
       const level = api.levelOf(userId);
-      return gearBonus(api.listItems(userId).filter((i) => i.slot && requiredLevel(i) <= level)); // gear above your level does nothing
+      const worn = api.listItems(userId).filter((i) => i.slot && requiredLevel(i) <= level); // gear above your level does nothing
+      const weapon = worn.map(weaponOfItem).find(Boolean); // the worn Weapon item decides the moves (none: the sword)
+      return { ...gearBonus(worn), ...(weapon && weapon !== 'sword' ? { weapon } : {}) };
     },
     levelOf: (userId) => levelOf(q.profile.get(userId)?.xp ?? 0).level,
     /** A match prize: winners always get one (a bit luckier), the others 40% of the time. Returns the item or null. */

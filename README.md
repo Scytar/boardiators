@@ -394,6 +394,26 @@ The room is drawn on a fixed **16:9 stage** that scales to any screen (letterbox
 - **Monster performance (v0.58.1):** creatures were drawn with a canvas `filter` (four drop-shadows for the outline plus the recolour and wind-up tint). A canvas filter runs once per shape drawn, so a monster of dozens of shapes cost dozens of filter passes per frame and the frame rate fell with every monster on screen. `drawCreature` now paints the creature once into an off-screen layer with no filter, stamps a coloured silhouette of it at four offsets for the outline, and applies the recolour/tint as one filter on the finished picture.
 - **Damage popups (v0.59.0):** a number is thrown up and sideways, peaks, then falls (`src/arena/popup-arc.js`). Sideways it always goes the way the blow went (attacker → victim, the hit's `dir`) at a random speed under a cap (70 px/s, 95 for crits); crits also fly higher and last longer.
 
+## Weapons (v0.62.0)
+
+Every fighter has a `weapon`; the Weapon-slot item worn decides it (no weapon item, or the Gladius: the **sword**, unchanged). New Weapon items in all nine tiers: **Spear** (`spear_<level>`), **Battle Axe** (`axe_<level>`), **Longbow** (`bow_<level>`); they drop, sell, upgrade, enchant and refine like any item. Only the server (`db.gear` → room `gear` action → `player.weapon`) says who wields what; the sim reads `f.weapon` (set by the authority each tick and by the client's prediction).
+
+Each weapon is data in `src/arena/weapons.js`: its own version of the moves, keyed by the fighter's state, merged over the sword's `ATTACKS` entry field by field (`attacksOf(f)` in `sim.js`): time, hit window, box, `ratio` (damage %), `lunge`, `knockdowns`/`knockdownsInAir`, and `shoot` lists for arrows. Moves per weapon (first pass, to be tuned):
+- **Spear**: long, thin chest-height thrusts (reach ~150, finisher ~195, lunging; the finisher knocks down), jump thrust angled down, a lance charge out of a dash; 1 section: a skewer (long line in front, 160%, knocks down, *not* untargetable); 2 sections: the leaping strike (longer sweep).
+- **Axe**: slow (0.5 s) tall chops at 140%, the finisher 220% (knocks down); every jump/dash chop knocks down; 1 section: a ground slam, a low shockwave round the axe (jump it), 180%; 2 sections: the leaping strike with a 300% plunge.
+- **Bow**: hits 1 and 2 loose an arrow (70%), the 3rd is a close-range bash (knocks down); jump shot at 40° down, a heavy dash shot (140%, knocks down); 1 section: three arrows in a fan; 2 sections: the **volley** (new state `volley`, seven arrows fired in turn). None of the bow's moves is untargetable.
+- The 3-section golden chariot is the same for everyone. A hit's time freeze (the special's) still starts on every skill that sets `spId`.
+
+**Arrows** (`f.arrows`) fly in an arc: a hitbox like the chariot (position from origin, direction and age; real time; not stopped by time freezes) plus gravity, `ARROW.gravity` px/s² (500; debug panel, "Weapons"), so they drop the further they go and point nose-down as they fall; a level shot loses ~60 px over half a second. Each hits the first fighter it meets once and is gone (`pierce` lets one through), ends after 1.1 s, off the map or on the ground. **Projectiles outlive their owner** (arrows and the golden chariot): a dead fighter's projectiles keep flying, are drawn, and still hit (`stepProjectiles`; the referee treats the dead as attackers for `arrow`/`chariot` hits only, and the `hit` rule accepts those two kinds from a dead attacker; its sword blows do not count). Server-authoritative; sent in the snapshot as `ar`, the weapon as `w`. Art: the sprite sheet still shows the sword in hand; the weapons are drawn in code for now (the spear's thrust streak, the axe's chop arcs and ground ring, the bow's draw and the arrows). Item icons are emoji (🔱 🪓 🏹) until painted ones are added (`itemIconName` returns null for them).
+
+## Loaders (v0.61.0)
+
+`src/preload.js` warms the browser cache so art never pops in. **Startup loader** (`#boot`, a bar over the page): menu background, title art, the character page's icons and the gladiator/chariot sheets; 8 s at most. **Arena loader** (`#stage-loading`): the lobby already preloads the chosen map's backdrop (and the creature sheets in the campaign); if something is still missing when the match starts, a "Loading arena…" cover stays up until it arrives (6 s at most). Missing files count as loaded, since the game draws a fallback. The existing "Connecting…" screen covers the network wait. Menu-to-menu navigation has no loader (it's instant).
+
+## MP charging (v0.60.1)
+
+Holding attack charges MP in **any** fighter state (stunned, downed, knocked down, mid-skill); a hit still breaks the charge and needs a key release before charging again. Release only casts when grounded and free to act, otherwise the charge fizzles. The charge animation shows only after `MP.showAfter` (0.3 s) of holding (debug: tuning panel).
+
 ## Knockdowns (v0.60.0)
 
 Mercy time after a hit is gone. Every attack now has two properties instead (`ATTACKS` in `sim.js`, `MOVES` in `monster.js`):

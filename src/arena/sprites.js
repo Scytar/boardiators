@@ -8,7 +8,7 @@
 // Each player's colour gets its own pre-tinted copy of the sheet (made once,
 // cached), so drawing a frame is a single drawImage.
 
-import { PHYS, TIME_SCALE } from './sim.js';
+import { PHYS, TIME_SCALE, attacksOf } from './sim.js';
 import { VERSION } from '../version.js';
 
 export const FRAME_W = 128;
@@ -72,12 +72,14 @@ export function pickFrame(f, time) {
   let name = f.state;
   if (name === 'jumping') name = f.vy < 0 ? 'jump-up' : 'jump-fall';
   if (name === 'downed') name = 'hit-recovery'; // launched: the hurt frames, held until it lands
-  const a = ANIMS[name] ?? ANIMS.idle;
+  const a = ANIMS[name] ?? (name === 'volley' ? ANIMS.attacking : ANIMS.idle);
   const total = a.durs.reduce((s, d) => s + d, 0);
   // Looping animations run on the wall clock (slowed to the game's pace) so
   // they keep moving; the rest on time-in-state (already game time).
   const clock = ((time / 1000) * TIME_SCALE) % total;
   let t = a.loop || name === 'jump-fall' ? clock : Math.min(f.t ?? 0, total - 1e-6);
+  const mt = f.weapon && f.weapon !== 'sword' ? attacksOf(f)[f.state]?.time : 0; // another weapon's move lasts its own time: stretch the clip to it
+  if (mt > 0 && !a.loop && (TIMED_BY[name] || name === 'volley')) t = Math.min((f.t ?? 0) * (total / mt), total - 1e-6);
   if (name === 'knocked-down' && f.dur > 0 && !a.loop) t = Math.min((f.t ?? 0) * (total / f.dur), total - 1e-6); // a down can be longer (MP-charge break) or shorter than a sweep: stretch the animation to fit
   let i = 0;
   while (i < a.durs.length - 1 && t >= a.durs[i]) t -= a.durs[i++];

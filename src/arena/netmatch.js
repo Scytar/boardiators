@@ -17,7 +17,7 @@
 //   const m = startNetMatch({ session, input });
 //   m.pump();  m.view();  m.onState(state);  m.me();  m.stop();
 
-import { SIM_DT, spawnFighter, stepFighter, timeFreeze, applyHitEffect, unpack } from './sim.js';
+import { SIM_DT, spawnFighter, stepFighter, stepProjectiles, timeFreeze, applyHitEffect, unpack } from './sim.js';
 import { applyTuning } from './tuning.js';
 import { setMap } from './sim.js';
 import { spawnSlot } from '../game.js';
@@ -64,13 +64,17 @@ export function startNetMatch({ session, input, clock = () => performance.now(),
   function stepMine(inp, frozen) {
     const before = mine.spId ?? 0;
     mine.mpRegen = player(myId)?.stats?.mpRegen;
+    mine.weapon = player(myId)?.weapon ?? 'sword';
     stepFighter(mine, inp, SIM_DT, frozen);
     if ((mine.spId ?? 0) > before) timeFreeze(mine.x, mine.y, mine); // my own special freezes me, like on the server
   }
 
   function step(out) {
     const inp = input.sample(); // always drain the input queue, even while frozen/dead
-    if (!player(myId)?.alive) return;
+    if (!player(myId)?.alive) { // dead: nothing to send, but what I loosed is still flying
+      stepProjectiles(mine, SIM_DT);
+      return;
+    }
     const frozen = isFrozen();
     const frame = { seq: ++seq, input: inp, frozen };
     pending.push(frame);
@@ -83,7 +87,7 @@ export function startNetMatch({ session, input, clock = () => performance.now(),
     if (!msg.me) return;
     const shownX = mine.x + offset.x;
     const shownY = mine.y + offset.y;
-    mine = { ...msg.me, chariot: msg.me.chariot ? { ...msg.me.chariot } : null };
+    mine = { ...msg.me, chariot: msg.me.chariot ? { ...msg.me.chariot } : null, arrows: (msg.me.arrows ?? []).map((a) => ({ ...a })) };
     pending = pending.filter((fr) => fr.seq > msg.ack);
     if (player(myId)?.alive) for (const fr of pending) stepMine(fr.input, fr.frozen);
     const ex = shownX - mine.x;
@@ -149,6 +153,8 @@ export function startNetMatch({ session, input, clock = () => performance.now(),
     const out = { ...B.f, x: A.f.x + (B.f.x - A.f.x) * k, y: A.f.y + (B.f.y - A.f.y) * k, t: B.f.state === A.f.state ? A.f.t + (B.f.t - A.f.t) * k : B.f.t };
     // a chariot glides smoothly too (its position follows from its age)
     if (A.f.chariot && B.f.chariot && A.f.chariot.id === B.f.chariot.id) out.chariot = { ...B.f.chariot, age: A.f.chariot.age + (B.f.chariot.age - A.f.chariot.age) * k };
+    // arrows too: each one glides from where the older snapshot had it
+    if (B.f.arrows?.length) out.arrows = B.f.arrows.map((ar) => { const o = A.f.arrows?.find((x) => x.id === ar.id); return o ? { ...ar, age: o.age + (ar.age - o.age) * k } : ar; });
     return out;
   }
 

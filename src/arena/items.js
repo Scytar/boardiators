@@ -77,6 +77,15 @@ const KINDS = {
   legs: { noun: 'Greaves', icon: '👖', base: { defense: 3, health: 4 }, price: 45 },
   feet: { noun: 'Boots', icon: '🥾', base: { defense: 3 }, price: 35 },
 };
+/**
+ * Other weapons: Weapon-slot ('hands') items too, but wielding one changes the fighter's moves (arena/weapons.js).
+ * Ids `<weapon>_<level>` (spear_10, axe_25, bow_40). The sword is the Gladius above (and what you fight with unarmed).
+ */
+const WEAPON_KINDS = {
+  spear: { noun: 'Spear', icon: '🔱', base: { attack: 5.5, critChance: 1 }, price: 65 },
+  axe: { noun: 'Battle Axe', icon: '🪓', base: { attack: 7, critChance: 0.5 }, price: 70 },
+  bow: { noun: 'Longbow', icon: '🏹', base: { attack: 5, critChance: 1.4 }, price: 65 },
+};
 /** Accessories: one def per stat. */
 const ACCESSORIES = {
   attack: { noun: 'Ring of Might', icon: '💍', value: 4 },
@@ -99,6 +108,7 @@ export const ITEMS = (() => {
     const tier = TIER_NAMES[level];
     const price = (p) => Math.round(p * levelScale(level)); // a 40 gold item at level 1 costs 430 at level 40
     for (const [slot, k] of Object.entries(KINDS)) out[`${slot}_${level}`] = { name: `${tier} ${k.noun}`, icon: k.icon, slot, level, price: price(k.price), base: scaled(k.base, level) };
+    for (const [weapon, k] of Object.entries(WEAPON_KINDS)) out[`${weapon}_${level}`] = { name: `${tier} ${k.noun}`, icon: k.icon, slot: 'hands', weapon, level, price: price(k.price), base: scaled(k.base, level) };
     for (const [stat, k] of Object.entries(ACCESSORIES)) out[`acc_${stat}_${level}`] = { name: `${tier} ${k.noun}`, icon: k.icon, slot: 'accessory', level, price: price(90), base: scaled({ [stat]: k.value }, level) };
   }
   return Object.freeze(out);
@@ -148,6 +158,9 @@ export function gearBonus(items) {
   for (const it of items) for (const [k, v] of Object.entries(itemStats(it))) out[k] = round((out[k] ?? 0) + v);
   return out;
 }
+
+/** Which weapon a Weapon-slot item is (`sword` for the Gladius). */
+export const weaponOfItem = (item) => (ITEMS[item?.def]?.slot === 'hands' ? ITEMS[item.def].weapon ?? 'sword' : null);
 
 /** The level a player must have to wear this item. */
 export const requiredLevel = (item) => ITEMS[item?.def]?.level ?? 1;
@@ -243,6 +256,7 @@ export const slotIconName = (slot) => ICON_OF_KIND[slot] ?? null;
 export function itemIconName(defId) {
   const d = ITEMS[defId];
   if (!d) return null;
+  if (d.weapon) return null; // spear, axe, bow: no painted icon yet, the emoji shows
   return d.slot === 'accessory' ? (d.icon === '💍' ? 'ring' : 'amulet') : ICON_OF_KIND[d.slot] ?? null;
 }
 

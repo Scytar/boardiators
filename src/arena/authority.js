@@ -22,7 +22,7 @@
 // rooms in one process, one at a time).
 
 import { computeDamage } from './stats.js';
-import { canBeHit, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, respawnFighter, farthestSpot, timeFreeze, applyHitEffect, findHits, pack, PHYS, NO_INPUT } from './sim.js';
+import { canBeHit, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, stepProjectiles, respawnFighter, farthestSpot, timeFreeze, applyHitEffect, findHits, pack, PHYS, NO_INPUT } from './sim.js';
 import { monsterThink, MOVES, MOVE_BY_N, WINDUP, RECOVER, movesOf } from './monster.js';
 import { entityById, isEnemyId, spawnSlot, isClash, allies } from '../game.js';
 import { DIFFICULTIES, summonsOf, GATHER_MS, REVIVE_MS } from './campaign.js';
@@ -52,7 +52,8 @@ export function activate(owner, map, tuning) {
 }
 
 /** What the fighter looked like a tick ago, etc: a copy that isn't touched by later steps. */
-export const cloneFighter = (f) => ({ ...f, chariot: f.chariot ? { ...f.chariot } : null });
+const PROJECTILE_KINDS = new Set(['arrow', 'chariot']); // blows that still count after their owner has died
+export const cloneFighter = (f) => ({ ...f, chariot: f.chariot ? { ...f.chariot } : null, arrows: (f.arrows ?? []).map((a) => ({ ...a })) });
 
 export class Authority {
   /**
@@ -350,6 +351,7 @@ export class Authority {
 
   stepOne(id, F, input, frozen) {
     F.f.mpRegen = this.player(id)?.stats?.mpRegen; // each fighter's own MP regeneration stat
+    F.f.weapon = this.player(id)?.weapon ?? 'sword'; // and its weapon (decides its moves)
     stepFighter(F.f, input, SIM_DT, frozen);
     if (F.f.state === 'fallen' && F.f.t >= PHYS.respawnTime * TIME_SCALE) { // f.t is game time; respawnTime is real seconds
       respawnFighter(F.f, farthestSpot(this.fightersFor(id).filter((f) => f.state !== 'fallen').map((f) => f.x)));
@@ -365,7 +367,10 @@ export class Authority {
     const frozen = s.phase !== 'playing' || now < s.startsAt;
     for (const [id, F] of this.fighters) {
       const p = this.player(id);
-      if (!p?.alive) continue;
+      if (!p?.alive) { // dead: its projectiles are still in the air
+        if (!frozen) stepProjectiles(F.f, SIM_DT);
+        continue;
+      }
       if (F.bot) {
         let inp = frozen || F.f.freeze > 0 ? null : this.botDecision(id, F, now);
         if (inp && s.campaign?.phase === 'clear' && !isEnemyId(id)) inp = this.toTheSign(F.f, inp, s.campaign.waypoint);
@@ -415,19 +420,23 @@ export class Authority {
   referee(now) {
     const st = this.getState();
     const players = st.players;
-    const aliveIds = [...players, ...(st.campaign?.enemies ?? [])].filter((p) => p.alive).map((p) => p.id);
-    for (const aid of aliveIds) {
+    const everyone = [...players, ...(st.campaign?.enemies ?? [])];
+    const aliveIds = everyone.filter((p) => p.alive).map((p) => p.id);
+    // attackers: the living, and the dead whose arrows or chariot are still flying (only those can hit, see below)
+    const attackers = everyone.filter((p) => p.alive || this.fighters.get(p.id)?.f.arrows?.length || this.fighters.get(p.id)?.f.chariot).map((p) => p.id);
+    for (const aid of attackers) {
       const A = this.fighters.get(aid);
       if (!A) continue;
+      const dead = !this.player(aid)?.alive;
       // Victims as the attacker saw them: rewound by ping + interpolation delay.
       const ms = A.bot ? 0 : Math.min(MAX_REWIND_MS, (this.rttOf(aid) || 0) + INTERP_MS);
       const back = Math.min(this.hist.length - 1, Math.round((ms / 1000) / SIM_DT));
       const past = this.hist[this.hist.length - 1 - back];
-      const bodies = [{ id: aid, f: A.f }];
+      const bodies = [{ id: aid, f: dead ? { ...A.f, state: 'fallen' } : A.f }]; // a dead fighter's own blows are over; its projectiles (shared objects) go on
       for (const vid of aliveIds) if (vid !== aid && this.fighters.has(vid)) bodies.push({ id: vid, f: past?.get(vid) ?? this.fighters.get(vid).f });
       for (const hit of findHits(bodies, this.seenSwings, aid)) {
         if ((this.mercyUntil.get(hit.victim) ?? 0) > now) continue;
-        if (!this.player(hit.victim)?.alive || !this.player(hit.by)?.alive) continue;
+        if (!this.player(hit.victim)?.alive || (!this.player(hit.by)?.alive && !PROJECTILE_KINDS.has(hit.kind))) continue;
         if (st.campaign && isEnemyId(hit.by) === isEnemyId(hit.victim)) continue; // one team: no friendly fire
         if (allies(st, hit.by, hit.victim)) continue; // Team Clash too
         // no mercy any more: a down makes the victim untargetable itself. This is only a short guard against a rewound

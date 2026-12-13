@@ -899,3 +899,19 @@ img.sheet-slot-icon { opacity: 0.4; filter: grayscale(0.6) brightness(0.8); }
 .sell-bar .sell-sum { flex: 1; font-weight: 700; }
 .confirm-lines { max-height: 40vh; overflow-y: auto; margin: 8px 0; padding-left: 1.2rem; font-size: 0.9rem; text-align: left; }
 #confirm-ok.danger { background: linear-gradient(#e0564a, #a52f26); border-color: #ffb4ac; color: #fff; }
+
+/* ---------- Loaders (startup + arena) ---------- */
+.boot {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 14px;
+  background: #0b0b10; color: #eee; transition: opacity 0.35s;
+}
+.boot.done { opacity: 0; pointer-events: none; }
+.boot-title { font-size: clamp(1.8rem, 6vmin, 3rem); font-weight: 900; letter-spacing: 0.08em; color: var(--accent); }
+.boot-bar { width: min(60vw, 320px); height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.boot-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+.boot-text { font-size: 0.85rem; color: var(--muted); }
+.stage-loading {
+  position: fixed; inset: 0; z-index: 36; display: grid; place-items: center; background: rgba(8, 8, 12, 0.85);
+  font-size: clamp(1.2rem, 4vmin, 2rem); font-weight: 800; color: var(--accent); letter-spacing: 0.06em;
+}
+.stage-loading[hidden] { display: none; }

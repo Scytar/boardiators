@@ -48,10 +48,12 @@ export const MP = {
   regenPerSec: 2, // ...adding up to 2% per second
   chargePerSec: 100 / 3 / 0.6, // holding attack charges a section every 0.6 s
   chargeDelay: 0, // hold attack this long before charging begins (0: from the press)
+  showAfter: 0.3, // the charge animation only shows after holding attack this long
   buffer: 0.05, // a section counts as charged from 95%
 };
 
 import { MAPS, DEFAULT_MAP, lineY, lineSlope } from './maps.js';
+import { WEAPONS, WEAPON_IDS, weaponIndex } from './weapons.js';
 
 // The current map (see maps.js). Every browser sets the same one when a match
 // starts (setMap), so the physics agree.
@@ -178,7 +180,7 @@ export function spawnFighter(id, seat = 0, slot = null) {
     dashCd: 0, dashDir: 1, coyote: 0, jumpBuf: 0, jumpHeld: false, cut: false,
     dropT: 0, invuln: 0, atkId: 0, atkBuf: 0, fallId: 0, dnd: false, dur: 0,
     mp: MP.start, mpTick: 0, charge: 0, charging: false, holdT: 0, needRelease: false, specialLv: 0, heavy: false,
-    freeze: 0, spId: 0,
+    freeze: 0, spId: 0, weapon: 'sword', arrows: [], arrowId: 0, nShot: 0,
   };
 }
 
@@ -209,20 +211,21 @@ export function farthestSpot(xs) {
 
 // ------------------------------------------------------- State machine ---
 
-function comboStep(next, lungeK, time, chainAt) {
+function comboStep(next) {
   return {
     enter(f, inp) {
       if (f.state !== 'attacking' && inp?.x) f.facing = Math.sign(inp.x); // turn between swings
       f.atkId++;
       f.atkBuf = 0;
-      if (f.grounded) f.vx = f.facing * PHYS.attackLunge * (f.state === 'attacking-3' ? PHYS.comboLunge : 1);
+      if (f.grounded) f.vx = f.facing * (attacksOf(f)[f.state].lunge ?? PHYS.attackLunge * (f.state === 'attacking-3' ? PHYS.comboLunge : 1));
     },
     update(f, inp, dt) {
+      const m = attacksOf(f)[f.state];
       if (f.grounded) f.vx = approach(f.vx, 0, PHYS.groundAccel * 0.25 * dt);
       else f.vx = approach(f.vx, Math.sign(inp.x) * PHYS.walkSpeed * 0.6, PHYS.airAccel * dt);
       // facing is locked for the whole swing
-      if (next && f.atkBuf > 0 && f.t >= chainAt() && f.grounded) return next;
-      if (f.t >= time()) return settle(f, inp);
+      if (next && f.atkBuf > 0 && f.t >= (m.shoot ? m.time * 0.8 : m.active[1]) && f.grounded) return next;
+      if (f.t >= m.time) return settle(f, inp);
       return null;
     },
   };
@@ -364,7 +367,7 @@ export const STATES = {
         f.vy *= PHYS.jumpCut;
         f.cut = true;
       }
-      if (f.t >= PHYS.jumpAttackTime) return settle(f, inp);
+      if (f.t >= attacksOf(f)['jump-attacking'].time) return settle(f, inp);
       return null;
     },
   },
@@ -375,12 +378,12 @@ export const STATES = {
       f.atkId++;
       f.atkBuf = 0;
       f.facing = f.dashDir;
-      f.vx = f.dashDir * PHYS.dashAttackSpeed;
+      f.vx = f.dashDir * (attacksOf(f)['dash-attacking'].lunge ?? PHYS.dashAttackSpeed);
     },
     update(f, inp, dt) {
       const decel = f.grounded ? PHYS.groundAccel * 0.3 : PHYS.airAccel * 0.15;
       f.vx = approach(f.vx, 0, decel * dt);
-      if (f.t >= PHYS.dashAttackTime) return settle(f, inp);
+      if (f.t >= attacksOf(f)['dash-attacking'].time) return settle(f, inp);
       return null;
     },
   },
@@ -394,7 +397,21 @@ export const STATES = {
     },
     update(f, inp, dt) {
       f.vx = approach(f.vx, 0, PHYS.groundAccel * dt);
-      if (f.t >= PHYS.specialTime) return settle(f, inp);
+      if (f.t >= attacksOf(f).special.time) return settle(f, inp);
+      return null;
+    },
+  },
+
+  volley: {
+    // The bow's 2-section skill: a volley of arrows loosed in turn (see fireShots), standing still.
+    enter(f) {
+      f.atkId++;
+      f.atkBuf = 0;
+      f.vx = 0;
+    },
+    update(f, inp, dt) {
+      f.vx = approach(f.vx, 0, PHYS.groundAccel * dt);
+      if (f.t >= attacksOf(f).volley.time) return settle(f, inp);
       return null;
     },
   },
@@ -408,7 +425,7 @@ export const STATES = {
     },
     update(f, inp, dt) {
       f.vx = approach(f.vx, 0, PHYS.groundAccel * dt);
-      if (f.t >= PHYS.sweepTime) return 'leaping';
+      if (f.t >= attacksOf(f).sweeping.time) return 'leaping';
       return null;
     },
   },
@@ -496,9 +513,9 @@ export const STATES = {
 
   // The basic attack: three chained swings (see PHYS.attack2Time...). A press during one
   // (buffered) starts the next as soon as its hit window is over; you can turn between swings.
-  attacking: comboStep('attacking-2', 1, () => PHYS.attackTime, () => PHYS.attackActive[1]),
-  'attacking-2': comboStep('attacking-3', 1, () => PHYS.attack2Time, () => PHYS.attack2Active[1]),
-  'attacking-3': comboStep(null, PHYS.comboLunge, () => PHYS.attack3Time, () => 0),
+  attacking: comboStep('attacking-2'),
+  'attacking-2': comboStep('attacking-3'),
+  'attacking-3': comboStep(null),
 
   taunting: {
     enter(f) {
@@ -542,6 +559,7 @@ function enter(f, name, inp) {
   f.state = name;
   f.t = 0;
   if (name !== 'knocked-down') f.dnd = false;
+  f.nShot = 0;
   STATES[name].enter?.(f, inp);
 }
 
@@ -549,8 +567,14 @@ function enter(f, name, inp) {
  * Advance one fighter by dt seconds (use SIM_DT). Mutates and returns `f`.
  * `frozen`: physics only, input ignored (countdown, match over).
  */
+/** Moves a fighter's projectiles (real seconds). Also run for a dead fighter: what it loosed still flies and hits. */
+export function stepProjectiles(f, dt = SIM_DT) {
+  stepChariot(f, dt);
+  stepArrows(f, dt);
+}
+
 export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
-  if (!frozen) stepChariot(f, dt); // ethereal: not even a time freeze stops it
+  if (!frozen) stepProjectiles(f, dt); // ethereal: not even a time freeze stops them
   // Time freeze (around a special): everything about this fighter stops. Real seconds.
   if (f.freeze > 0) {
     f.freeze = Math.max(0, f.freeze - dt);
@@ -578,6 +602,8 @@ export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
     enter(f, next, inp);
   }
   if (f.state === 'fallen') return f;
+  const mv = attacksOf(f)[f.state];
+  if (mv?.shoot && !frozen) fireShots(f, mv);
   integrate(f, dt, STATES[f.state].gravity !== false);
   if (MAP.pitY !== null && f.y > MAP.pitY) enter(f, 'fallen', inp);
   return f;
@@ -621,6 +647,47 @@ export function timeFreeze(x, y, f) {
 /** Sections a charge is worth (0–3): a section counts from (1 - MP.buffer) of it. */
 export const chargedSections = (charge) => Math.min(3, Math.floor(charge / MP.section + MP.buffer + 1e-6));
 
+// ------------------------------------------------------------- Arrows ---
+// A bow's arrow is a straight-flying hitbox (no physics): position from where it left, its direction and its age,
+// like the chariot, plus gravity (ARROW.gravity): it flies in an arc. It ends when it has flown ARROW.life real seconds,
+// leaves the arena, or hits the ground. Projectiles (arrows, the chariot) keep going when their owner dies: see stepProjectiles.
+export const ARROW = { life: 1.1, len: 46, h: 14, max: 14, gravity: 500 }; // gravity: px/s² (real seconds), the arrow drops the further it flies
+export const arrowX = (a) => a.x0 + a.dir * a.speed * a.age;
+export const arrowY = (a) => a.y0 + a.vy * a.age + 0.5 * ARROW.gravity * a.age * a.age;
+/** The arrow's vertical speed now (px/s, + = falling): where it points. */
+export const arrowVy = (a) => a.vy + ARROW.gravity * a.age;
+/** The arrow's hitbox: its head is at the front. */
+export function arrowBox(a) {
+  const hx = arrowX(a);
+  return { x: a.dir > 0 ? hx - ARROW.len : hx, y: arrowY(a) - ARROW.h / 2, w: ARROW.len, h: ARROW.h };
+}
+/** Moves a fighter's arrows (real seconds, like the chariot: a time freeze doesn't stop them). */
+function stepArrows(f, realDt) {
+  if (!f.arrows?.length) return;
+  for (const a of f.arrows) {
+    a.age += realDt;
+    const x = arrowX(a);
+    const y = arrowY(a);
+    const gy = arrowVy(a) > 0 ? groundAt(x)?.y : undefined; // only a falling arrow can hit the ground
+    if (a.age > ARROW.life || x < -60 || x > MAP.width + 60 || (gy !== undefined && y >= gy)) a.dead = true;
+  }
+  f.arrows = f.arrows.filter((a) => !a.dead);
+}
+/** Looses the arrows of the move's `shoot` list whose time has come. */
+function fireShots(f, m) {
+  while (f.nShot < m.shoot.length && f.t >= m.shoot[f.nShot].at) {
+    const sh = m.shoot[f.nShot++];
+    const rad = ((sh.angle ?? 0) * Math.PI) / 180;
+    f.arrowId = (f.arrowId ?? 0) + 1;
+    if (f.arrows.length >= ARROW.max) f.arrows.shift();
+    f.arrows.push({
+      id: f.arrowId, x0: f.x + f.facing * 30, y0: f.y - PHYS.height * (sh.up ?? 0.62), dir: f.facing,
+      speed: Math.cos(rad) * sh.speed, vy: Math.sin(rad) * sh.speed, age: 0,
+      ratio: sh.ratio ?? 100, kd: Boolean(sh.knockdowns), kdAir: Boolean(sh.knockdownsInAir), pierce: Boolean(sh.pierce),
+    });
+  }
+}
+
 /** Where a chariot is now. */
 export const chariotX = (c) => c.x0 + c.dir * PHYS.chariotSpeed * c.age;
 /** The chariot's hitbox. */
@@ -637,12 +704,11 @@ function stepChariot(f, realDt) {
   if (x < -PHYS.chariotSize[0] || x > MAP.width + PHYS.chariotSize[0]) f.chariot = null;
 }
 
-// Every press of attack charges, whatever the fighter is doing (the press also
-// swings, if the fighter can, exactly as without MP). Only falling into a pit,
-// or being hit (until the key is let go), stops it.
-const NO_CHARGE = new Set(['fallen']);
+// Every press of attack charges, whatever state the fighter is in (the press also
+// swings, if the fighter can, exactly as without MP). Only being hit (until the
+// key is let go) stops it. The charge effect is only drawn after MP.showAfter.
 // Where a release can't cast (the charge just fizzles, costing nothing).
-const NO_CAST = new Set(['hit-recovery', 'downed', 'knocked-down', 'fallen', 'special', 'sweeping', 'leaping', 'plunging', 'stuck', 'summoning']);
+const NO_CAST = new Set(['hit-recovery', 'downed', 'knocked-down', 'fallen', 'special', 'sweeping', 'volley', 'leaping', 'plunging', 'stuck', 'summoning']);
 
 /** MP regen (in half-second ticks) and the hold-to-charge / release-to-spin logic. Real time. */
 function stepMp(f, inp, dt) {
@@ -655,10 +721,10 @@ function stepMp(f, inp, dt) {
   if (!held) f.needRelease = false;
   f.holdT = held && !f.needRelease ? f.holdT + dt : 0;
   if (!f.charging) {
-    if (held && !f.needRelease && f.holdT >= MP.chargeDelay && !NO_CHARGE.has(f.state) && f.mp > 0) f.charging = true;
+    if (held && !f.needRelease && f.holdT >= MP.chargeDelay && f.mp > 0) f.charging = true;
     return;
   }
-  if (held && !NO_CHARGE.has(f.state)) {
+  if (held) {
     f.charge = Math.min(f.mp, f.charge + MP.chargePerSec * dt);
     return;
   }
@@ -673,7 +739,7 @@ function stepMp(f, inp, dt) {
       f.spId = (f.spId ?? 0) + 1; // others see the new id and freeze if they're close
       enter(f, 'special', NO_INPUT);
     } else if (lv === 2) {
-      enter(f, 'sweeping', NO_INPUT);
+      enter(f, WEAPONS[f.weapon]?.skill2 ?? 'sweeping', NO_INPUT);
     } else {
       f.chariotId = (f.chariotId ?? 0) + 1;
       f.chariot = { id: f.chariotId, x0: f.x - f.facing * PHYS.chariotBehind, y: f.y, dir: f.facing, age: 0 };
@@ -779,15 +845,25 @@ export function rebuildAttacks() {
   sweeping: { time: PHYS.sweepTime, active: PHYS.sweepActive, fwd: [0, 100], up: 0.3, down: 0.05, kind: 'sweep', knockdowns: true, knockdownsInAir: false }, // low, at the ankles
   plunging: { time: PHYS.plungeMax, active: [0.001, PHYS.plungeMax], fwd: [-30, 62], up: 0.2, down: 0.5, kind: 'pin', knockdowns: true, knockdownsInAir: false }, // the blade, below the feet
   });
+  // each weapon's table: the sword's entry for every state, overridden field by field by the weapon's own move
+  for (const id of WEAPON_IDS) {
+    const table = id === 'sword' ? ATTACKS : { ...ATTACKS };
+    if (id !== 'sword') for (const [state, m] of Object.entries(WEAPONS[id].moves)) table[state] = { ...ATTACKS[state], ...m };
+    WEAPON_ATTACKS[id] = table;
+  }
 }
+const WEAPON_ATTACKS = {};
 rebuildAttacks();
+
+/** The move table of fighter `f`'s weapon (the sword's, for anything without one). */
+export const attacksOf = (f) => WEAPON_ATTACKS[f.weapon] ?? ATTACKS;
 
 // Untargetable while doing these (the spin and the sweep strike until the sword is in the ground).
 export const UNTARGETABLE = new Set(['special', 'sweeping', 'leaping', 'plunging']);
 
 /** The sword's hitbox while a swing is active, else null. */
 export function attackBox(f) {
-  const a = ATTACKS[f.state];
+  const a = attacksOf(f)[f.state];
   if (!a || f.t < a.active[0] || f.t > a.active[1]) return null;
   const [n, far] = a.fwd;
   const x = f.facing > 0 ? f.x + n : f.x - far;
@@ -872,7 +948,7 @@ export function applyHitEffect(f, h) {
 }
 
 /** Can this fighter be hit right now? (Getting up after a down, a grace second after it, a spin... say no.) */
-export const canBeHit = (f) => !(f.invuln > 0 || f.state === 'fallen' || UNTARGETABLE.has(f.state) || (f.state === 'knocked-down' && f.dnd));
+export const canBeHit = (f) => !(f.invuln > 0 || f.state === 'fallen' || (WEAPONS[f.weapon]?.untargetable ? WEAPONS[f.weapon].untargetable.includes(f.state) : UNTARGETABLE.has(f.state)) || (f.state === 'knocked-down' && f.dnd));
 
 /**
  * Swings that connect. `fighters`: [{ id, f }] (alive ones only).
@@ -892,11 +968,27 @@ export function findHits(fighters, seen, onlyBy = null) {
       const key = `${a.id}:${a.f.atkId}:${v.id}`;
       if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
       seen.add(key);
-      const kind = ATTACKS[a.f.state].kind;
-      const ratio = kind === 'sweep' ? 0 : kind === 'pin' ? RATIO.pin : RATIO[a.f.state] ?? 100;
-      const atk = ATTACKS[a.f.state];
+      const atk = attacksOf(a.f)[a.f.state];
+      const kind = atk.kind;
+      const ratio = kind === 'sweep' ? 0 : atk.ratio ?? (kind === 'pin' ? RATIO.pin : RATIO[a.f.state] ?? 100);
       const knockdown = Boolean(atk.knockdowns || (atk.knockdownsInAir && !v.f.grounded)); // `knockdownsInAir`: only if the victim is off the ground
       hits.push({ by: a.id, victim: v.id, dir: Math.sign(v.f.x - a.f.x) || a.f.facing, ratio, knockdown, ...(kind ? { kind } : {}) });
+    }
+  }
+  // Arrows: each flies straight on and hits the first fighter it meets (a piercing one, every fighter once).
+  for (const a of fighters) {
+    if (!a.f.arrows?.length || (onlyBy !== null && a.id !== onlyBy)) continue;
+    for (const ar of a.f.arrows) {
+      if (ar.dead) continue;
+      const box = arrowBox(ar);
+      for (const v of fighters) {
+        if (v.id === a.id || !canBeHit(v.f)) continue;
+        const key = `${a.id}:a${ar.id}:${v.id}`;
+        if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
+        seen.add(key);
+        hits.push({ by: a.id, victim: v.id, dir: ar.dir, ratio: ar.ratio, knockdown: Boolean(ar.kd || (ar.kdAir && !v.f.grounded)), kind: 'arrow' });
+        if (!ar.pierce) { ar.dead = true; break; }
+      }
     }
   }
   // Chariots: each one tramples each fighter once, knocking them the way it runs.
@@ -920,9 +1012,9 @@ export function findHits(fighters, seen, onlyBy = null) {
 
 export function pack(f) {
   const r = (v) => Math.round(v * 10) / 10;
-  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, hv: f.heavy ? 1 : 0, fk: f.flinch ? 1 : 0, fz: Math.round((f.freeze ?? 0) * 100) / 100, sp: f.spId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100, ...(f.dnd ? { dn: 1 } : {}), ...(f.dur ? { du: Math.round(f.dur * 100) / 100 } : {}), ...(f.mph ? { mv: f.mvi, ph: f.mph, tl: Math.round(f.mtl * 100) / 100 } : {}), cr: f.chariot ? [r(f.chariot.x0), r(f.chariot.y), f.chariot.dir, Math.round(f.chariot.age * 1000) / 1000, f.chariot.id] : 0 };
+  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, hv: f.heavy ? 1 : 0, fk: f.flinch ? 1 : 0, fz: Math.round((f.freeze ?? 0) * 100) / 100, sp: f.spId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100, ...(f.dnd ? { dn: 1 } : {}), ...(f.dur ? { du: Math.round(f.dur * 100) / 100 } : {}), ...(f.mph ? { mv: f.mvi, ph: f.mph, tl: Math.round(f.mtl * 100) / 100 } : {}), ...(f.weapon && f.weapon !== 'sword' ? { w: weaponIndex(f.weapon) } : {}), ...(f.arrows?.length ? { ar: f.arrows.map((a) => [r(a.x0), r(a.y0), a.dir, Math.round(a.age * 1000) / 1000, a.id, Math.round(a.speed), Math.round(a.vy)]) } : {}), cr: f.chariot ? [r(f.chariot.x0), r(f.chariot.y), f.chariot.dir, Math.round(f.chariot.age * 1000) / 1000, f.chariot.id] : 0 };
 }
 
 export function unpack(o) {
-  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, heavy: Boolean(o.hv), flinch: Boolean(o.fk), freeze: o.fz ?? 0, spId: o.sp ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0, dnd: Boolean(o.dn), dur: o.du ?? 0, mvi: o.mv ?? 0, mph: o.ph ?? 0, mtl: o.tl ?? 0, chariot: Array.isArray(o.cr) ? { x0: o.cr[0], y: o.cr[1], dir: o.cr[2] < 0 ? -1 : 1, age: o.cr[3], id: o.cr[4] } : null };
+  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, heavy: Boolean(o.hv), flinch: Boolean(o.fk), freeze: o.fz ?? 0, spId: o.sp ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0, dnd: Boolean(o.dn), dur: o.du ?? 0, mvi: o.mv ?? 0, mph: o.ph ?? 0, mtl: o.tl ?? 0, weapon: WEAPON_IDS[o.w] ?? 'sword', arrows: Array.isArray(o.ar) ? o.ar.map((a) => ({ x0: a[0], y0: a[1], dir: a[2] < 0 ? -1 : 1, age: a[3], id: a[4], speed: a[5], vy: a[6] })) : [], chariot: Array.isArray(o.cr) ? { x0: o.cr[0], y: o.cr[1], dir: o.cr[2] < 0 ? -1 : 1, age: o.cr[3], id: o.cr[4] } : null };
 }
