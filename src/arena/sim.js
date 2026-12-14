@@ -1,6 +1,6 @@
 // Arena simulation — pure and deterministic: no DOM, no clock, no network.
 //
-//   stepFighter(f, input, dt, frozen)  advance one fighter by dt seconds
+//   stepFighter(f, input, dt, frozen, solids)  advance one fighter by dt seconds (solids: the enemy bodies that block it)
 //   applyHit(f, dir)                   knock a fighter back (dir: -1 left, 1 right)
 //   findHits(fighters, seen)           which active swings overlap which bodies
 //
@@ -80,6 +80,10 @@ export const PHYS = {
   dashSpeed: 1100,
   dashTime: 0.16, // ≈ 176 px
   dashCooldown: 0.4,
+  runSpeed: 640, // holding the direction after a dash keeps you running: slower than the dash's burst, well faster than walking
+  aimRate: 110, // the bow's aim moves this many degrees per game second (up/down)
+  aimRange: [-60, 45], // [highest, lowest] aim, degrees (negative = up)
+  impaleMax: 1.3, // an impaled victim is let go after this long at the latest (game s)
   dropTime: 0.22, // after pressing down on the platform, ignore it this long
   attackTime: 0.34, // whole swing
   attackActive: [0.07, 0.17], // the window when it can hit
@@ -181,6 +185,7 @@ export function spawnFighter(id, seat = 0, slot = null) {
     dropT: 0, invuln: 0, atkId: 0, atkBuf: 0, fallId: 0, dnd: false, dur: 0,
     mp: MP.start, mpTick: 0, charge: 0, charging: false, holdT: 0, needRelease: false, specialLv: 0, heavy: false,
     freeze: 0, spId: 0, weapon: 'sword', arrows: [], arrowId: 0, nShot: 0,
+    aim: 0, conn: 0, rec: 0, held: null, runDir: 1, downPrev: false, downPress: false,
   };
 }
 
@@ -211,21 +216,71 @@ export function farthestSpot(xs) {
 
 // ------------------------------------------------------- State machine ---
 
-function comboStep(next) {
+const comboOf = (f) => WEAPONS[f.weapon]?.combo ?? WEAPONS.sword.combo;
+const starterOf = (f) => WEAPONS[f.weapon]?.starter ?? 'attacking';
+const isBranch = (name) => name.startsWith('branch-');
+
+/**
+ * What an input does in the middle of the combo (any hit of it, recovery included): up (the jump key) → the up branch,
+ * a fresh press of down → the down branch, a dash → the early branch, or the late one once the last hit has started.
+ */
+function branchFor(f, inp) {
+  const c = comboOf(f);
+  const i = c.indexOf(f.state);
+  if (i < 0 || !f.grounded) return null;
+  if (f.jumpBuf > 0) {
+    f.jumpBuf = 0;
+    return 'branch-up';
+  }
+  if (f.downPress) return 'branch-down';
+  if (canDash(f, inp)) return i === c.length - 1 ? 'branch-late' : 'branch-early';
+  return null;
+}
+
+/** The state of one move of a weapon's combo or one of its branches (data: ATTACKS / weapons.js). */
+function moveState() {
   return {
     enter(f, inp) {
-      if (f.state !== 'attacking' && inp?.x) f.facing = Math.sign(inp.x); // turn between swings
+      const m = attacksOf(f)[f.state];
+      const combo = comboOf(f).includes(f.state);
+      if (combo && f.state !== 'attacking' && inp?.x) f.facing = Math.sign(inp.x); // turn between swings
       f.atkId++;
       f.atkBuf = 0;
-      if (f.grounded) f.vx = f.facing * (attacksOf(f)[f.state].lunge ?? PHYS.attackLunge * (f.state === 'attacking-3' ? PHYS.comboLunge : 1));
+      if (isBranch(f.state)) {
+        f.jumpBuf = 0;
+        if (m.dashes) {
+          const dir = dashDirFor(f, inp);
+          f.dashDir = dir;
+          f.facing = m.backwards ? -dir : dir;
+          f.vx = dir * (m.lunge ?? PHYS.dashSpeed);
+          f.dashCd = PHYS.dashCooldown + PHYS.dashTime;
+        } else if (m.hop && f.grounded) {
+          f.vx = f.facing * m.hop[0];
+          f.vy = -m.hop[1];
+          f.grounded = false;
+          f.platform = -1;
+        } else if (f.grounded) f.vx = f.facing * (m.lunge ?? 0);
+      } else if (f.grounded) {
+        const last = f.state === comboOf(f).at(-1) && comboOf(f).length > 2;
+        f.vx = f.facing * (m.lunge ?? PHYS.attackLunge * (last ? PHYS.comboLunge : 1));
+      }
     },
     update(f, inp, dt) {
       const m = attacksOf(f)[f.state];
-      if (f.grounded) f.vx = approach(f.vx, 0, PHYS.groundAccel * 0.25 * dt);
-      else f.vx = approach(f.vx, Math.sign(inp.x) * PHYS.walkSpeed * 0.6, PHYS.airAccel * dt);
-      // facing is locked for the whole swing
-      if (next && f.atkBuf > 0 && f.t >= (m.shoot ? m.time * 0.8 : m.active[1]) && f.grounded) return next;
-      if (f.t >= m.time) return settle(f, inp);
+      if (f.grounded) f.vx = approach(f.vx, 0, PHYS.groundAccel * (m.slide ?? 0.25) * dt);
+      else if (!m.hop) f.vx = approach(f.vx, Math.sign(inp.x) * PHYS.walkSpeed * 0.6, PHYS.airAccel * dt);
+      // facing is locked for the whole move
+      if (!isBranch(f.state)) {
+        const b = branchFor(f, inp);
+        if (b) return b;
+        const c = comboOf(f);
+        const next = c[c.indexOf(f.state) + 1];
+        if (next && f.atkBuf > 0 && f.t >= (m.shoot ? m.time * 0.8 : m.active[1]) && f.grounded) return next;
+      } else if (m.hop && !m.shoot && !f.grounded && f.atkBuf > 0 && f.t >= m.active[1]) return 'jump-attacking'; // a jump attack out of the uppercut's jump
+      if (f.t >= m.time) {
+        if (m.endRun && f.grounded && inp.x === f.dashDir) return 'running';
+        return settle(f, inp);
+      }
       return null;
     },
   };
@@ -258,7 +313,7 @@ function dropThrough(f) {
 /** What idle/walking do with this frame's input. */
 function groundChoices(f, inp) {
   if (!f.grounded) return 'jumping'; // walked off an edge (coyote time still allows a jump)
-  if (f.atkBuf > 0) return 'attacking';
+  if (f.atkBuf > 0) return starterOf(f);
   if (inp.taunt) return 'taunting';
   if (canDash(f, inp)) return 'dashing';
   if (f.jumpBuf > 0) {
@@ -330,8 +385,37 @@ export const STATES = {
         return 'jumping';
       }
       if (f.t >= PHYS.dashTime) {
+        if (f.grounded && inp.x === f.dashDir) return 'running'; // still holding the direction: keep running
         f.vx = f.dashDir * PHYS.walkSpeed;
         return settle(f, inp);
+      }
+      return null;
+    },
+  },
+
+  running: {
+    // Continuous running: entered by holding the dash's direction as it ends. Slower than the dash, faster than walking.
+    enter(f) {
+      f.runDir = f.dashDir;
+      f.facing = f.runDir;
+    },
+    update(f, inp, dt) {
+      if (!f.grounded) return 'jumping';
+      if (inp.x !== f.runDir) return settle(f, inp); // let go (or turned): back to walking / standing
+      f.facing = f.runDir;
+      f.vx = approach(f.vx, f.runDir * PHYS.runSpeed, PHYS.groundAccel * dt);
+      if (f.atkBuf > 0) {
+        f.dashDir = f.runDir;
+        return 'dash-attacking';
+      }
+      if (canDash(f, inp)) return 'dashing';
+      if (f.jumpBuf > 0) {
+        doJump(f);
+        return 'jumping';
+      }
+      if (inp.down && f.platform >= 0) {
+        dropThrough(f);
+        return 'jumping';
       }
       return null;
     },
@@ -513,9 +597,49 @@ export const STATES = {
 
   // The basic attack: three chained swings (see PHYS.attack2Time...). A press during one
   // (buffered) starts the next as soon as its hit window is over; you can turn between swings.
-  attacking: comboStep('attacking-2'),
-  'attacking-2': comboStep('attacking-3'),
-  'attacking-3': comboStep(null),
+  attacking: moveState(),
+  'attacking-2': moveState(),
+  'attacking-3': moveState(),
+  'attacking-4': moveState(), // (the sword's fourth hit, the bow's fourth shot)
+  // The four branches every weapon has (see weapons.js)
+  'branch-up': moveState(),
+  'branch-down': moveState(),
+  'branch-early': moveState(),
+  'branch-late': moveState(),
+
+  aiming: {
+    // The bow's attack key, held: stand still and aim with up / down; releasing it looses the first arrow, the angle then holds for the combo.
+    enter(f) {
+      f.atkBuf = 0;
+      f.aim = 0;
+    },
+    update(f, inp, dt) {
+      f.vx = approach(f.vx, 0, PHYS.groundAccel * dt);
+      face(f, inp.x);
+      f.jumpBuf = 0;
+      if (inp.jumpHeld) f.aim -= PHYS.aimRate * dt;
+      if (inp.down) f.aim += PHYS.aimRate * dt;
+      f.aim = Math.max(PHYS.aimRange[0], Math.min(PHYS.aimRange[1], f.aim));
+      if (!f.grounded) return 'jumping';
+      if (!inp.attackHeld) return 'attacking';
+      return null;
+    },
+  },
+
+  impaled: {
+    // On a spear's point: held in place (the authority carries it round, see carryImpaled) until the swing throws it off.
+    gravity: false,
+    enter(f) {
+      f.vx = 0;
+      f.vy = 0;
+    },
+    update(f) {
+      f.vx = 0;
+      f.vy = 0;
+      if (f.t >= PHYS.impaleMax) return 'hit-recovery';
+      return null;
+    },
+  },
 
   taunting: {
     enter(f) {
@@ -547,7 +671,7 @@ export const STATES = {
     // Entered only through applyHit(). No control until it ends.
     update(f, inp, dt) {
       if (f.grounded) f.vx = approach(f.vx, 0, PHYS.groundAccel * 0.3 * dt);
-      if (f.t >= PHYS.flinchRecovery) return settle(f, inp);
+      if (f.t >= (f.rec || PHYS.flinchRecovery)) return settle(f, inp);
       return null;
     },
   },
@@ -560,6 +684,8 @@ function enter(f, name, inp) {
   f.t = 0;
   if (name !== 'knocked-down') f.dnd = false;
   f.nShot = 0;
+  f.conn = 0;
+  if (name !== 'impaled') f.held = null;
   STATES[name].enter?.(f, inp);
 }
 
@@ -573,7 +699,7 @@ export function stepProjectiles(f, dt = SIM_DT) {
   stepArrows(f, dt);
 }
 
-export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
+export function stepFighter(f, input, dt = SIM_DT, frozen = false, solids = null) {
   if (!frozen) stepProjectiles(f, dt); // ethereal: not even a time freeze stops them
   // Time freeze (around a special): everything about this fighter stops. Real seconds.
   if (f.freeze > 0) {
@@ -594,6 +720,8 @@ export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
   if (inp.jump) f.jumpBuf = PHYS.jumpBuffer;
   if (inp.attack) f.atkBuf = PHYS.attackBuffer; // a press swings as soon as the fighter can (and also starts charging MP)
   f.jumpHeld = Boolean(inp.jumpHeld);
+  f.downPress = Boolean(inp.down) && !f.downPrev; // a fresh press of down (the combo's down branch)
+  f.downPrev = Boolean(inp.down);
 
   // Up to a few transitions per frame (e.g. landing straight into a buffered jump).
   for (let i = 0; i < 3; i++) {
@@ -604,7 +732,7 @@ export function stepFighter(f, input, dt = SIM_DT, frozen = false) {
   if (f.state === 'fallen') return f;
   const mv = attacksOf(f)[f.state];
   if (mv?.shoot && !frozen) fireShots(f, mv);
-  integrate(f, dt, STATES[f.state].gravity !== false);
+  integrate(f, dt, STATES[f.state].gravity !== false, mv?.pass ? null : solids);
   if (MAP.pitY !== null && f.y > MAP.pitY) enter(f, 'fallen', inp);
   return f;
 }
@@ -675,15 +803,17 @@ function stepArrows(f, realDt) {
 }
 /** Looses the arrows of the move's `shoot` list whose time has come. */
 function fireShots(f, m) {
-  while (f.nShot < m.shoot.length && f.t >= m.shoot[f.nShot].at) {
-    const sh = m.shoot[f.nShot++];
-    const rad = ((sh.angle ?? 0) * Math.PI) / 180;
+  while (f.nShot < m.shoot.length) {
+    const sh = m.shoot[f.nShot];
+    if (sh.at === 'peak' ? !(f.t > 0.05 && f.vy >= 0) : f.t < sh.at) break; // 'peak': at the top of a hop
+    f.nShot++;
+    const rad = ((sh.angle === 'aim' ? f.aim ?? 0 : sh.angle ?? 0) * Math.PI) / 180;
     f.arrowId = (f.arrowId ?? 0) + 1;
     if (f.arrows.length >= ARROW.max) f.arrows.shift();
     f.arrows.push({
       id: f.arrowId, x0: f.x + f.facing * 30, y0: f.y - PHYS.height * (sh.up ?? 0.62), dir: f.facing,
       speed: Math.cos(rad) * sh.speed, vy: Math.sin(rad) * sh.speed, age: 0,
-      ratio: sh.ratio ?? 100, kd: Boolean(sh.knockdowns), kdAir: Boolean(sh.knockdownsInAir), pierce: Boolean(sh.pierce),
+      ratio: sh.ratio ?? 100, kd: Boolean(sh.knockdowns), kdAir: Boolean(sh.knockdownsInAir), pierce: Boolean(sh.pierce), ...(sh.fx ? { fx: sh.fx } : {}),
     });
   }
 }
@@ -750,7 +880,8 @@ function stepMp(f, inp, dt) {
   f.charging = false;
 }
 
-function integrate(f, dt, gravity) {
+/** Enemies' hurtboxes body-block: `solids` = [hurtbox]; a fighter can't walk into one (jumping over it is fine). */
+function integrate(f, dt, gravity, solids = null) {
   if (gravity) f.vy = Math.min(PHYS.maxFall, f.vy + PHYS.gravity * dt);
   const prevX = f.x;
   const prevY = f.y;
@@ -761,6 +892,17 @@ function integrate(f, dt, gravity) {
   let nx = f.x + f.vx * dt;
   if (nx < MAP.left + HW) [nx, f.vx] = [MAP.left + HW, Math.max(0, f.vx)];
   if (nx > MAP.right - HW) [nx, f.vx] = [MAP.right - HW, Math.min(0, f.vx)];
+  if (solids && nx !== f.x) {
+    const dir = Math.sign(nx - f.x);
+    for (const b of solids) {
+      if (!(f.y > b.y + 2 && f.y - PHYS.height < b.y + b.h - 2)) continue; // above or below it
+      const c = b.x + b.w / 2;
+      if (dir > 0 && f.x < c) nx = Math.min(nx, Math.max(f.x, b.x - HW));
+      else if (dir < 0 && f.x > c) nx = Math.max(nx, Math.min(f.x, b.x + b.w + HW));
+      else continue;
+      if (nx === f.x && f.vx * dir > 0) f.vx = 0;
+    }
+  }
   if (nx !== f.x) {
     // Rock rising above your feet at your leading edge is a wall — except a
     // walkable slope you're standing on (it rises at most HW over half a body).
@@ -838,19 +980,33 @@ export function rebuildAttacks() {
   // the combo: two horizontal sweeps, then a top-to-bottom finisher (it knocks down)
   attacking: { time: PHYS.attackTime, active: PHYS.attackActive, fwd: [-12, HW - 8 + PHYS.attackReach + 16], up: 0.88, down: -0.1, knockdowns: false, knockdownsInAir: false },
   'attacking-2': { time: PHYS.attack2Time, active: PHYS.attack2Active, fwd: [-12, HW - 8 + PHYS.attackReach + 16], up: 0.88, down: -0.1, knockdowns: false, knockdownsInAir: false },
-  'attacking-3': { time: PHYS.attack3Time, active: PHYS.attack3Active, fwd: [-14, HW - 8 + PHYS.attackReach + 34], up: 1.35, down: 0.05, knockdowns: true, knockdownsInAir: false },
+  'attacking-3': { time: PHYS.attack2Time, active: PHYS.attack2Active, fwd: [-12, HW - 8 + PHYS.attackReach + 22], up: 1.05, down: -0.1, knockdowns: false, knockdownsInAir: false }, // a rising diagonal
+  'attacking-4': { time: PHYS.attack3Time, active: PHYS.attack3Active, fwd: [-14, HW - 8 + PHYS.attackReach + 34], up: 1.35, down: 0.05, knockdowns: true, knockdownsInAir: false }, // the finisher
   'jump-attacking': { time: PHYS.jumpAttackTime, active: PHYS.jumpAttackActive, fwd: [-14, 92], up: 1.3, down: 0.2, knockdowns: false, knockdownsInAir: true }, // wide, overhead to below the feet
   'dash-attacking': { time: PHYS.dashAttackTime, active: PHYS.dashAttackActive, fwd: [-20, 128], up: 1.75, down: 0.05, knockdowns: true, knockdownsInAir: false }, // huge
   special: { time: PHYS.specialTime, active: PHYS.specialActive, fwd: [-108, 108], up: 0.8, down: 0.05, knockdowns: true, knockdownsInAir: false }, // all around, across the x axis
   sweeping: { time: PHYS.sweepTime, active: PHYS.sweepActive, fwd: [0, 100], up: 0.3, down: 0.05, kind: 'sweep', knockdowns: true, knockdownsInAir: false }, // low, at the ankles
   plunging: { time: PHYS.plungeMax, active: [0.001, PHYS.plungeMax], fwd: [-30, 62], up: 0.2, down: 0.5, kind: 'pin', knockdowns: true, knockdownsInAir: false }, // the blade, below the feet
   });
+  for (const [state, m] of Object.entries(WEAPONS.sword.moves)) ATTACKS[state] = { ...m };
   // each weapon's table: the sword's entry for every state, overridden field by field by the weapon's own move
+  // (the branches are never merged: they are whole moves)
   for (const id of WEAPON_IDS) {
     const table = id === 'sword' ? ATTACKS : { ...ATTACKS };
-    if (id !== 'sword') for (const [state, m] of Object.entries(WEAPONS[id].moves)) table[state] = { ...ATTACKS[state], ...m };
+    if (id !== 'sword') for (const [state, m] of Object.entries(WEAPONS[id].moves)) table[state] = state.startsWith('branch-') ? { ...m } : { ...ATTACKS[state], ...m };
     WEAPON_ATTACKS[id] = table;
   }
+  for (const id of WEAPON_IDS) for (const [state, m] of Object.entries(WEAPON_ATTACKS[id])) if (id === 'sword' || WEAPONS[id].moves[state]) normalize(m);
+}
+
+// A move's hit windows: `hits` (several) or the move's own `active` + box (one), each with the move's other fields as defaults.
+const WIN_FIELDS = ['fwd', 'up', 'down', 'ratio', 'knockdowns', 'knockdownsInAir', 'kind', 'fx'];
+function normalize(m) {
+  const own = Object.fromEntries(WIN_FIELDS.filter((k) => m[k] !== undefined).map((k) => [k, m[k]]));
+  m.wins = m.hits ? m.hits.map((h) => ({ ...own, ...h })) : m.active ? [{ ...own, at: m.active }] : [];
+  if (m.hits) m.active = [m.wins[0].at[0], m.wins.at(-1).at[1]];
+  m.active ??= [9, 9];
+  m.wins.forEach((w) => { w.fx = w.fx ?? m.fx; });
 }
 const WEAPON_ATTACKS = {};
 rebuildAttacks();
@@ -861,14 +1017,29 @@ export const attacksOf = (f) => WEAPON_ATTACKS[f.weapon] ?? ATTACKS;
 // Untargetable while doing these (the spin and the sweep strike until the sword is in the ground).
 export const UNTARGETABLE = new Set(['special', 'sweeping', 'leaping', 'plunging']);
 
-/** The sword's hitbox while a swing is active, else null. */
-export function attackBox(f) {
+/** The hit window the fighter's move has open now (and which one it is): { w, i, a } or null. A window with `needs` only opens if those windows connected. */
+export function activeWindow(f) {
   const a = attacksOf(f)[f.state];
-  if (!a || f.t < a.active[0] || f.t > a.active[1]) return null;
-  const [n, far] = a.fwd;
+  if (!a?.wins) return null;
+  for (let i = 0; i < a.wins.length; i++) {
+    const w = a.wins[i];
+    if (f.t < w.at[0] || f.t > w.at[1]) continue;
+    if (w.needs && !w.needs.every((n) => (f.conn ?? 0) & (1 << n))) continue;
+    return { w, i, a };
+  }
+  return null;
+}
+
+/** The weapon's hitbox while a hit window is open, else null. */
+export function attackBox(f) {
+  const aw = activeWindow(f);
+  return aw ? windowBox(f, aw.w) : null;
+}
+function windowBox(f, w) {
+  const [n, far] = w.fwd;
   const x = f.facing > 0 ? f.x + n : f.x - far;
-  const top = f.y - PHYS.height * a.up;
-  return { x, y: top, w: far - n, h: f.y + PHYS.height * a.down - top };
+  const top = f.y - PHYS.height * w.up;
+  return { x, y: top, w: far - n, h: f.y + PHYS.height * w.down - top };
 }
 
 export const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -890,21 +1061,35 @@ function breakCharge(f) {
  *  - Otherwise just a stagger (PHYS.flinchRecovery): no launch, no mercy, so it can be followed up.
  * Somebody already down only takes the damage (unless the charge breaks).
  */
-export function applyHit(f, dir, knockdown = false) {
+export function applyHit(f, dir, knockdown = false, fx = null) {
   const broke = breakCharge(f);
   if (!broke && (f.state === 'downed' || f.state === 'knocked-down')) return; // already down
   f.facing = -dir; // look at whoever hit you
   f.heavy = broke;
   f.flinch = false;
+  f.rec = 0;
+  if (Number.isFinite(fx?.x)) f.x = Math.max(MAP.left + HW, Math.min(MAP.right - HW, fx.x)); // put in front of the blade
+  if (fx?.hold && !broke && !knockdown) { // impaled on a spear: held until it's thrown off
+    enter(f, 'impaled', NO_INPUT);
+    f.held = fx.hold;
+    f.invuln = 0;
+    return;
+  }
   if (!broke && !knockdown) {
     enter(f, 'hit-recovery', NO_INPUT);
     f.flinch = true;
-    f.vx = dir * PHYS.flinchPush;
+    f.rec = fx?.rec ?? 0; // how long the stagger lasts (a long one means a long window to follow up)
+    f.vx = dir * (fx?.push ?? PHYS.flinchPush);
+    if (fx?.up) { // launched into the air: still only a stagger, no down
+      f.vy = -fx.up;
+      f.grounded = false;
+      f.platform = -1;
+    }
     f.invuln = 0;
     return;
   }
   const k = broke ? 1.25 : 1;
-  f.vx = dir * PHYS.knockback[0] * k;
+  f.vx = dir * (fx?.push ?? PHYS.knockback[0]) * k;
   f.vy = -PHYS.knockback[1] * k;
   f.grounded = false;
   f.platform = -1;
@@ -944,7 +1129,29 @@ export function pin(f, dir) {
 export function applyHitEffect(f, h) {
   if (h.kind === 'sweep') knockDown(f, h.dir);
   else if (h.kind === 'pin') pin(f, h.dir);
-  else applyHit(f, h.dir, Boolean(h.knockdown));
+  else applyHit(f, h.dir, Boolean(h.knockdown), h.fx);
+}
+
+/**
+ * The spear's impale (late dash): the victim is carried round on the point — in front until the swing starts, then across
+ * the attacker's front to its back (180°, `swing` of the move). Run by the authority every tick for each impaled fighter.
+ */
+export function carryImpaled(v, a) {
+  const m = a && attacksOf(a)['branch-late'];
+  if (!m?.swing || a.state !== 'branch-late') { // the move is over (or the spearman is hit): let go
+    v.held = null;
+    v.state = 'hit-recovery';
+    v.t = 0;
+    v.rec = 0.3;
+    return;
+  }
+  const [t0, t1] = m.swing;
+  const k = Math.max(0, Math.min(1, (a.t - t0) / (t1 - t0)));
+  const R = 96;
+  v.x = Math.max(MAP.left + HW, Math.min(MAP.right - HW, a.x + a.facing * R * Math.cos(Math.PI * k)));
+  v.y = a.y - 34 * Math.sin(Math.PI * k);
+  v.vx = v.vy = 0;
+  v.facing = -a.facing;
 }
 
 /** Can this fighter be hit right now? (Getting up after a down, a grace second after it, a spin... say no.) */
@@ -961,18 +1168,23 @@ export function findHits(fighters, seen, onlyBy = null) {
   const hits = [];
   for (const a of fighters) {
     if (onlyBy !== null && a.id !== onlyBy) continue; // lag compensation: judge one attacker at a time
-    const box = a.f.freeze > 0 ? null : attackBox(a.f); // a frozen swing doesn't cut
-    if (!box) continue;
+    const aw = a.f.freeze > 0 ? null : activeWindow(a.f); // a frozen swing doesn't cut
+    if (!aw) continue;
+    const box = windowBox(a.f, aw.w);
     for (const v of fighters) {
       if (v.id === a.id || !canBeHit(v.f)) continue;
-      const key = `${a.id}:${a.f.atkId}:${v.id}`;
+      const key = `${a.id}:${a.f.atkId}:${aw.i}:${v.id}`;
       if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
       seen.add(key);
-      const atk = attacksOf(a.f)[a.f.state];
+      a.f.conn = (a.f.conn ?? 0) | (1 << aw.i); // this window connected (later ones may need it)
+      const atk = aw.w;
       const kind = atk.kind;
       const ratio = kind === 'sweep' ? 0 : atk.ratio ?? (kind === 'pin' ? RATIO.pin : RATIO[a.f.state] ?? 100);
       const knockdown = Boolean(atk.knockdowns || (atk.knockdownsInAir && !v.f.grounded)); // `knockdownsInAir`: only if the victim is off the ground
-      hits.push({ by: a.id, victim: v.id, dir: Math.sign(v.f.x - a.f.x) || a.f.facing, ratio, knockdown, ...(kind ? { kind } : {}) });
+      const fx = atk.fx ? { ...atk.fx } : null;
+      if (fx?.snap) { fx.x = a.f.x + a.f.facing * fx.snap; delete fx.snap; }
+      if (fx?.hold) fx.hold = a.id;
+      hits.push({ by: a.id, victim: v.id, dir: Math.sign(v.f.x - a.f.x) || a.f.facing, ratio, knockdown, win: aw.i, ...(kind ? { kind } : {}), ...(fx ? { fx } : {}) });
     }
   }
   // Arrows: each flies straight on and hits the first fighter it meets (a piercing one, every fighter once).
@@ -986,7 +1198,7 @@ export function findHits(fighters, seen, onlyBy = null) {
         const key = `${a.id}:a${ar.id}:${v.id}`;
         if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
         seen.add(key);
-        hits.push({ by: a.id, victim: v.id, dir: ar.dir, ratio: ar.ratio, knockdown: Boolean(ar.kd || (ar.kdAir && !v.f.grounded)), kind: 'arrow' });
+        hits.push({ by: a.id, victim: v.id, dir: ar.dir, ratio: ar.ratio, knockdown: Boolean(ar.kd || (ar.kdAir && !v.f.grounded)), kind: 'arrow', ...(ar.fx ? { fx: { ...ar.fx } } : {}) });
         if (!ar.pierce) { ar.dead = true; break; }
       }
     }
@@ -1012,9 +1224,9 @@ export function findHits(fighters, seen, onlyBy = null) {
 
 export function pack(f) {
   const r = (v) => Math.round(v * 10) / 10;
-  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, hv: f.heavy ? 1 : 0, fk: f.flinch ? 1 : 0, fz: Math.round((f.freeze ?? 0) * 100) / 100, sp: f.spId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100, ...(f.dnd ? { dn: 1 } : {}), ...(f.dur ? { du: Math.round(f.dur * 100) / 100 } : {}), ...(f.mph ? { mv: f.mvi, ph: f.mph, tl: Math.round(f.mtl * 100) / 100 } : {}), ...(f.weapon && f.weapon !== 'sword' ? { w: weaponIndex(f.weapon) } : {}), ...(f.arrows?.length ? { ar: f.arrows.map((a) => [r(a.x0), r(a.y0), a.dir, Math.round(a.age * 1000) / 1000, a.id, Math.round(a.speed), Math.round(a.vy)]) } : {}), cr: f.chariot ? [r(f.chariot.x0), r(f.chariot.y), f.chariot.dir, Math.round(f.chariot.age * 1000) / 1000, f.chariot.id] : 0 };
+  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, hv: f.heavy ? 1 : 0, fk: f.flinch ? 1 : 0, fz: Math.round((f.freeze ?? 0) * 100) / 100, sp: f.spId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100, ...(f.dnd ? { dn: 1 } : {}), ...(f.dur ? { du: Math.round(f.dur * 100) / 100 } : {}), ...(f.mph ? { mv: f.mvi, ph: f.mph, tl: Math.round(f.mtl * 100) / 100 } : {}), ...(f.weapon && f.weapon !== 'sword' ? { w: weaponIndex(f.weapon) } : {}), ...(f.state === 'aiming' || f.aim ? { am: Math.round(f.aim ?? 0) } : {}), ...(f.arrows?.length ? { ar: f.arrows.map((a) => [r(a.x0), r(a.y0), a.dir, Math.round(a.age * 1000) / 1000, a.id, Math.round(a.speed), Math.round(a.vy)]) } : {}), cr: f.chariot ? [r(f.chariot.x0), r(f.chariot.y), f.chariot.dir, Math.round(f.chariot.age * 1000) / 1000, f.chariot.id] : 0 };
 }
 
 export function unpack(o) {
-  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, heavy: Boolean(o.hv), flinch: Boolean(o.fk), freeze: o.fz ?? 0, spId: o.sp ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0, dnd: Boolean(o.dn), dur: o.du ?? 0, mvi: o.mv ?? 0, mph: o.ph ?? 0, mtl: o.tl ?? 0, weapon: WEAPON_IDS[o.w] ?? 'sword', arrows: Array.isArray(o.ar) ? o.ar.map((a) => ({ x0: a[0], y0: a[1], dir: a[2] < 0 ? -1 : 1, age: a[3], id: a[4], speed: a[5], vy: a[6] })) : [], chariot: Array.isArray(o.cr) ? { x0: o.cr[0], y: o.cr[1], dir: o.cr[2] < 0 ? -1 : 1, age: o.cr[3], id: o.cr[4] } : null };
+  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, heavy: Boolean(o.hv), flinch: Boolean(o.fk), freeze: o.fz ?? 0, spId: o.sp ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0, dnd: Boolean(o.dn), dur: o.du ?? 0, mvi: o.mv ?? 0, mph: o.ph ?? 0, mtl: o.tl ?? 0, weapon: WEAPON_IDS[o.w] ?? 'sword', aim: o.am ?? 0, conn: 0, arrows: Array.isArray(o.ar) ? o.ar.map((a) => ({ x0: a[0], y0: a[1], dir: a[2] < 0 ? -1 : 1, age: a[3], id: a[4], speed: a[5], vy: a[6] })) : [], chariot: Array.isArray(o.cr) ? { x0: o.cr[0], y: o.cr[1], dir: o.cr[2] < 0 ? -1 : 1, age: o.cr[3], id: o.cr[4] } : null };
 }

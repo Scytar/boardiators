@@ -137,6 +137,20 @@ function assignTeams(s) {
 export const minPlayersFor = (s) => (s.settings.mode === 'campaign' ? 1 : RULES.minPlayers);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+/** What a hit does besides damage (launch / push speed, stagger, a position to snap to, who holds the victim): only sane numbers pass. */
+function cleanFx(fx) {
+  if (!fx || typeof fx !== 'object') return null;
+  const o = {};
+  for (const [k, max] of [['up', 1500], ['push', 1600], ['rec', 2]]) {
+    const v = Number(fx[k]);
+    if (Number.isFinite(v) && v > 0) o[k] = Math.min(max, v);
+  }
+  const x = Number(fx.x);
+  if (fx.x !== undefined && Number.isFinite(x)) o.x = clamp(x, -200, 20000);
+  if (typeof fx.hold === 'string') o.hold = fx.hold.slice(0, 40);
+  return Object.keys(o).length ? o : null;
+}
+
 /** Lobby: who still has to press Ready (the host doesn't need to). */
 export function notReady(s) {
   return s.players.filter((p) => p.id !== s.hostId && !p.bot && !p.ready); // bots are always ready
@@ -422,7 +436,7 @@ const handlers = {
   // ---- match: the host's arena reports a sword hit (host only) ----
   // kind: 'sweep' (knocked down, no damage), 'pin' (the sweep strike's plunge) or 'chariot'. knockdown: this blow knocks the victim down.
   // dmg: whole HP, already worked out by the referee from attack, defense and crit (see arena/stats.js).
-  hit(s, { by, victim, dir, dmg = HP_PER_HEART, crit = false, kind, knockdown = false }, sender, now) {
+  hit(s, { by, victim, dir, dmg = HP_PER_HEART, crit = false, kind, knockdown = false, fx }, sender, now) {
     if (sender !== s.hostId) return 'Only the host referees hits';
     if (s.phase !== Phase.PLAYING) return 'Not playing';
     if (now < s.startsAt) return 'Not started';
@@ -437,7 +451,7 @@ const handlers = {
     const isCrit = damage > 0 && crit === true;
     v.hp = Math.max(0, v.hp - damage);
     const seq = (s.lastHit?.seq ?? 0) + 1;
-    s.lastHit = { seq, by: a.id, victim: v.id, dir: dir < 0 ? -1 : 1, hp: v.hp, dmg: damage, ...(isCrit ? { crit: true } : {}), ...(k ? { kind: k } : {}), ...(knockdown === true ? { knockdown: true } : {}) };
+    s.lastHit = { seq, by: a.id, victim: v.id, dir: dir < 0 ? -1 : 1, hp: v.hp, dmg: damage, ...(isCrit ? { crit: true } : {}), ...(k ? { kind: k } : {}), ...(knockdown === true ? { knockdown: true } : {}), ...(cleanFx(fx) ? { fx: cleanFx(fx) } : {}) };
     if (k === 'sweep') {
       log(s, `${a.name} swept ${v.name} off their feet`);
       return;

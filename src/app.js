@@ -33,6 +33,7 @@ import { startNetMatch } from './arena/netmatch.js';
 import { createInput } from './arena/input.js';
 import { createRenderer } from './arena/render.js';
 import { MP, chargedSections } from './arena/sim.js';
+import { WEAPONS } from './arena/weapons.js';
 import { TUNABLES, sanitizeTuning, tuningCount } from './arena/tuning.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -1191,6 +1192,14 @@ function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots, team } = {}) 
   }
   if (p.level > 1) name.append(Object.assign(document.createElement('small'), { className: 'lv', textContent: `Lv ${p.level}` }));
   li.append(dot, name);
+  if (lobby) { // everybody sees what everybody wields
+    const w = WEAPONS[p.weapon] ?? WEAPONS.sword;
+    const wp = document.createElement('span');
+    wp.className = 'pweapon';
+    wp.title = `${w.name}: ${w.blurb}`;
+    wp.textContent = `${w.icon} ${w.name}`;
+    li.append(wp);
+  }
   if (inGame) {
     const hp = document.createElement('span');
     hp.className = 'hp';

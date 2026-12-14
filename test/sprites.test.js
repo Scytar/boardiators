@@ -30,9 +30,9 @@ test('jump and dash attack animations line up with their active windows', () => 
     ['jump-attacking', PHYS.jumpAttackTime, PHYS.jumpAttackActive, [2, 3]],
     ['dash-attacking', PHYS.dashAttackTime, PHYS.dashAttackActive, [1, 2, 3]],
     ['attacking-2', PHYS.attack2Time, PHYS.attack2Active, [2, 3]],
-    ['attacking-3', PHYS.attack3Time, PHYS.attack3Active, [2, 3]],
+    ['attacking-4', PHYS.attack3Time, PHYS.attack3Active, [2, 3]], // (the finisher wears the old third clip)
   ]) {
-    const total = ANIMS[state].durs.reduce((a, b) => a + b, 0);
+    const total = ANIMS[state === 'attacking-4' ? 'attacking-3' : state].durs.reduce((a, b) => a + b, 0);
     assert.ok(Math.abs(total - time) < 1e-9, state);
     for (let t = a0 + 0.001; t < a1; t += 0.01) {
       const { col } = pickFrame({ state, t }, 0);

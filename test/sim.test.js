@@ -18,7 +18,7 @@ const secs = (s) => Math.round(s / (SIM_DT * TIME_SCALE)); // game seconds → f
 const at = (x, y = WORLD.floorY) => Object.assign(spawnFighter('a', 0), { x, y });
 
 test('the states exist (8 basic, attacks, specials, fallen)', () => {
-  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'downed', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down', 'summoning', 'attacking-2', 'attacking-3', 'volley'].sort());
+  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'downed', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down', 'summoning', 'attacking-2', 'attacking-3', 'attacking-4', 'volley', 'running', 'aiming', 'impaled', 'branch-up', 'branch-down', 'branch-early', 'branch-late'].sort());
 });
 
 test('idle ⇄ walking, facing follows the input', () => {
@@ -238,13 +238,14 @@ test('each attack knocks down always, only in the air, or never', () => {
   const flags = (s) => [ATTACKS[s].knockdowns, ATTACKS[s].knockdownsInAir];
   assert.deepEqual(flags('attacking'), [false, false], 'hit 1 never');
   assert.deepEqual(flags('attacking-2'), [false, false], 'hit 2 never');
-  assert.deepEqual(flags('attacking-3'), [true, false], 'the finisher always');
+  assert.deepEqual(flags('attacking-3'), [false, false], 'hit 3 never');
+  assert.deepEqual(flags('attacking-4'), [true, false], 'the finisher always');
   assert.deepEqual(flags('jump-attacking'), [false, true], 'the jump attack only in the air');
   assert.deepEqual(flags('dash-attacking'), [true, false], 'the dash attack always');
   assert.deepEqual(flags('special'), [true, false], 'the spin always');
   assert.deepEqual(flags('sweeping'), [true, false]);
   assert.deepEqual(flags('plunging'), [true, false]);
-  for (const a of Object.values(ATTACKS)) assert.ok(typeof a.knockdowns === 'boolean' && typeof a.knockdownsInAir === 'boolean');
+  for (const a of Object.values(ATTACKS)) for (const w of a.wins) assert.ok(typeof w.knockdowns === 'boolean' && typeof w.knockdownsInAir === 'boolean');
   // the jump attack: a staggering blow on the ground, a knockdown in the air
   const swing = () => Object.assign(at(400), { id: 'a', facing: 1, state: 'jump-attacking', t: PHYS.jumpAttackActive[0] + 0.02, atkId: 1, grounded: false });
   const grounded = Object.assign(at(430), { id: 'v' });
@@ -252,7 +253,7 @@ test('each attack knocks down always, only in the air, or never', () => {
   assert.equal(findHits([{ id: 'a', f: swing() }, { id: 'v', f: grounded }], new Set())[0].knockdown, false);
   assert.equal(findHits([{ id: 'a', f: swing() }, { id: 'v', f: airborne }], new Set())[0].knockdown, true);
   // the finisher and the chariot
-  const fin = Object.assign(at(400), { id: 'a', facing: 1, state: 'attacking-3', t: PHYS.attack3Active[0] + 0.02, atkId: 1 });
+  const fin = Object.assign(at(400), { id: 'a', facing: 1, state: 'attacking-4', t: PHYS.attack3Active[0] + 0.02, atkId: 1 });
   assert.equal(findHits([{ id: 'a', f: fin }, { id: 'v', f: Object.assign(at(440), { id: 'v' }) }], new Set())[0].knockdown, true);
   const driver = Object.assign(at(300), { id: 'a', chariot: { id: 1, x0: 300, y: WORLD.floorY, dir: 1, age: 0.2 } });
   const trampled = findHits([{ id: 'a', f: driver }, { id: 'v', f: Object.assign(at(420), { id: 'v' }) }], new Set());
@@ -287,7 +288,7 @@ test('findHits: one hit per swing per victim, not through invulnerability', () =
   run(a, I(), secs(0.1));
   const seen = new Set();
   const all = [{ id: 'a', f: a }, { id: 'b', f: b }, { id: 'c', f: c }];
-  assert.deepEqual(findHits(all, seen), [{ by: 'a', victim: 'b', dir: 1, ratio: 100, knockdown: false }]);
+  assert.deepEqual(findHits(all, seen), [{ by: 'a', victim: 'b', dir: 1, ratio: 100, knockdown: false, win: 0 }]);
   assert.deepEqual(findHits(all, seen), [], 'same swing does not hit twice');
   run(a, I(), secs(1));
   run(a, I({ attack: true }));
@@ -721,7 +722,7 @@ test('projectiles ignore the time freeze: a frozen caster\'s chariot keeps movin
   assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], new Set())[0]?.kind, 'chariot');
 });
 
-test('3-hit combo: presses chain through the buffer; hits 1–2 stagger, the finisher knocks down', () => {
+test('4-hit combo: presses chain through the buffer; hits 1–2 stagger, the finisher knocks down', () => {
   const a = Object.assign(at(400), { id: 'a', facing: 1 });
   const v = Object.assign(at(400 + PHYS.width + 30), { id: 'v' });
   const all = [{ id: 'a', f: a }, { id: 'v', f: v }];
@@ -764,8 +765,8 @@ test('3-hit combo: presses chain through the buffer; hits 1–2 stagger, the fin
   tick(I({ attack: true }));
   for (let i = 0; i < secs(0.1); i++) tick(I({ attack: true })); // mashing (buffer)
   for (let i = 0; i < secs(1.2); i++) tick(I({ attack: true }));
-  assert.deepEqual(kinds.map((k) => k[0]), ['stagger', 'stagger', 'knockdown'], JSON.stringify(kinds));
-  assert.deepEqual(kinds.map((k) => k[1]), ['attacking', 'attacking-2', 'attacking-3']);
+  assert.deepEqual(kinds.map((k) => k[0]), ['stagger', 'stagger', 'stagger', 'knockdown'], JSON.stringify(kinds));
+  assert.deepEqual(kinds.map((k) => k[1]), ['attacking', 'attacking-2', 'attacking-3', 'attacking-4']);
   assert.equal(launched, true, 'the finisher launches the victim, who is downed');
   assert.ok(PHYS.attack3Active[0] > 0.1, 'with an anticipation before it');
 });

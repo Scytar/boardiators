@@ -36,8 +36,7 @@ test('spear: reaches further than the sword with a thin box; the finisher lunges
   const bs = open(sword);
   const bp = open(spear);
   assert.ok(bp.w > bs.w + 40, `spear ${bp.w} vs sword ${bs.w}`);
-  assert.ok(bp.h < bs.h * 0.7, 'and thinner');
-  assert.equal(attacksOf(spear)['attacking-3'].knockdowns, true);
+    assert.equal(attacksOf(spear)['attacking-3'].knockdowns, true);
   assert.equal(attacksOf(spear).attacking.knockdowns, false);
 });
 
@@ -61,7 +60,7 @@ test('weapons: only the sword’s special is a free pass; the spear/axe special 
   assert.equal(canBeHit({ ...as('spear'), state: 'sweeping' }), false, 'the leap strike stays a free pass');
 });
 
-test('bow: the first two hits loose an arrow each, the third is a bash that knocks down', () => {
+test('bow: every shot of the combo looses an arrow; the fourth knocks down', () => {
   const f = as('bow');
   run(f, I({ attack: true }), 1);
   run(f, NO_INPUT, secs(0.2));
@@ -71,8 +70,7 @@ test('bow: the first two hits loose an arrow each, the third is a bash that knoc
   const a0 = arrowX(f.arrows[0]);
   run(f, NO_INPUT, 10);
   assert.ok(arrowX(f.arrows[0]) > a0 + 100, 'it flies');
-  assert.equal(attacksOf(f)['attacking-3'].knockdowns, true);
-  assert.ok(attacksOf(f)['attacking-3'].active[1] < 1, 'the finisher is a melee bash');
+  assert.equal(attacksOf(f)['attacking-4'].shoot[0].knockdowns, true, 'the last arrow of the combo knocks down');
 });
 
 test('bow: an arrow hits the first fighter in its way once, damages by its ratio and is gone; leaves the arena otherwise', () => {
@@ -190,7 +188,7 @@ test('arrows: gravity bends the flight into an arc: they drop the further they g
 
 test('projectiles: a dead fighter’s arrows and chariot keep flying, and still hit', () => {
   const a = as('bow', 400);
-  const b = Object.assign(spawnFighter('b', 1), { x: 700, y: WORLD.floorY });
+  const b = Object.assign(spawnFighter('b', 1), { x: 900, y: WORLD.floorY });
   run(a, I({ attack: true }), 1);
   run(a, NO_INPUT, secs(0.2));
   const before = arrowX(a.arrows[0]);

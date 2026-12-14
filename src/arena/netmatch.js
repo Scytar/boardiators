@@ -17,7 +17,7 @@
 //   const m = startNetMatch({ session, input });
 //   m.pump();  m.view();  m.onState(state);  m.me();  m.stop();
 
-import { SIM_DT, spawnFighter, stepFighter, stepProjectiles, timeFreeze, applyHitEffect, unpack } from './sim.js';
+import { SIM_DT, spawnFighter, stepFighter, stepProjectiles, timeFreeze, applyHitEffect, hurtbox, unpack } from './sim.js';
 import { applyTuning } from './tuning.js';
 import { setMap } from './sim.js';
 import { spawnSlot } from '../game.js';
@@ -65,7 +65,11 @@ export function startNetMatch({ session, input, clock = () => performance.now(),
     const before = mine.spId ?? 0;
     mine.mpRegen = player(myId)?.stats?.mpRegen;
     mine.weapon = player(myId)?.weapon ?? 'sword';
-    stepFighter(mine, inp, SIM_DT, frozen);
+    // the enemies' bodies block me (their latest known positions), like on the server
+    const solids = session.state.campaign
+      ? session.state.campaign.enemies.filter((e) => e.alive).map((e) => remotes.get(e.id)?.snaps.at(-1)?.f).filter((f) => f && f.state !== 'fallen').map(hurtbox)
+      : null;
+    stepFighter(mine, inp, SIM_DT, frozen, solids);
     if ((mine.spId ?? 0) > before) timeFreeze(mine.x, mine.y, mine); // my own special freezes me, like on the server
   }
 

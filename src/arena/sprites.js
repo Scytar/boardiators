@@ -50,6 +50,9 @@ export const ANIMS = {
   'knocked-down': { row: 16, durs: [0.07, 0.08, PHYS.knockedDownTime - 0.4, 0.12, 0.13], loop: false },
 };
 
+// States without a clip of their own wear another's (stretched to the move's time below)
+const ALIAS = { running: 'walking', 'attacking-4': 'attacking-3', 'branch-up': 'attacking', 'branch-down': 'attacking-3', 'branch-early': 'attacking', 'branch-late': 'dash-attacking', impaled: 'hit-recovery', aiming: 'idle' };
+
 // Debug tuning can change how long moves last; the animations stretch to match.
 const TIMED_BY = {
   dashing: 'dashTime', 'jump-dashing': 'dashTime', attacking: 'attackTime', 'attacking-2': 'attack2Time', 'attacking-3': 'attack3Time', taunting: 'tauntTime',
@@ -70,6 +73,9 @@ export function rebuildAnims() {
 /** Which animation and frame to show for a fighter. */
 export function pickFrame(f, time) {
   let name = f.state;
+  const sword = !f.weapon || f.weapon === 'sword';
+  const alias = (sword && name === 'attacking-3' ? 'attacking-2' : ALIAS[name]);
+  if (alias) name = alias;
   if (name === 'jumping') name = f.vy < 0 ? 'jump-up' : 'jump-fall';
   if (name === 'downed') name = 'hit-recovery'; // launched: the hurt frames, held until it lands
   const a = ANIMS[name] ?? (name === 'volley' ? ANIMS.attacking : ANIMS.idle);
@@ -78,7 +84,8 @@ export function pickFrame(f, time) {
   // they keep moving; the rest on time-in-state (already game time).
   const clock = ((time / 1000) * TIME_SCALE) % total;
   let t = a.loop || name === 'jump-fall' ? clock : Math.min(f.t ?? 0, total - 1e-6);
-  const mt = f.weapon && f.weapon !== 'sword' ? attacksOf(f)[f.state]?.time : 0; // another weapon's move lasts its own time: stretch the clip to it
+  const own = f.state.startsWith('branch-') || f.state === 'attacking-4' || (sword && f.state === 'attacking-3');
+  const mt = !sword || own ? attacksOf(f)[f.state]?.time : 0; // another weapon's move (or a branch) lasts its own time: stretch the clip to it
   if (mt > 0 && !a.loop && (TIMED_BY[name] || name === 'volley')) t = Math.min((f.t ?? 0) * (total / mt), total - 1e-6);
   if (name === 'knocked-down' && f.dur > 0 && !a.loop) t = Math.min((f.t ?? 0) * (total / f.dur), total - 1e-6); // a down can be longer (MP-charge break) or shorter than a sweep: stretch the animation to fit
   let i = 0;

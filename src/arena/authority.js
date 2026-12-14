@@ -22,7 +22,7 @@
 // rooms in one process, one at a time).
 
 import { computeDamage } from './stats.js';
-import { canBeHit, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, stepProjectiles, respawnFighter, farthestSpot, timeFreeze, applyHitEffect, findHits, pack, PHYS, NO_INPUT } from './sim.js';
+import { canBeHit, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, stepProjectiles, respawnFighter, farthestSpot, timeFreeze, applyHitEffect, findHits, pack, hurtbox, carryImpaled, PHYS, NO_INPUT } from './sim.js';
 import { monsterThink, MOVES, MOVE_BY_N, WINDUP, RECOVER, movesOf } from './monster.js';
 import { entityById, isEnemyId, spawnSlot, isClash, allies } from '../game.js';
 import { DIFFICULTIES, summonsOf, GATHER_MS, REVIVE_MS } from './campaign.js';
@@ -349,10 +349,22 @@ export class Authority {
     return pool.filter((p) => p.alive && p.id !== id && !allies(s, id, p.id)).map((p) => this.fighters.get(p.id)?.f).filter(Boolean);
   }
 
+  /** What body-blocks `id`: in the campaign the enemies' bodies block the players (players and monsters pass through their own side). */
+  solidsFor(id) {
+    const s = this.getState();
+    if (!s.campaign || isEnemyId(id)) return null;
+    const out = [];
+    for (const e of s.campaign.enemies) {
+      const f = e.alive ? this.fighters.get(e.id)?.f : null;
+      if (f && f.state !== 'fallen') out.push(hurtbox(f));
+    }
+    return out;
+  }
+
   stepOne(id, F, input, frozen) {
     F.f.mpRegen = this.player(id)?.stats?.mpRegen; // each fighter's own MP regeneration stat
     F.f.weapon = this.player(id)?.weapon ?? 'sword'; // and its weapon (decides its moves)
-    stepFighter(F.f, input, SIM_DT, frozen);
+    stepFighter(F.f, input, SIM_DT, frozen, this.solidsFor(id));
     if (F.f.state === 'fallen' && F.f.t >= PHYS.respawnTime * TIME_SCALE) { // f.t is game time; respawnTime is real seconds
       respawnFighter(F.f, farthestSpot(this.fightersFor(id).filter((f) => f.state !== 'fallen').map((f) => f.x)));
     }
@@ -392,6 +404,7 @@ export class Authority {
         if (++F.starve > STARVE_TICKS) this.stepOne(id, F, NO_INPUT, frozen); // gone quiet: don't hang in mid-air
       }
     }
+    this.carry();
     this.freezeAroundSpecials(s);
     this.hist.push(new Map([...this.fighters].map(([id, F]) => [id, cloneFighter(F.f)])));
     if (this.hist.length > HISTORY) this.hist.shift();
@@ -400,6 +413,14 @@ export class Authority {
       this.campaignTick(now);
     }
     this.ticks++;
+  }
+
+  /** The spear's impale: whoever is held on a point is carried round by its owner. */
+  carry() {
+    for (const F of this.fighters.values()) {
+      if (F.f.state !== 'impaled') continue;
+      carryImpaled(F.f, this.fighters.get(F.f.held)?.f);
+    }
   }
 
   freezeAroundSpecials(s) {
@@ -435,7 +456,7 @@ export class Authority {
       const bodies = [{ id: aid, f: dead ? { ...A.f, state: 'fallen' } : A.f }]; // a dead fighter's own blows are over; its projectiles (shared objects) go on
       for (const vid of aliveIds) if (vid !== aid && this.fighters.has(vid)) bodies.push({ id: vid, f: past?.get(vid) ?? this.fighters.get(vid).f });
       for (const hit of findHits(bodies, this.seenSwings, aid)) {
-        if ((this.mercyUntil.get(hit.victim) ?? 0) > now) continue;
+        if ((this.mercyUntil.get(hit.victim) ?? 0) > now && !(hit.win > 0)) continue; // (a multi-hit move's later windows are fast on purpose)
         if (!this.player(hit.victim)?.alive || (!this.player(hit.by)?.alive && !PROJECTILE_KINDS.has(hit.kind))) continue;
         if (st.campaign && isEnemyId(hit.by) === isEnemyId(hit.victim)) continue; // one team: no friendly fire
         if (allies(st, hit.by, hit.victim)) continue; // Team Clash too
@@ -444,7 +465,7 @@ export class Authority {
         this.mercyUntil.set(hit.victim, now + (PHYS.hitGuard * 1000) / TIME_SCALE);
         // attack_ratio × attack × 1/(100 + defense), see arena/stats.js
         const { dmg, crit } = computeDamage(hit.ratio, this.player(hit.by)?.stats, this.player(hit.victim)?.stats);
-        this.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg, crit, knockdown: hit.knockdown, kind: hit.kind });
+        this.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg, crit, knockdown: hit.knockdown, kind: hit.kind, fx: hit.fx });
         this.onState();
       }
     }

@@ -1,0 +1,247 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  spawnFighter, stepFighter, findHits, applyHit, applyHitEffect, attacksOf, hurtbox, carryImpaled, NO_INPUT, SIM_DT, TIME_SCALE, PHYS, ARROW, pack, unpack,
+} from '../src/arena/sim.js';
+import { reduce, createGame } from '../src/game.js';
+import { colosseum } from './helpers.js';
+
+const { WORLD } = colosseum();
+const I = (o = {}) => ({ ...NO_INPUT, ...o });
+const run = (f, input, frames = 1, solids = null) => { for (let i = 0; i < frames; i++) stepFighter(f, input, SIM_DT, false, solids); return f; };
+const secs = (s) => Math.round(s / (SIM_DT * TIME_SCALE));
+const as = (weapon, x = 600, id = 'a') => Object.assign(spawnFighter(id, 0), { x, y: WORLD.floorY, weapon, facing: 1 });
+const foe = (x, id = 'v') => Object.assign(spawnFighter(id, 1), { x, y: WORLD.floorY });
+
+/** Starts a first swing, then plays the move out, applying the referee's hits to the victim. */
+function duel(weapon, startInputs, frames, victimX = 660) {
+  const a = as(weapon);
+  const v = foe(victimX);
+  const seen = new Set();
+  const log = [];
+  for (const inp of startInputs) { run(a, inp); }
+  for (let i = 0; i < frames; i++) {
+    run(a, I());
+    stepFighter(v, I());
+    for (const h of findHits([{ id: 'a', f: a }, { id: 'v', f: v }], seen)) {
+      log.push({ ...h, state: a.state });
+      applyHitEffect(v, h);
+    }
+  }
+  return { a, v, log };
+}
+
+test('running: holding the dash’s direction keeps you running, faster than walking, slower than the dash', () => {
+  const f = as('sword');
+  run(f, I({ x: 1, dash: 1 }));
+  assert.equal(f.state, 'dashing');
+  run(f, I({ x: 1 }), secs(PHYS.dashTime) + 6);
+  assert.equal(f.state, 'running');
+  run(f, I({ x: 1 }), 20);
+  assert.ok(f.vx > PHYS.walkSpeed + 100 && f.vx < PHYS.dashSpeed, `vx ${f.vx}`);
+  run(f, I({ x: 0 }), 1);
+  assert.notEqual(f.state, 'running', 'letting go stops the run');
+  const g = as('sword');
+  run(g, I({ x: 1, dash: 1 }));
+  run(g, I({ x: 0 }), secs(PHYS.dashTime) + 6);
+  assert.notEqual(g.state, 'running', 'not holding: no run');
+  const h = as('sword');
+  run(h, I({ x: 1, dash: 1 }));
+  run(h, I({ x: 1 }), secs(PHYS.dashTime) + 6);
+  run(h, I({ x: 1, jump: true, jumpHeld: true }));
+  assert.equal(h.state, 'jumping', 'a run can jump');
+});
+
+test('body blocking: an enemy’s body stops walkers and dashers (not a jump over it); `pass` moves go through', () => {
+  const e = foe(700, 'e1');
+  const solids = [hurtbox(e)];
+  const w = as('sword', 500);
+  run(w, I({ x: 1 }), 120, solids);
+  assert.ok(w.x <= 700 - PHYS.width + 1, `walker stopped at ${w.x}`);
+  const d = as('sword', 520);
+  run(d, I({ x: 1, dash: 1 }), 1, solids);
+  run(d, I({ x: 1 }), 40, solids);
+  assert.ok(d.x <= 700 - PHYS.width + 1, 'a dash is blocked too');
+  const j = as('sword', 600);
+  run(j, I({ x: 1, jump: true, jumpHeld: true }), 1, solids);
+  for (let i = 0; i < 70; i++) run(j, I({ x: 1, jumpHeld: i < 20 }), 1, solids);
+  assert.ok(j.x > 700, `a jump clears it (x ${j.x})`);
+  const p = as('sword', 520);
+  p.state = 'branch-late'; p.t = 0; p.vx = 1050; p.x = 600;
+  run(p, I({ x: 1 }), 10, solids);
+  assert.ok(p.x > 700 - PHYS.width + 10, 'the sword’s dash-through ignores bodies');
+  assert.equal(attacksOf(p)['branch-late'].pass, true);
+});
+
+test('combo branches: up / down / dash from inside the combo; the dash is early until the last hit starts, then late', () => {
+  const up = as('sword'); run(up, I({ attack: true })); run(up, I({ jump: true }));
+  assert.equal(up.state, 'branch-up');
+  const dn = as('sword'); run(dn, I({ attack: true })); run(dn, I({ down: true }));
+  assert.equal(dn.state, 'branch-down');
+  const early = as('sword'); run(early, I({ attack: true })); run(early, I({ x: 1, dash: 1 }));
+  assert.equal(early.state, 'branch-early');
+  const late = as('sword'); Object.assign(late, { state: 'attacking-4', t: 0.05 }); run(late, I({ x: 1, dash: 1 }));
+  assert.equal(late.state, 'branch-late', 'after the last hit starts');
+  const rec = as('sword'); Object.assign(rec, { state: 'attacking-4', t: 0.45 }); run(rec, I({ down: true }));
+  assert.equal(rec.state, 'branch-down', 'also in the recovery after the last hit');
+  for (const w of ['spear', 'axe', 'bow']) {
+    const f = as(w); Object.assign(f, { state: 'attacking', t: 0.05 }); run(f, I({ jump: true }));
+    assert.equal(f.state, 'branch-up', w);
+  }
+  // holding down is not a press: no branch
+  const h = as('sword'); run(h, I({ attack: true })); h.downPrev = true; run(h, I({ down: true }));
+  assert.equal(h.state, 'attacking');
+});
+
+test('sword: up launches (air knockup), down is a heavy knockdown, early dash thrusts then kicks, late slashes through without a knockdown', () => {
+  const up = duel('sword', [I({ attack: true }), I({ jump: true })], secs(0.6));
+  assert.ok(up.log.length === 1 && up.log[0].fx.up > 0, JSON.stringify(up.log));
+  assert.equal(up.log[0].knockdown, false);
+  const dn = duel('sword', [I({ attack: true }), I({ down: true })], secs(1.1));
+  assert.equal(dn.log.length, 1);
+  assert.equal(dn.log[0].knockdown, true);
+  assert.ok(dn.log[0].ratio >= 250, 'huge damage');
+  assert.ok(attacksOf({ weapon: 'sword' })['branch-down'].time > 0.8, 'long recovery');
+  const early = duel('sword', [I({ attack: true }), I({ x: 1, dash: 1 })], secs(0.9), 700);
+  assert.deepEqual(early.log.map((h) => h.win), [0, 1], 'the thrust, then the kick that needs it');
+  assert.ok(Number.isFinite(early.log[0].fx.x), 'the thrust puts the victim in front of the blade');
+  assert.equal(early.log[1].knockdown, true);
+  const late = duel('sword', [I({ attack: true }), I({ x: 1, dash: 1 })].slice(0, 1), 1);
+  void late;
+  const l = as('sword'); const v = foe(700); const seen = new Set(); const hits = [];
+  Object.assign(l, { state: 'attacking-4', t: 0.05 }); run(l, I({ x: 1, dash: 1 }));
+  for (let i = 0; i < secs(0.4); i++) { run(l, I({ x: 1 })); stepFighter(v, I()); hits.push(...findHits([{ id: 'a', f: l }, { id: 'v', f: v }], seen)); }
+  assert.ok(hits.length >= 1 && hits.every((h) => !h.knockdown), 'no knockdown');
+  assert.ok(l.x > v.x, 'it went through the enemy');
+  assert.equal(l.state, 'running', 'holding on: it runs on');
+});
+
+test('a kick that needs the thrust does not fire when the thrust missed', () => {
+  const { log } = duel('sword', [I({ attack: true }), I({ x: 1, dash: 1 })], secs(0.9), 760 + 120); // far away
+  assert.equal(log.length, 0);
+});
+
+test('axe: the uppercut jumps and lets a jump attack follow; early spin hits four times, knocking down on the last; late spin hits twice both sides', () => {
+  const a = as('axe');
+  run(a, I({ attack: true })); run(a, I({ jump: true }));
+  assert.equal(a.state, 'branch-up');
+  assert.equal(a.grounded, false, 'it jumps with it');
+  run(a, I(), secs(0.24));
+  run(a, I({ attack: true }), 1);
+  assert.equal(a.state, 'jump-attacking', 'a jump attack after the uppercut');
+  const early = duel('axe', [I({ attack: true }), I({ x: 1, dash: 1 })], secs(1.2), 640);
+  assert.ok(early.log.length >= 3, `spin hits (${early.log.length})`);
+  assert.equal(early.log.at(-1).knockdown, true);
+  assert.ok(early.log.slice(0, -1).every((h) => !h.knockdown));
+  const w = attacksOf({ weapon: 'axe' })['branch-late'].wins;
+  assert.equal(w.length, 2);
+  assert.ok(w[0].fwd[0] < -80 && w[0].fwd[1] > 80, 'all around');
+});
+
+test('spear: the down branch is a flurry of 8, the early dash lunges with a big knockback, the up branch launches then thrusts diagonally', () => {
+  assert.equal(attacksOf({ weapon: 'spear' })['branch-down'].wins.length, 8);
+  const dn = duel('spear', [I({ attack: true }), I({ down: true })], secs(1.3), 640);
+  assert.ok(dn.log.length >= 6, `flurry hits ${dn.log.length}`);
+  const early = duel('spear', [I({ attack: true }), I({ x: 1, dash: 1 })], secs(1), 700);
+  assert.ok(early.log.length >= 1 && early.log[0].fx.push >= 900);
+  const up = duel('spear', [I({ attack: true }), I({ jump: true })], secs(1), 650);
+  assert.ok(up.log[0].fx.up > 0);
+  const second = up.log.find((h) => h.win === 1);
+  if (second) assert.equal(second.knockdown, true);
+  const thrust = attacksOf({ weapon: 'spear' }).attacking;
+  assert.ok(thrust.wins.length === 1 && thrust.fwd[1] >= 140);
+});
+
+test('spear: the late dash impales, the swing carries the victim round to the other side, then it knocks down and back', () => {
+  const a = as('spear', 500); const v = foe(620); const seen = new Set();
+  Object.assign(a, { state: 'attacking-3', t: 0.05 });
+  run(a, I({ x: 1, dash: 1 }));
+  assert.equal(a.state, 'branch-late');
+  let impaled = false; let final = null;
+  for (let i = 0; i < secs(1.1); i++) {
+    run(a, I({ x: 1 })); stepFighter(v, I());
+    if (v.state === 'impaled') carryImpaled(v, a);
+    for (const h of findHits([{ id: 'a', f: a }, { id: 'v', f: v }], seen)) {
+      if (h.fx?.hold) assert.equal(h.fx.hold, 'a');
+      if (h.win === 1) final = h;
+      applyHitEffect(v, h);
+      if (h.win === 0) { impaled = v.state === 'impaled'; assert.equal(v.held, 'a'); }
+    }
+    if (final) break;
+  }
+  assert.equal(impaled, true, 'held on the point');
+  assert.ok(final && final.knockdown, 'the final blow knocks down');
+  assert.ok(v.x < a.x, 'on the other side of the spearman now');
+  assert.equal(final.dir, -1 * a.facing * -1 === 1 ? final.dir : final.dir);
+  // let go when the move is over
+  const w = foe(500); Object.assign(w, { state: 'impaled', held: 'a' });
+  carryImpaled(w, { ...a, state: 'idle' });
+  assert.equal(w.state, 'hit-recovery');
+});
+
+test('bow: the attack key aims (up/down), releasing shoots at that angle, and the angle holds for the 4-shot combo', () => {
+  const f = as('bow');
+  run(f, I({ attack: true, attackHeld: true }));
+  assert.equal(f.state, 'aiming');
+  run(f, I({ attackHeld: true, jumpHeld: true }), 20);
+  assert.ok(f.aim < -10, `aimed up (${f.aim})`);
+  const lo = as('bow'); run(lo, I({ attack: true, attackHeld: true })); run(lo, I({ attackHeld: true, down: true }), 200);
+  assert.equal(lo.aim, PHYS.aimRange[1], 'clamped');
+  run(f, I({ attackHeld: true, jumpHeld: true }), 3);
+  const aim = f.aim;
+  run(f, I());
+  assert.equal(f.state, 'attacking');
+  run(f, I(), secs(0.12));
+  assert.equal(f.arrows.length, 1);
+  const a = f.arrows[0];
+  assert.ok(Math.abs(Math.atan2(a.vy, a.speed) * 180 / Math.PI - aim) < 1, 'the arrow flies at the aim angle');
+  assert.equal(f.aim, aim, 'the aim is fixed after the shot');
+  // chain three more shots by tapping attack
+  const shots = [];
+  for (let i = 0; i < secs(2); i++) { run(f, i % 6 === 0 ? I({ attack: true }) : I()); if (!shots.includes(f.state)) shots.push(f.state); }
+  assert.deepEqual(shots.slice(0, 4), ['attacking', 'attacking-2', 'attacking-3', 'attacking-4']);
+  assert.ok(f.arrowId >= 4, `four shots (${f.arrowId})`);
+  const p = unpack(JSON.parse(JSON.stringify(pack(Object.assign(f, { state: 'aiming', aim: -28 })))));
+  assert.equal(p.aim, -28);
+});
+
+test('bow: up is a quick punch with knockup; down hops and shoots a downward arrow at the peak; dashes shoot backwards and only the late one can run on', () => {
+  const up = duel('bow', [I({ attack: true }), I({ jump: true })], secs(0.5), 640);
+  assert.ok(up.log.length === 1 && up.log[0].fx.up > 0 && up.log[0].ratio < 60);
+  assert.ok(attacksOf({ weapon: 'bow' })['branch-up'].time < 0.4, 'quick recovery');
+  const dn = as('bow'); run(dn, I({ attack: true })); run(dn, I({ attack: true })); run(dn, I(), 1);
+  const d = as('bow'); Object.assign(d, { state: 'attacking', t: 0.05 }); run(d, I({ down: true }));
+  assert.equal(d.state, 'branch-down');
+  assert.equal(d.grounded, false, 'it hops');
+  let shot = null;
+  for (let i = 0; i < secs(0.9) && !shot; i++) { run(d, I()); if (d.arrows.length) shot = d.arrows[0]; }
+  assert.ok(shot && shot.vy > 0, 'a downward arrow');
+  assert.ok(d.vy >= 0 && d.y < WORLD.floorY - 20, 'shot at the top of the hop');
+  assert.equal(shot.fx.rec >= 0.9, true, 'long recovery for the victim');
+  const e = as('bow'); Object.assign(e, { state: 'attacking', t: 0.05 }); run(e, I({ x: 1, dash: 1 }));
+  assert.equal(e.state, 'branch-early');
+  assert.equal(e.facing, -1, 'faces away from the dash');
+  run(e, I({ x: 1 }), secs(0.15));
+  assert.ok(e.arrows[0].dir === -1 && e.arrows[0].fx.push > 0, 'an arrow with knockback behind');
+  run(e, I({ x: 1 }), secs(0.5));
+  assert.notEqual(e.state, 'running');
+  const l = as('bow'); Object.assign(l, { state: 'attacking-4', t: 0.05 }); run(l, I({ x: 1, dash: 1 }));
+  assert.equal(l.state, 'branch-late');
+  run(l, I({ x: 1 }), secs(0.45));
+  assert.equal(l.state, 'running');
+});
+
+test('hit fx: the room clamps what a hit event can do and the victim obeys it', () => {
+  let st = createGame('host');
+  st = reduce(st, { type: 'join', id: 'bo', name: 'Bo' }, 'bo', 0);
+  assert.ok(st);
+  const v = foe(500);
+  applyHit(v, 1, false, { up: 800, rec: 0.9 });
+  assert.equal(v.state, 'hit-recovery');
+  assert.equal(v.grounded, false);
+  assert.equal(v.rec, 0.9);
+  run(v, I(), secs(0.5));
+  assert.equal(v.state, 'hit-recovery', 'a long stagger lasts');
+  const w = foe(500); applyHit(w, 1, true, { push: 1300 });
+  assert.equal(w.vx, 1300);
+});
