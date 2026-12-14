@@ -257,3 +257,67 @@ test('bow: the dash attack is the early dash’s backstep shot, and the combo da
   const e = as('bow', 600); Object.assign(e, { state: 'attacking', t: 0.05 }); run(e, I({ x: 1, dash: 1 })); run(e, I(), 60);
   assert.ok(e.x - 600 > 75, `moved ${e.x - 600}`);
 });
+
+test('skills: every skill makes its caster untargetable from the cast (a debug value each); spear, axe and bow too', async () => {
+  const { SKILL_INVULN, canBeHit, MP: M } = await import('../src/arena/sim.js');
+  for (const weapon of ['sword', 'spear', 'axe', 'bow']) {
+    for (const [sections, key] of [[1, 'special'], [2, weapon === 'bow' ? 'volley' : 'sweeping'], [3, 'chariot']]) {
+      const f = as(weapon); f.mp = 100;
+      run(f, I({ attackHeld: true }), 1);
+      f.charge = sections * M.section; f.charging = true;
+      run(f, I(), 1); // released: the skill
+      assert.notEqual(f.state, 'idle', `${weapon} ${key} cast`);
+      assert.equal(canBeHit(f), false, `${weapon} ${key}: not hittable at the cast`);
+      assert.ok(f.invuln >= SKILL_INVULN[key] - 0.05, `${weapon} ${key} ${f.invuln}`);
+    }
+  }
+  SKILL_INVULN.chariot = 0;
+  const g = as('axe'); g.mp = 100; run(g, I({ attackHeld: true }), 1); g.charge = 3 * M.section; g.charging = true; run(g, I(), 1);
+  assert.equal(canBeHit(g), true, 'a 0 value turns it off');
+  SKILL_INVULN.chariot = 0.5;
+});
+
+test('debug tools: the idle bot only exists in debug mode, does nothing, and the host can drop it elsewhere', async () => {
+  const { botInput } = await import('../src/arena/bot.js');
+  const { reduce: red, createGame: mk } = await import('../src/game.js');
+  assert.deepEqual(botInput(as('sword'), [foe(700)], {}, 'idle'), NO_INPUT);
+  let st = mk('host');
+  st = red(st, { type: 'join', id: 'host', name: 'Hu' }, 'host', 0).state ?? st;
+  st = red(st, { type: 'addBot' }, 'host', 0).state;
+  const bot = st.players.find((p) => p.bot);
+  assert.ok(red(st, { type: 'botDifficulty', id: bot.id, difficulty: 'idle' }, 'host', 0).error, 'no idle outside debug mode');
+  assert.ok(red(st, { type: 'debugTools', on: true }, 'someone', 0).error, 'host only');
+  st = red(st, { type: 'debugTools', on: true }, 'host', 0).state;
+  st = red(st, { type: 'botDifficulty', id: bot.id, difficulty: 'idle' }, 'host', 0).state;
+  assert.equal(st.players.find((p) => p.id === bot.id).difficulty, 'idle');
+  st = red(st, { type: 'debugTools', on: false }, 'host', 0).state;
+  assert.equal(st.players.find((p) => p.id === bot.id).difficulty, 'normal', 'switching debug off turns idle bots back');
+});
+
+test('body blocking: big monsters block with a bigger body than a gladiator', async () => {
+  const { blockBox } = await import('../src/arena/monster.js');
+  const small = blockBox({ x: 500, y: 700 }, 'sprite');
+  const boss = blockBox({ x: 500, y: 700 }, 'warden');
+  assert.ok(boss.w > small.w * 2.5 && boss.h > small.h * 2);
+  const w = as('sword', 300);
+  run(w, I({ x: 1 }), 200, [boss]);
+  assert.ok(w.x <= boss.x - PHYS.width / 2 + 1, `stopped at the boss’s edge (${w.x} vs ${boss.x})`);
+});
+
+test('body blocking in PvP: an opponent blocks, an ally does not', async () => {
+  const { Authority } = await import('../src/arena/authority.js');
+  const { reduce: red, createGame: mk } = await import('../src/game.js');
+  let st = mk('a');
+  for (const id of ['a', 'b']) st = red(st, { type: 'join', id, name: id.toUpperCase() }, id, 0).state;
+  for (const p of st.players) { p.alive = true; p.ready = true; }
+  st.phase = 'playing'; st.startsAt = 0;
+  const au = new Authority({ getState: () => st, dispatch: () => {}, now: () => 1e6 });
+  const [fa, fb] = ['a', 'b'].map((id) => au.fighters.get(id).f);
+  Object.assign(fa, { x: 500, y: WORLD.floorY }); Object.assign(fb, { x: 640, y: WORLD.floorY });
+  const solids = au.solidsFor('a');
+  assert.equal(solids.length, 1, 'the opponent is solid');
+  run(fa, I({ x: 1 }), 120, solids);
+  assert.ok(fa.x <= 640 - PHYS.width + 1, `blocked at ${fa.x}`);
+  st.players[0].team = st.players[1].team = 'a'; st.settings.mode = 'clash';
+  assert.equal(au.solidsFor('a').length, 0, 'an ally is not');
+});

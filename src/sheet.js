@@ -4,7 +4,7 @@
 
 import { STAT_POINTS, EQUIPMENT_SLOTS, levelOf, growthBonus, xpToNext, MAX_LEVEL } from './arena/progression.js';
 import { buildStats, computeDamage } from './arena/stats.js';
-import { ITEMS, RARITIES, RARITY_IDS, ITEM_STATS, STAT_LABEL, STAT_UNIT, STAT_ICON, STAT_SHORT, MAX_UPGRADE, TIER_LEVELS, requiredLevel, itemStats, itemName, itemIconName, slotIconName, gearBonus, weaponOfItem, fitsSlot, buyPrice, upgradeCost, sellValue, MATERIALS, ENCHANTS, ENCHANT_IDS, materialFor, upgradeMaterials, enchantCost, craftCost } from './arena/items.js';
+import { ITEMS, RARITIES, RARITY_IDS, ITEM_STATS, STAT_LABEL, STAT_UNIT, STAT_ICON, STAT_SHORT, MAX_UPGRADE, TIER_LEVELS, requiredLevel, itemStats, itemName, itemIconName, slotIconName, gearBonus, weaponOfItem, BAG_FILTERS, matchesBagFilter, fitsSlot, buyPrice, upgradeCost, sellValue, MATERIALS, ENCHANTS, ENCHANT_IDS, materialFor, upgradeMaterials, enchantCost, craftCost } from './arena/items.js';
 import { powerOf, characterPower } from './arena/power.js';
 import { attachTip } from './tooltip.js';
 import { VERSION } from './version.js';
@@ -234,6 +234,9 @@ export const BAG_SORTS = [
   ['rarity', 'Rarity'],
   ...ITEM_STATS.map((k) => [k, `${STAT_ICON[k]} ${STAT_LABEL[k]} (highest)`]),
 ];
+let bagFilter = 'all';
+try { bagFilter = localStorage.getItem('bd-bag-filter') || 'all'; } catch { /* no storage */ }
+if (!BAG_FILTERS.some(([id]) => id === bagFilter)) bagFilter = 'all';
 let bagSort = 'recent';
 try { bagSort = localStorage.getItem('bd-bag-sort') || 'recent'; } catch { /* no storage */ }
 if (!BAG_SORTS.some(([id]) => id === bagSort)) bagSort = 'recent';
@@ -334,9 +337,20 @@ function renderBag(body, profile, inv) {
     dragEnd();
     if (d?.from === 'slot') inv.onUnequip(d.item.slot);
   });
-  const items = sortBag(inv.items, bagSort);
+  const items = sortBag(inv.items, bagSort).filter((i) => matchesBagFilter(i, bagFilter));
   const level = levelOf(profile.xp).level;
   const worn = inv.items.filter((i) => i.slot);
+  const filter = el('label', 'bag-sort', 'Show ');
+  const fpick = el('select');
+  for (const [id, label] of BAG_FILTERS) fpick.append(Object.assign(el('option', '', label), { value: id }));
+  fpick.value = bagFilter;
+  fpick.ariaLabel = 'Filter the bag by equipment type';
+  fpick.addEventListener('change', () => {
+    bagFilter = fpick.value;
+    try { localStorage.setItem('bd-bag-filter', bagFilter); } catch { /* fine */ }
+    renderBag(body, profile, inv);
+  });
+  filter.append(fpick);
   const sorter = el('label', 'bag-sort', 'Sort by ');
   const pick = el('select');
   for (const [id, label] of BAG_SORTS) pick.append(Object.assign(el('option', '', label), { value: id }));
@@ -356,8 +370,15 @@ function renderBag(body, profile, inv) {
   sellToggle.disabled = !sellable.length && !sellMode;
   sellToggle.addEventListener('click', () => { sellMode = !sellMode; sellPick.clear(); enchantFor = null; renderBag(body, profile, inv); });
   const bar = el('div', 'bag-bar');
-  bar.append(sorter, sellToggle);
+  bar.append(filter, sorter, sellToggle);
+  let wornShown = false;
+  let gapped = false;
   for (const it of items) {
+    if (it.slot) wornShown = true;
+    else if (wornShown && !gapped) { // a clear gap between what you wear and the rest of the bag
+      gapped = true;
+      list.append(el('div', 'bag-gap'));
+    }
     const buttons = [];
     if (sellMode) { /* no actions while picking */ } else if (it.slot) buttons.push(button('Take off', () => inv.onUnequip(it.slot)));
     else {
@@ -397,7 +418,7 @@ function renderBag(body, profile, inv) {
       list.append(opts);
     }
   }
-  if (!items.length) list.append(el('p', 'hint', 'Your bag is empty. Win matches to find items, or buy some in the shop.'));
+  if (!items.length) list.append(el('p', 'hint', inv.items.length ? 'Nothing of that kind in your bag.' : 'Your bag is empty. Win matches to find items, or buy some in the shop.'));
   const parts = [tabsBar(inv, 'bag', profile), matsLine(inv), bar, list];
   if (sellMode) {
     const picked = sellable.filter((i) => sellPick.has(i.id));

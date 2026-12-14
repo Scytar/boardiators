@@ -276,3 +276,16 @@ export function refineCost(item) {
   if (!ITEMS[item?.def] || ref >= MAX_REFINE) return null;
   return (4 + 4 * ref) * tierNo(item);
 }
+
+// The bag's equipment filter: [id, label]. `weapons` is every weapon; the weapon kinds narrow it.
+export const BAG_FILTERS = [['all', 'All'], ['weapons', 'Weapons'], ['sword', 'Swords'], ['axe', 'Axes'], ['spear', 'Spears'], ['bow', 'Bows'], ['head', 'Head'], ['body', 'Body'], ['arms', 'Hands'], ['legs', 'Pants'], ['feet', 'Boots'], ['accessory', 'Accessories']];
+/** Does a bag item pass the equipment filter? */
+export function matchesBagFilter(item, how) {
+  if (how === 'all') return true;
+  const def = ITEMS[item.def];
+  if (!def) return false;
+  if (how === 'weapons') return def.slot === 'hands';
+  if (['sword', 'axe', 'spear', 'bow'].includes(how)) return def.slot === 'hands' && (def.weapon ?? 'sword') === how;
+  return def.slot === how;
+}
+

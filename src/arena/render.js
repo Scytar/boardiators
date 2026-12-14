@@ -1176,6 +1176,10 @@ export function createRenderer(canvas) {
       if (at) popups.push({ id, text: crit ? `CRIT ${amount}!` : `-${amount}`, crit, born: performance.now(), x: at[0], y: at[1], arc: throwPopup(dir, crit) });
       if (popups.length > 30) popups.shift();
     },
+    /** Screen point (CSS px on the canvas) → world point. */
+    toWorld(px, py) {
+      return { x: camera.cx + (px - viewW / 2) / camera.zoom, y: camera.cy + (py - viewH / 2) / camera.zoom };
+    },
     /** Where the world is drawn on the canvas (CSS px), clipped to the canvas. */
     worldRect() {
       const x0 = Math.max(0, viewW / 2 - camera.cx * camera.zoom);
@@ -1184,7 +1188,7 @@ export function createRenderer(canvas) {
       const y1 = Math.min(viewH, viewH / 2 + (MAP.height - camera.cy) * camera.zoom);
       return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
     },
-    draw({ fighters, ghosts = [], time = performance.now(), follow = null, sign = null }) {
+    draw({ fighters, ghosts = [], time = performance.now(), follow = null, sign = null, dragMark = null }) {
       resize();
       camera.update(viewW, viewH, follow, time);
       g.save();
@@ -1206,6 +1210,14 @@ export function createRenderer(canvas) {
       for (const fd of flying) if (fd.f.arrows?.length) drawArrows(fd.f, fd.player.color);
       drawPopups(order, time);
       drawWorldFront(time);
+      if (dragMark) { // debug: the spot an idle bot is being dragged to
+        g.save();
+        g.setLineDash([8, 6]);
+        g.strokeStyle = '#ffd66b';
+        g.lineWidth = 3;
+        g.strokeRect(dragMark.x - PHYS.width / 2, dragMark.y - PHYS.height, PHYS.width, PHYS.height);
+        g.restore();
+      }
       g.restore();
     },
   };

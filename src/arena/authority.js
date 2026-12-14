@@ -22,6 +22,7 @@
 // rooms in one process, one at a time).
 
 import { computeDamage } from './stats.js';
+import { blockBox } from './monster.js';
 import { canBeHit, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, stepProjectiles, respawnFighter, farthestSpot, timeFreeze, applyHitEffect, findHits, pack, hurtbox, carryImpaled, PHYS, NO_INPUT } from './sim.js';
 import { monsterThink, MOVES, MOVE_BY_N, WINDUP, RECOVER, movesOf } from './monster.js';
 import { entityById, isEnemyId, spawnSlot, isClash, allies } from '../game.js';
@@ -81,6 +82,7 @@ export class Authority {
     this.snapN = 0;
     this.ticks = 0;
     this.lastHitSeq = s.lastHit?.seq ?? 0;
+    this.lastDropSeq = s.drop?.seq ?? 0;
     this.seenSwings = new Set();
     this.mercyUntil = new Map();
     this.seenFalls = new Map();
@@ -349,14 +351,21 @@ export class Authority {
     return pool.filter((p) => p.alive && p.id !== id && !allies(s, id, p.id)).map((p) => this.fighters.get(p.id)?.f).filter(Boolean);
   }
 
-  /** What body-blocks `id`: in the campaign the enemies' bodies block the players (players and monsters pass through their own side). */
+  /** What body-blocks `id`: its enemies' bodies (the campaign's monsters; in PvP the opponents; never allies). */
   solidsFor(id) {
     const s = this.getState();
-    if (!s.campaign || isEnemyId(id)) return null;
+    if (isEnemyId(id)) return null;
     const out = [];
+    if (!s.campaign) { // PvP: the opponents' bodies block, the allies' (Team Clash) do not
+      for (const p of s.players) {
+        const f = p.alive && p.id !== id && !allies(s, id, p.id) ? this.fighters.get(p.id)?.f : null;
+        if (f && f.state !== 'fallen') out.push(hurtbox(f));
+      }
+      return out;
+    }
     for (const e of s.campaign.enemies) {
       const f = e.alive ? this.fighters.get(e.id)?.f : null;
-      if (f && f.state !== 'fallen') out.push(hurtbox(f));
+      if (f && f.state !== 'fallen') out.push(blockBox(f, e.kind));
     }
     return out;
   }
@@ -489,6 +498,12 @@ export class Authority {
 
   /** Call after every game state change: a new hit knocks the victim around (server side). */
   onState() {
+    const d = this.getState().drop;
+    if (d && d.seq > this.lastDropSeq) { // debug: an idle bot dropped somewhere else
+      this.lastDropSeq = d.seq;
+      const f = this.fighters.get(d.id)?.f;
+      if (f && f.state !== 'fallen') Object.assign(f, { x: Math.max(MAP.left + 24, Math.min(MAP.right - 24, d.x)), y: d.y, vx: 0, vy: 0, grounded: false, platform: -1 });
+    }
     const h = this.getState().lastHit;
     if (!h || h.seq <= this.lastHitSeq) return;
     this.lastHitSeq = h.seq;

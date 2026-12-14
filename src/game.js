@@ -62,6 +62,7 @@ export function createGame(hostId) {
     hostId,
     settings: { maxHp: RULES.hpDefault, map: DEFAULT_MAP, private: false, mode: 'arena', teamSize: 3, mission: DEFAULT_MISSION, difficulty: 'normal' }, // private: hidden from Quick join (the code still works). mode: 'arena' (free-for-all PvP), 'clash' (Team Clash: teamSize v teamSize) or 'campaign' (PvE, see arena/campaign.js)
     tuning: {}, // debug mode: gameplay values the host changed ({ path: number }, see arena/tuning.js)
+    debug: false, // debug tools on (host): the idle dummy bot and dragging it around
     matchTuning: {}, // ...and the ones the current/last match runs with (copied at start)
     players: [],
     // player: { id, name, seat, colorId, color, colorName, connected, ready, alive, hp, bot?, difficulty? }
@@ -79,7 +80,7 @@ export function createGame(hostId) {
 
 // --------------------------------------------------------------- Helpers ---
 
-export const BOT_DIFFICULTIES = ['normal', 'hard'];
+export const BOT_DIFFICULTIES = ['normal', 'hard', 'idle']; // 'idle' (a dummy that does nothing, can be dragged around) only while the room's debug tools are on
 const BOT_NAMES = ['Maximus', 'Spartacus', 'Crixus', 'Flamma', 'Priscus', 'Verus', 'Commodus', 'Tetraites'];
 
 const ordinal = (n) => {
@@ -228,6 +229,7 @@ const handlers = {
     const p = playerById(s, id);
     if (!p?.bot) return 'Not a bot';
     if (!BOT_DIFFICULTIES.includes(difficulty)) return 'Unknown difficulty';
+    if (difficulty === 'idle' && !s.debug) return 'The idle bot needs debug mode';
     p.difficulty = difficulty;
   },
 
@@ -377,6 +379,24 @@ const handlers = {
     }
     p.bonus = bonus;
     Object.assign(p, vitals(s.settings.maxHp, {}, bonus));
+  },
+
+  // ---- debug tools: the idle dummy bot, and putting it somewhere else (host only) ----
+  debugTools(s, { on }, sender) {
+    if (sender !== s.hostId) return 'Only the host can switch debug mode';
+    s.debug = on === true;
+    if (!s.debug) for (const p of s.players) if (p.bot && p.difficulty === 'idle') p.difficulty = 'normal';
+    log(s, s.debug ? '⚠ Debug mode on: the host can add idle bots' : 'Debug mode off');
+  },
+  debugDrop(s, { id, x, y }, sender) {
+    if (sender !== s.hostId) return 'Only the host can move bots';
+    if (!s.debug) return 'Debug mode is off';
+    const p = playerById(s, id);
+    if (!p?.bot || p.difficulty !== 'idle') return 'Only idle bots can be moved';
+    const nx = Number(x);
+    const ny = Number(y);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return 'Bad position';
+    s.drop = { seq: (s.drop?.seq ?? 0) + 1, id, x: Math.round(nx), y: Math.round(ny) };
   },
 
   // ---- debug mode: the host changes gameplay values for the next match ----

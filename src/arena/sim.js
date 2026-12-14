@@ -755,6 +755,9 @@ export const RATIO = {
   chariot: 300,
 };
 
+/** How long (game s) a skill makes its caster untargetable from the moment it is cast (on top of anything the move itself gives). Debug-tunable. */
+export const SKILL_INVULN = { special: 0.62, sweeping: 0.3, volley: 0.85, chariot: 0.5 };
+
 export const FREEZE = { near: 200, far: 400, nearTime: 1.2, farTime: 0.5 };
 
 /**
@@ -869,12 +872,16 @@ function stepMp(f, inp, dt) {
       f.specialLv = 1;
       f.spId = (f.spId ?? 0) + 1; // others see the new id and freeze if they're close
       enter(f, 'special', NO_INPUT);
+      f.invuln = Math.max(f.invuln, SKILL_INVULN.special);
     } else if (lv === 2) {
-      enter(f, WEAPONS[f.weapon]?.skill2 ?? 'sweeping', NO_INPUT);
+      const skill = WEAPONS[f.weapon]?.skill2 ?? 'sweeping';
+      enter(f, skill, NO_INPUT);
+      f.invuln = Math.max(f.invuln, SKILL_INVULN[skill] ?? 0);
     } else {
       f.chariotId = (f.chariotId ?? 0) + 1;
       f.chariot = { id: f.chariotId, x0: f.x - f.facing * PHYS.chariotBehind, y: f.y, dir: f.facing, age: 0 };
       enter(f, 'summoning', NO_INPUT);
+      f.invuln = Math.max(f.invuln, SKILL_INVULN.chariot);
     }
   }
   f.charge = 0;

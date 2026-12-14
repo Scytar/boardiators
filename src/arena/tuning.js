@@ -7,7 +7,7 @@
 // and every browser calls applyTuning(s.matchTuning) before simulating, so all
 // peers run the same physics. An empty object = the normal game.
 
-import { PHYS, MP, ARROW, FREEZE, CAMERA, RATIO, TIME_SCALE, setTimeScale, rebuildAttacks } from './sim.js';
+import { PHYS, MP, ARROW, SKILL_INVULN, FREEZE, CAMERA, RATIO, TIME_SCALE, setTimeScale, rebuildAttacks } from './sim.js';
 import { BOT_REACT } from './bot.js';
 import { STAT_DEFS } from './stats.js';
 
@@ -110,6 +110,11 @@ const ROWS = [
   ['Golden chariot', 'PHYS.chariotBehind', 'Appears this far behind the caster', 'px', -2000, 2000, 10],
   ['Golden chariot', 'PHYS.summonTime', 'Caster\'s summoning pose', 'game s', 0, 3, 0.01],
 
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.special', '1 section: the spin', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.sweeping', '2 sections: the sweep strike (sword, spear, axe)', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.volley', '2 sections: the bow\'s volley', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.chariot', '3 sections: the golden chariot', 'game s', 0, 5, 0.01],
+
   ['Time freeze', 'FREEZE.near', 'Close radius', 'px', 0, 2000, 10],
   ['Time freeze', 'FREEZE.nearTime', 'Close freeze', 'real s', 0, 10, 0.05],
   ['Time freeze', 'FREEZE.far', 'Far radius', 'px', 0, 3000, 10],
@@ -132,7 +137,7 @@ function get(path) {
   if (obj === 'STATS') return STAT_DEFS.find((d) => d[0] === key)[6];
   if (obj === 'BOT') return BOT_REACT[key];
   if (path === 'MP.secondsPerSection') return MP.section / MP.chargePerSec;
-  const o = { PHYS, MP, ARROW, FREEZE, CAMERA, RATIO }[obj];
+  const o = { PHYS, MP, ARROW, SKILL_INVULN, FREEZE, CAMERA, RATIO }[obj];
   return i === undefined ? o[key] : o[key][Number(i)];
 }
 
@@ -142,7 +147,7 @@ function set(path, v) {
   if (obj === 'RULES' || obj === 'STATS') return; // read by the reducer from s.matchTuning
   if (obj === 'BOT') return void (BOT_REACT[key] = v);
   if (path === 'MP.secondsPerSection') return void (MP.chargePerSec = MP.section / v);
-  const o = { PHYS, MP, ARROW, FREEZE, CAMERA, RATIO }[obj];
+  const o = { PHYS, MP, ARROW, SKILL_INVULN, FREEZE, CAMERA, RATIO }[obj];
   if (i === undefined) o[key] = v;
   else o[key] = o[key].map((x, j) => (j === Number(i) ? v : x)); // a fresh array each time
 }

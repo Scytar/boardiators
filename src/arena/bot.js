@@ -27,6 +27,7 @@ const stunned = (f) => f.state === 'hit-recovery' || f.state === 'downed' || f.s
 const isHard = (d) => d === 'hard' || (typeof d === 'number' && d <= 0.5);
 
 export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, rand = Math.random) {
+  if (difficulty === 'idle') return { ...NO_INPUT }; // the debug dummy: no action at all
   mem.wait = (mem.wait ?? 0) - dt;
   mem.hold = (mem.hold ?? 0) - dt;
   // Charging a skill: hold attack, standing, until the sections for it are charged

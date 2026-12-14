@@ -406,6 +406,14 @@ The room is drawn on a fixed **16:9 stage** that scales to any screen (letterbox
 - **Room page.** Every player (and bot) shows the weapon they wield next to their name.
 - Art is still the sword sheet stretched to each move's time; the branch trails are drawn in code. Numbers are a first pass, to be tuned.
 
+- **Bag filter (v0.63.2).** The bag has a Show filter (All, Weapons, Swords, Axes, Spears, Bows, Head, Body, Hands, Pants, Boots, Accessories; remembered), and a dashed gap separates the worn items from the rest.
+
+## Debug tools, skill invulnerability, body blocking (v0.64.0)
+
+- **Debug tools** (the 🛠 dialog, a checkbox, applies at once, host only): bots get an **Idle** difficulty (normal → hard → idle). An idle bot does nothing at all (`botInput` returns no input). In a match the host can **drag an idle bot** with the mouse and drop it elsewhere (`debugDrop` action → the authority moves it). Turning the tools off turns idle bots back to normal; the server refuses idle bots while they are off.
+- **Skill invulnerability.** Casting a skill makes the caster untargetable from the first frame for `SKILL_INVULN` (game s): spin 0.62, sweep strike 0.3 (its own states cover the rest), bow volley 0.85, golden chariot 0.5. Before, the spear's and axe's spin, the bow's skills and the chariot's summoning pose left the caster hittable. Each value is a debug row ("Skill invulnerability").
+- **Body blocking (v0.64.1: PvP too).** In PvP the opponents' bodies block you (never allies in Team Clash; the campaign's players never block each other). It now uses the monster's size by tier (`blockBox` in monster.js: small 48×70 … heavy 104×130, boss 125×210) instead of a gladiator-sized box, so the big sprites really stop you. Kept just under the allies' reach so bots can still hit what blocks them.
+
 ## Weapons (v0.62.0)
 
 Every fighter has a `weapon`; the Weapon-slot item worn decides it (no weapon item, or the Gladius: the **sword**, unchanged). New Weapon items in all nine tiers: **Spear** (`spear_<level>`), **Battle Axe** (`axe_<level>`), **Longbow** (`bow_<level>`); they drop, sell, upgrade, enchant and refine like any item. Only the server (`db.gear` → room `gear` action → `player.weapon`) says who wields what; the sim reads `f.weapon` (set by the authority each tick and by the client's prediction).

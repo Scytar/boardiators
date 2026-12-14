@@ -694,9 +694,12 @@ $('#lobby-teams').addEventListener('click', (e) => {
   const diff = e.target.closest('[data-bot-diff]');
   if (diff) {
     const bot = playerById(S(), diff.dataset.botDiff);
-    dispatch({ type: 'botDifficulty', id: bot.id, difficulty: bot.difficulty === 'hard' ? 'normal' : 'hard' });
+    dispatch({ type: 'botDifficulty', id: bot.id, difficulty: nextDifficulty(bot.difficulty, S().debug) });
   }
 });
+
+/** normal → hard → (idle, in debug mode) → normal */
+const nextDifficulty = (d, debug) => (d === 'normal' ? 'hard' : d === 'hard' && debug ? 'idle' : 'normal');
 
 // Bots (host only)
 $('#add-bot').addEventListener('click', () => dispatch({ type: 'addBot' }));
@@ -708,7 +711,7 @@ $('#lobby-players').addEventListener('click', (e) => {
   const diff = e.target.closest('[data-bot-diff]');
   if (diff) {
     const bot = playerById(S(), diff.dataset.botDiff);
-    dispatch({ type: 'botDifficulty', id: bot.id, difficulty: bot.difficulty === 'hard' ? 'normal' : 'hard' });
+    dispatch({ type: 'botDifficulty', id: bot.id, difficulty: nextDifficulty(bot.difficulty, S().debug) });
   }
 });
 
@@ -783,6 +786,33 @@ function relationTo(s, myId, id) {
   return 'enemy';
 }
 
+// Debug: an idle bot can be dragged across the arena and dropped somewhere else (host only, debug mode)
+let lastFighters = [];
+let dragging = null; // { id, x, y } (world)
+const arenaCanvas = $('#arena');
+const worldAt = (e) => { const r = arenaCanvas.getBoundingClientRect(); return renderer.toWorld(e.clientX - r.left, e.clientY - r.top); };
+arenaCanvas.addEventListener('pointerdown', (e) => {
+  const s = S();
+  if (!s?.debug || !ctx.session?.isHost || app.state !== 'game') return;
+  const w = worldAt(e);
+  const hit = lastFighters.find((fd) => fd.player.bot && fd.player.difficulty === 'idle' && Math.abs(fd.f.x - w.x) < 60 && w.y > fd.f.y - 110 && w.y < fd.f.y + 30);
+  if (!hit) return;
+  dragging = { id: hit.player.id, ...w };
+  arenaCanvas.setPointerCapture?.(e.pointerId);
+  e.preventDefault();
+});
+arenaCanvas.addEventListener('pointermove', (e) => {
+  if (dragging) Object.assign(dragging, worldAt(e));
+});
+const dropDrag = (e) => {
+  if (!dragging) return;
+  const w = worldAt(e);
+  dispatch({ type: 'debugDrop', id: dragging.id, x: w.x, y: w.y });
+  dragging = null;
+};
+arenaCanvas.addEventListener('pointerup', dropDrag);
+arenaCanvas.addEventListener('pointercancel', () => { dragging = null; });
+
 function tickArena(draw) {
   const s = S();
   const m = ctx.match;
@@ -808,7 +838,8 @@ function tickArena(draw) {
     const mates = fighters.filter((fd) => !fd.player.id.startsWith('e'));
     sign = { lit: c.phase === 'clear', gather: c.gatherAt ? 1 - clamp((c.gatherAt - ctx.session.now()) / GATHER_MS, 0, 1) : 0, here: mates.filter((fd) => Math.abs(fd.f.x - c.waypoint.x) <= c.waypoint.w / 2).length, total: mates.length };
   }
-  renderer.draw({ fighters, ghosts, follow: m.me(), sign });
+  lastFighters = fighters;
+  renderer.draw({ fighters, ghosts, follow: m.me(), sign, dragMark: dragging });
   updateCampaignHud(s);
   placeArenaFx();
   updateMpBar(m.me(), playerById(s, myId));
@@ -1223,10 +1254,10 @@ function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots, team } = {}) 
   if (lobby && p.bot && canRemoveBots) {
     const diff = document.createElement('button');
     diff.type = 'button';
-    diff.className = 'bot-diff' + (p.difficulty === 'hard' ? ' hard' : '');
+    diff.className = 'bot-diff' + (p.difficulty === 'hard' ? ' hard' : p.difficulty === 'idle' ? ' idle' : '');
     diff.dataset.botDiff = p.id;
-    diff.title = 'Bot difficulty (tap to change). Hard reacts faster and dodges';
-    diff.textContent = p.difficulty === 'hard' ? 'Hard' : 'Normal';
+    diff.title = 'Bot difficulty (tap to change). Hard reacts faster and dodges' + (p.difficulty === 'idle' ? '. Idle: does nothing; drag it around in the match' : '');
+    diff.textContent = p.difficulty === 'hard' ? 'Hard' : p.difficulty === 'idle' ? 'Idle' : 'Normal';
     li.append(diff);
     if (team) {
       const sw = document.createElement('button');
@@ -1952,8 +1983,10 @@ $('#debug-btn').addEventListener('click', () => {
   const s = S();
   if (!s || !ctx.session?.isHost) return;
   buildDebugFields(s.tuning ?? {});
+  $('#debug-tools').checked = Boolean(s.debug);
   debugDialog.showModal();
 });
+$('#debug-tools').addEventListener('change', (e) => dispatch({ type: 'debugTools', on: e.target.checked }));
 $('#debug-reset').addEventListener('click', () => {
   for (const inp of $('#debug-fields').querySelectorAll('input[data-path]')) inp.value = inp.placeholder;
   markDebugChanges();

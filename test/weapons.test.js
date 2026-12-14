@@ -260,3 +260,15 @@ test('server: an archer who dies still has her arrow hit an enemy', async () => 
   ARROW.gravity = 500;
   assert.ok(hp() < hp0, `the dead archer's arrow hurt the enemy (${hp0} → ${hp()})`);
 });
+
+test('bag filter: weapons, each weapon kind and each equipment slot', async () => {
+  const { matchesBagFilter, BAG_FILTERS } = await import('../src/arena/items.js');
+  assert.equal(BAG_FILTERS.length, 12);
+  const it = (def) => ({ def });
+  assert.ok(matchesBagFilter(it('spear_10'), 'weapons') && matchesBagFilter(it('spear_10'), 'spear') && !matchesBagFilter(it('spear_10'), 'axe'));
+  assert.ok(matchesBagFilter(it('hands_10'), 'sword') && matchesBagFilter(it('hands_10'), 'weapons'));
+  assert.ok(matchesBagFilter(it('bow_10'), 'bow') && !matchesBagFilter(it('bow_10'), 'sword'));
+  assert.ok(matchesBagFilter(it('head_10'), 'head') && !matchesBagFilter(it('head_10'), 'weapons'));
+  assert.ok(matchesBagFilter(it('arms_10'), 'arms') && matchesBagFilter(it('legs_10'), 'legs') && matchesBagFilter(it('feet_10'), 'feet'));
+  assert.ok(matchesBagFilter(it('acc_attack_10'), 'accessory') && matchesBagFilter(it('acc_attack_10'), 'all'));
+});

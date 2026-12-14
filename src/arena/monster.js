@@ -41,6 +41,12 @@ export function tierOf(kind) {
   if (BASE_TIER[kind]) return BASE_TIER[kind];
   return ROLE_TIER[String(kind).split('_')[1]] ?? 'medium';
 }
+/** How much a monster body-blocks the players: [width, height] by tier (the sprites are bigger than the hurtbox the hits use). */
+const BLOCK_SIZE = { small: [48, 70], medium: [72, 84], fast: [56, 92], heavy: [104, 130], boss: [125, 210] };
+export function blockBox(f, kind) {
+  const [w, h] = BLOCK_SIZE[tierOf(kind)] ?? BLOCK_SIZE.medium;
+  return { x: f.x - w / 2, y: f.y - h, w, h };
+}
 export const movesOf = (kind) => TIER_MOVES[tierOf(kind)].map((id) => MOVES[id]);
 
 /**

@@ -918,3 +918,9 @@ img.sheet-slot-icon { opacity: 0.4; filter: grayscale(0.6) brightness(0.8); }
 
 /* the room: which weapon each player wields */
 .pweapon { margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; color: #f3e6c8; background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.14); white-space: nowrap; }
+
+/* the bag: worn items, a gap, then the rest */
+.bag-gap { height: 18px; margin: 6px 0; border-bottom: 2px dashed rgba(255, 214, 107, 0.35); }
+.bag-bar { flex-wrap: wrap; }
+.bot-diff.idle { color: #9aa0b4; border-style: dashed; }
+.debug-tools { display: block; margin: 8px 0 12px; padding: 8px 10px; border: 1px dashed rgba(255, 214, 107, 0.5); border-radius: 8px; font-size: 0.85rem; }
