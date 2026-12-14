@@ -4,7 +4,7 @@
 
 import { STAT_POINTS, EQUIPMENT_SLOTS, levelOf, growthBonus, xpToNext, MAX_LEVEL } from './arena/progression.js';
 import { buildStats, computeDamage } from './arena/stats.js';
-import { ITEMS, RARITIES, RARITY_IDS, ITEM_STATS, STAT_LABEL, STAT_UNIT, STAT_ICON, STAT_SHORT, MAX_UPGRADE, TIER_LEVELS, requiredLevel, itemStats, itemName, itemIconName, slotIconName, gearBonus, fitsSlot, buyPrice, upgradeCost, sellValue, MATERIALS, ENCHANTS, ENCHANT_IDS, materialFor, upgradeMaterials, enchantCost, craftCost } from './arena/items.js';
+import { ITEMS, RARITIES, RARITY_IDS, ITEM_STATS, STAT_LABEL, STAT_UNIT, STAT_ICON, STAT_SHORT, MAX_UPGRADE, TIER_LEVELS, requiredLevel, itemStats, itemName, itemIconName, slotIconName, gearBonus, weaponOfItem, fitsSlot, buyPrice, upgradeCost, sellValue, MATERIALS, ENCHANTS, ENCHANT_IDS, materialFor, upgradeMaterials, enchantCost, craftCost } from './arena/items.js';
 import { powerOf, characterPower } from './arena/power.js';
 import { attachTip } from './tooltip.js';
 import { VERSION } from './version.js';
@@ -133,18 +133,18 @@ export function renderSheet(body, profile, { hearts, onMove, onReset, inv = null
 
   body.replaceChildren(
     ...(inv && !inv.page ? [tabsBar(inv, 'char', profile)] : []),
-    ...(hero ? [heroTop(head, attrH, table)] : [head, attrH, table]),
+    ...(hero ? [heroTop(head, attrH, table, worn.filter((i) => requiredLevel(i) <= level).map(weaponOfItem).find(Boolean) ?? 'sword')] : [head, attrH, table]),
     gear,
   );
 }
 
 /** The character page: level, power and attributes on the left, your gladiator (idle animation) beside them. */
-function heroTop(head, attrH, table) {
+function heroTop(head, attrH, table, weapon = 'sword') {
   const left = el('div', 'sheet-left');
   left.append(head, attrH, table);
   const figure = el('div', 'sheet-hero');
   const img = el('img', 'sheet-hero-img');
-  img.src = `./assets/ui/gladiator-idle.png?v=${VERSION}`;
+  img.src = `./assets/ui/${weapon}_idle.gif?v=${VERSION}`; // the idle animation of what you wield
   img.alt = 'Your gladiator';
   img.draggable = false;
   figure.append(img);

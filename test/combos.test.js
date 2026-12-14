@@ -245,3 +245,15 @@ test('hit fx: the room clamps what a hit event can do and the victim obeys it', 
   const w = foe(500); applyHit(w, 1, true, { push: 1300 });
   assert.equal(w.vx, 1300);
 });
+
+test('bow: the dash attack is the early dash’s backstep shot, and the combo dashes go about twice as far as before', () => {
+  const f = as('bow'); f.state = 'dashing'; f.dashDir = 1; f.t = 0; f.atkBuf = 0.1;
+  run(f, I(), 1);
+  assert.equal(f.state, 'dash-attacking');
+  assert.equal(f.facing, -1, 'faces away from the dash');
+  run(f, I(), secs(0.2));
+  assert.equal(f.arrows[0].dir, -1);
+  assert.ok(f.arrows[0].fx.push > 0);
+  const e = as('bow', 600); Object.assign(e, { state: 'attacking', t: 0.05 }); run(e, I({ x: 1, dash: 1 })); run(e, I(), 60);
+  assert.ok(e.x - 600 > 75, `moved ${e.x - 600}`);
+});

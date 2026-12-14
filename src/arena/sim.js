@@ -461,11 +461,12 @@ export const STATES = {
     enter(f) {
       f.atkId++;
       f.atkBuf = 0;
-      f.facing = f.dashDir;
-      f.vx = f.dashDir * (attacksOf(f)['dash-attacking'].lunge ?? PHYS.dashAttackSpeed);
+      const m = attacksOf(f)['dash-attacking'];
+      f.facing = m.backwards ? -f.dashDir : f.dashDir; // the bow backsteps and shoots behind
+      f.vx = f.dashDir * (m.lunge ?? PHYS.dashAttackSpeed);
     },
     update(f, inp, dt) {
-      const decel = f.grounded ? PHYS.groundAccel * 0.3 : PHYS.airAccel * 0.15;
+      const decel = f.grounded ? PHYS.groundAccel * (attacksOf(f)['dash-attacking'].slide ?? 0.3) : PHYS.airAccel * 0.15;
       f.vx = approach(f.vx, 0, decel * dt);
       if (f.t >= attacksOf(f)['dash-attacking'].time) return settle(f, inp);
       return null;
