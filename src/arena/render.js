@@ -644,17 +644,6 @@ export function createRenderer(canvas) {
         g.fill();
       }
       g.restore();
-      g.save();
-      g.fillStyle = '#fffaf0';
-      for (let k = 1; k <= 14; k++) { // the trajectory (real seconds, gravity like the arrows)
-        const tt = k * 0.035;
-        const sp = 1000;
-        g.globalAlpha = 0.8 - k * 0.05;
-        g.beginPath();
-        g.arc(x0 + f.facing * Math.cos(ang) * (sp * tt + 40), y0 + Math.sin(ang) * (sp * tt + 40) + 0.5 * ARROW.gravity * tt * tt, 2.5, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.restore();
     } else if (w === 'bow' && m.shoot && typeof m.shoot[0].at === 'number') {
       const first = m.shoot[0].at;
       if (f.t > first + 0.18) return;
@@ -664,7 +653,7 @@ export function createRenderer(canvas) {
       g.lineWidth = 4;
       g.globalAlpha = 0.9;
       g.translate(f.x + f.facing * 24, f.y - PHYS.height * 0.62);
-      if (/^attacking/.test(f.state)) g.rotate(f.facing > 0 ? ((f.aim ?? 0) * Math.PI) / 180 : -((f.aim ?? 0) * Math.PI) / 180); // the fixed aim keeps the bow tilted
+      if (/^(attacking|branch-early|branch-late)/.test(f.state)) g.rotate(f.facing > 0 ? ((f.aim ?? 0) * Math.PI) / 180 : -((f.aim ?? 0) * Math.PI) / 180); // the fixed aim keeps the bow tilted
       g.scale(f.facing, 1);
       g.beginPath();
       g.arc(-6, 0, 26, -1.1, 1.1); // the bow

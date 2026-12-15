@@ -150,10 +150,10 @@ export const WEAPONS = Object.freeze({
       'branch-up': { time: 0.3, lunge: 40, hits: [{ at: [0.06, 0.14], fwd: [-10, 62], up: 1.1, down: 0.1, ratio: 40, knockdowns: false, knockdownsInAir: false, fx: { up: 650, rec: 0.6 } }] },
       // down: a little hop forward and a downward arrow at the top; the victim is staggered long, and so are you
       'branch-down': { time: 0.95, hop: [230, 650], shoot: [{ at: 'peak', angle: 55, speed: 1000, ratio: 90, knockdownsInAir: false, fx: { rec: 0.95 } }], knockdowns: false, knockdownsInAir: false },
-      // early dash: a short backstep (can't run on) that looses an arrow behind, with knockback
-      'branch-early': { time: 0.4, dashes: true, backwards: true, lunge: 700, slide: 0.45, shoot: [{ at: 0.04, angle: 0, speed: 1000, ratio: 70, knockdowns: true, fx: { push: 760, rec: 0.35 } }], knockdowns: false, knockdownsInAir: false },
-      // late dash: the same, but you can run on after it
-      'branch-late': { time: 0.4, dashes: true, backwards: true, endRun: true, lunge: 700, slide: 0.9, shoot: [{ at: 0.04, angle: 0, speed: 1000, ratio: 70, knockdowns: true, fx: { push: 760, rec: 0.35 } }], knockdowns: false, knockdownsInAir: false },
+      // early dash: a short backstep (can't run on) that looses an arrow at the aim angle, with knockback
+      'branch-early': { time: 0.4, dashes: true, backwards: true, lunge: 700, slide: 0.45, shoot: [{ at: 0.04, angle: 'aim', speed: 1000, ratio: 70, knockdowns: true, fx: { push: 760, rec: 0.35 } }], knockdowns: false, knockdownsInAir: false },
+      // late dash: the same angle (the aim), but it ends sooner so you can run on faster
+      'branch-late': { time: 0.26, dashes: true, backwards: true, endRun: true, lunge: 700, slide: 0.9, shoot: [{ at: 0.04, angle: 'aim', speed: 1000, ratio: 70, knockdowns: true, fx: { push: 760, rec: 0.35 } }], knockdowns: false, knockdownsInAir: false },
     },
   },
 });

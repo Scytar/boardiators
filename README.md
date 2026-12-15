@@ -482,3 +482,8 @@ Debug panel (Getting hit): down time, grace, charge-break time, and the referee'
 - Bow aim preview now really draws from the press (the `aiming` state has no move data and was skipped by the draw code).
 - After the aim is fixed the bow stays tilted at the aim angle through the whole bow combo (was drawn horizontal).
 - Right click (context menu) is blocked on the whole page.
+
+## v0.65.4
+- Bow: the dotted trajectory preview is gone (only the tilted bow remains).
+- Both dash variants (early and late) shoot at the aimed angle, and the bow is drawn tilted in them.
+- The late dash ends faster (0.4 -> 0.26) so you can move on sooner.
