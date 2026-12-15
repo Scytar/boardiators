@@ -588,7 +588,7 @@ export function createRenderer(canvas) {
     const w = f.weapon;
     if (!w || w === 'sword') return;
     const m = attacksOf(f)[f.state];
-    if (!m) return;
+    if (!m && !(w === 'bow' && f.state === 'aiming')) return; // (aiming has no move data: its preview still draws)
     if (w === 'axe' && f.state === 'special') {
       const [a0, a1] = m.active;
       const fade = 0.25;
@@ -606,7 +606,7 @@ export function createRenderer(canvas) {
       // aim mode, from the first frame until the second arrow is loosed: the bow raised at the aim angle (the string drawn back
       // while aiming, an arrow nocked until the first shot), and where an arrow would fly
       const ang = ((f.aim ?? 0) * Math.PI) / 180;
-      const first = (m.shoot?.[0]?.at ?? 0.04) + (f.state === 'attacking' ? f.shotDelay ?? 0 : 0);
+      const first = (m?.shoot?.[0]?.at ?? 0.04) + (f.state === 'attacking' ? f.shotDelay ?? 0 : 0);
       const aiming = f.state === 'aiming';
       const nocked = aiming || (f.state === 'attacking' && f.t < first);
       const pull = aiming ? Math.min(1, f.t / 0.2) : f.state === 'attacking' && f.t < first ? 1 : 0;
@@ -664,6 +664,7 @@ export function createRenderer(canvas) {
       g.lineWidth = 4;
       g.globalAlpha = 0.9;
       g.translate(f.x + f.facing * 24, f.y - PHYS.height * 0.62);
+      if (/^attacking/.test(f.state)) g.rotate(f.facing > 0 ? ((f.aim ?? 0) * Math.PI) / 180 : -((f.aim ?? 0) * Math.PI) / 180); // the fixed aim keeps the bow tilted
       g.scale(f.facing, 1);
       g.beginPath();
       g.arc(-6, 0, 26, -1.1, 1.1); // the bow

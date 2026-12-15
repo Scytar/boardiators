@@ -477,3 +477,8 @@ Debug panel (Getting hit): down time, grace, charge-break time, and the referee'
 - Aim (up / down) stays adjustable until the second arrow is loosed; a second attack press is queued.
 - `PHYS.aimRate` 60, `PHYS.aimRange` [-80, 50]; both tunable under "Bow aim" in the debug menu.
 - Three tests cover 1 s hold, 2 s hold and aim still active for the second shot.
+
+## v0.65.3
+- Bow aim preview now really draws from the press (the `aiming` state has no move data and was skipped by the draw code).
+- After the aim is fixed the bow stays tilted at the aim angle through the whole bow combo (was drawn horizontal).
+- Right click (context menu) is blocked on the whole page.
