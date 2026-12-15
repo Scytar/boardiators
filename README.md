@@ -470,3 +470,10 @@ A blow with neither only **staggers** (`PHYS.flinchRecovery`): no launch, no mer
 **MP-charge break:** a hit on someone charging at least one full MP section loses the charge and knocks them down **at once** (in the air too, no waiting to land) for `PHYS.chargeDownTime` (2 s), whatever the blow was. The grace second follows.
 
 Debug panel (Getting hit): down time, grace, charge-break time, and the referee's replay guard (`PHYS.hitGuard`, a very short window that only stops lag compensation from counting one blow twice).
+
+## v0.65.2 – bow aim
+- The bow aim preview appears the instant the attack key goes down (like the MP charge).
+- Holding attack delays the first arrow by up to `PHYS.aimDelayMax` (0.5 game s, full at 1 s real hold) so there is more time to aim.
+- Aim (up / down) stays adjustable until the second arrow is loosed; a second attack press is queued.
+- `PHYS.aimRate` 60, `PHYS.aimRange` [-80, 50]; both tunable under "Bow aim" in the debug menu.
+- Three tests cover 1 s hold, 2 s hold and aim still active for the second shot.

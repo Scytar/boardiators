@@ -81,8 +81,9 @@ export const PHYS = {
   dashTime: 0.16, // ≈ 176 px
   dashCooldown: 0.4,
   runSpeed: 640, // holding the direction after a dash keeps you running: slower than the dash's burst, well faster than walking
-  aimRate: 110, // the bow's aim moves this many degrees per game second (up/down)
-  aimRange: [-60, 45], // [highest, lowest] aim, degrees (negative = up)
+  aimRate: 60, // the bow's aim moves this many degrees per game second (up/down)
+  aimDelayMax: 0.5, // holding the attack key adds up to this long (game s) before the first arrow is loosed, to aim some more
+  aimRange: [-80, 50], // [highest, lowest] aim, degrees (negative = up)
   impaleMax: 1.3, // an impaled victim is let go after this long at the latest (game s)
   dropTime: 0.22, // after pressing down on the platform, ignore it this long
   attackTime: 0.34, // whole swing
@@ -185,7 +186,7 @@ export function spawnFighter(id, seat = 0, slot = null) {
     dropT: 0, invuln: 0, atkId: 0, atkBuf: 0, fallId: 0, dnd: false, dur: 0,
     mp: MP.start, mpTick: 0, charge: 0, charging: false, holdT: 0, needRelease: false, specialLv: 0, heavy: false,
     freeze: 0, spId: 0, weapon: 'sword', arrows: [], arrowId: 0, nShot: 0,
-    aim: 0, conn: 0, rec: 0, held: null, runDir: 1, downPrev: false, downPress: false,
+    aim: 0, shotDelay: 0, conn: 0, rec: 0, held: null, runDir: 1, downPrev: false, downPress: false,
   };
 }
 
@@ -216,6 +217,12 @@ export function farthestSpot(xs) {
 
 // ------------------------------------------------------- State machine ---
 
+/** Aiming (up = the jump key held, down): the bow's angle, within PHYS.aimRange. */
+function adjustAim(f, inp, dt) {
+  if (inp.jumpHeld) f.aim -= PHYS.aimRate * dt;
+  if (inp.down) f.aim += PHYS.aimRate * dt;
+  f.aim = Math.max(PHYS.aimRange[0], Math.min(PHYS.aimRange[1], f.aim));
+}
 const comboOf = (f) => WEAPONS[f.weapon]?.combo ?? WEAPONS.sword.combo;
 const starterOf = (f) => WEAPONS[f.weapon]?.starter ?? 'attacking';
 const isBranch = (name) => name.startsWith('branch-');
@@ -269,6 +276,9 @@ function moveState() {
     },
     update(f, inp, dt) {
       const m = attacksOf(f)[f.state];
+      const aimMode = f.weapon === 'bow' && (f.state === 'attacking' || (f.state === 'attacking-2' && f.nShot < 1));
+      if (aimMode) adjustAim(f, inp, dt); // aim mode lasts until the second arrow is loosed
+      const delay = f.state === 'attacking' && f.weapon === 'bow' ? f.shotDelay ?? 0 : 0; // the first arrow waits for the aim delay
       if (f.grounded) f.vx = approach(f.vx, 0, PHYS.groundAccel * (m.slide ?? 0.25) * dt);
       else if (!m.hop) f.vx = approach(f.vx, Math.sign(inp.x) * PHYS.walkSpeed * 0.6, PHYS.airAccel * dt);
       // facing is locked for the whole move
@@ -277,9 +287,9 @@ function moveState() {
         if (b) return b;
         const c = comboOf(f);
         const next = c[c.indexOf(f.state) + 1];
-        if (next && f.atkBuf > 0 && f.t >= (m.shoot ? m.time * 0.8 : m.active[1]) && f.grounded) return next;
+        if (next && f.atkBuf > 0 && f.t >= (m.shoot ? m.time * 0.8 + delay : m.active[1]) && (!m.shoot || f.nShot >= 1) && f.grounded) return next;
       } else if (m.hop && !m.shoot && !f.grounded && f.atkBuf > 0 && f.t >= m.active[1]) return 'jump-attacking'; // a jump attack out of the uppercut's jump
-      if (f.t >= m.time) {
+      if (f.t >= m.time + delay) {
         if (m.endRun && f.grounded && inp.x === f.dashDir) return 'running';
         return settle(f, inp);
       }
@@ -615,16 +625,18 @@ export const STATES = {
     enter(f) {
       f.atkBuf = 0;
       f.aim = 0;
+      f.shotDelay = 0;
     },
     update(f, inp, dt) {
       f.vx = approach(f.vx, 0, PHYS.groundAccel * dt);
       face(f, inp.x);
       f.jumpBuf = 0;
-      if (inp.jumpHeld) f.aim -= PHYS.aimRate * dt;
-      if (inp.down) f.aim += PHYS.aimRate * dt;
-      f.aim = Math.max(PHYS.aimRange[0], Math.min(PHYS.aimRange[1], f.aim));
+      adjustAim(f, inp, dt);
       if (!f.grounded) return 'jumping';
-      if (!inp.attackHeld) return 'attacking';
+      if (!inp.attackHeld) {
+        f.shotDelay = Math.min(PHYS.aimDelayMax, (PHYS.aimDelayMax * f.t) / TIME_SCALE); // the longer it was held (real s), the more time to keep aiming
+        return 'attacking';
+      }
       return null;
     },
   },
@@ -721,7 +733,7 @@ export function stepFighter(f, input, dt = SIM_DT, frozen = false, solids = null
   if (!f.grounded) f.coyote = Math.max(0, f.coyote - dt);
   f.atkBuf = Math.max(0, f.atkBuf - dt);
   if (inp.jump) f.jumpBuf = PHYS.jumpBuffer;
-  if (inp.attack) f.atkBuf = PHYS.attackBuffer; // a press swings as soon as the fighter can (and also starts charging MP)
+  if (inp.attack) f.atkBuf = f.weapon === 'bow' && f.state === 'attacking' ? 1 : PHYS.attackBuffer; // (the bow queues its second shot while it is still aiming the first) // a press swings as soon as the fighter can (and also starts charging MP)
   f.jumpHeld = Boolean(inp.jumpHeld);
   f.downPress = Boolean(inp.down) && !f.downPrev; // a fresh press of down (the combo's down branch)
   f.downPrev = Boolean(inp.down);
@@ -811,7 +823,7 @@ function stepArrows(f, realDt) {
 function fireShots(f, m) {
   while (f.nShot < m.shoot.length) {
     const sh = m.shoot[f.nShot];
-    if (sh.at === 'peak' ? !(f.t > 0.05 && f.vy >= 0) : f.t < sh.at) break; // 'peak': at the top of a hop
+    if (sh.at === 'peak' ? !(f.t > 0.05 && f.vy >= 0) : f.t < sh.at + (f.state === 'attacking' ? f.shotDelay ?? 0 : 0)) break; // 'peak': at the top of a hop
     f.nShot++;
     const rad = ((sh.angle === 'aim' ? f.aim ?? 0 : sh.angle ?? 0) * Math.PI) / 180;
     f.arrowId = (f.arrowId ?? 0) + 1;

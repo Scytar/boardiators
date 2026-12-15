@@ -122,6 +122,9 @@ const ROWS = [
 
   ...RATIO_ROWS,
 
+  ['Bow aim', 'PHYS.aimRate', 'Aim speed (up / down)', '°/game s', 5, 500, 5],
+  ['Bow aim', 'PHYS.aimDelayMax', 'Extra aim time after releasing (up to; scales with the hold, full at 1 s)', 'game s', 0, 3, 0.05],
+
   ['Time freeze', 'FREEZE.near', 'Close radius', 'px', 0, 2000, 10],
   ['Time freeze', 'FREEZE.nearTime', 'Close freeze', 'real s', 0, 10, 0.05],
   ['Time freeze', 'FREEZE.far', 'Far radius', 'px', 0, 3000, 10],

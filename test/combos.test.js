@@ -191,9 +191,9 @@ test('bow: the attack key aims (up/down), releasing shoots at that angle, and th
   const aim = f.aim;
   run(f, I());
   assert.equal(f.state, 'attacking');
-  run(f, I(), secs(0.12));
-  assert.equal(f.arrows.length, 1);
-  const a = f.arrows[0];
+  let a = null;
+  for (let i = 0; i < secs(0.8) && !a; i++) { run(f, I()); a = f.arrows[0]; }
+  assert.ok(a, 'the delayed first arrow is loosed');
   assert.ok(Math.abs(Math.atan2(a.vy, a.speed) * 180 / Math.PI - aim) < 1, 'the arrow flies at the aim angle');
   assert.equal(f.aim, aim, 'the aim is fixed after the shot');
   // chain three more shots by tapping attack
@@ -366,4 +366,63 @@ test('sword: the down branch starts hitting earlier; the axe’s late spin hits 
   assert.equal(attacksOf({ weapon: 'axe' })['branch-late'].wins.filter((w) => w.knockdowns).length, 1);
   const w = attacksOf({ weapon: 'spear' })['branch-up'].wins;
   assert.ok(w.length === 2 && w[1].knockdowns);
+});
+
+// ---- the bow's aim mode: real-time scenarios (60 Hz frames; "1 s" is a real second, like the MP charge) ----
+const frames = (s) => Math.round(s / SIM_DT);
+/** A bow user with no MP and no regeneration (so holding the key never casts a skill), aiming. `script(t)` → the inputs at real time t. */
+function aimScenario(script, seconds) {
+  const f = as('bow'); f.mp = 0; f.mpRegen = 0;
+  const trace = [];
+  for (let i = 0; i < frames(seconds); i++) {
+    const t = i * SIM_DT;
+    stepFighter(f, I(script(t, i)), SIM_DT, false);
+    f.mpRegen = 0;
+    const n = f.arrowId ?? 0;
+    trace.push({ t, state: f.state, aim: f.aim, arrows: n, angle: n > (trace.at(-1)?.arrows ?? 0) ? launchAngle(f.arrows.at(-1)) : null });
+  }
+  return { f, trace };
+}
+const launchAngle = (a) => (Math.atan2(a.vy, a.speed) * 180) / Math.PI;
+const firstArrow = (f, trace) => { const i = trace.findIndex((x) => x.arrows >= 1); return { i, angle: trace[i].angle }; };
+
+test('bow aim, 1 s hold: the preview is there at once, the aim moves only while up is held, and the shot always lands at the same angle', () => {
+  const script = (t) => ({ attackHeld: t < 1, attack: t === 0, jumpHeld: t >= 0.3 && t < 1 });
+  const runOnce = () => aimScenario((t, i) => ({ attackHeld: t < 1, attack: i === 0, jumpHeld: t >= 0.3 && t < 1 }), 2.2);
+  const a = runOnce(); const b = runOnce();
+  assert.equal(a.trace[0].state, 'aiming', 'the bow is up on the very frame the key goes down');
+  assert.equal(a.trace[frames(0.25)].aim, 0, 'no up pressed yet: the aim has not moved');
+  assert.ok(a.trace[frames(0.5)].aim < -3, 'it moves while up is held');
+  const atRelease = a.trace[frames(1) - 1].aim;
+  const expected = -PHYS.aimRate * ((1 - 0.3) * TIME_SCALE); // up held 0.7 real s
+  assert.ok(Math.abs(atRelease - expected) < 2, `aim ${atRelease} ≈ ${expected}`);
+  const A = firstArrow(a.f, a.trace); const B = firstArrow(b.f, b.trace);
+  assert.ok(A.i > frames(1), 'the arrow comes after the release');
+  assert.equal(A.angle.toFixed(6), B.angle.toFixed(6), 'the same angle every time');
+  assert.ok(Math.abs(A.angle - atRelease) < 0.5, 'it lands at the aimed angle (up was let go at the release)');
+  void script;
+});
+
+test('bow aim, 2 s hold: the aim goes further up and the shot lands there; the delay is capped', () => {
+  const runOnce = () => aimScenario((t, i) => ({ attackHeld: t < 2, attack: i === 0, jumpHeld: t >= 0.3 && t < 2 }), 3.5);
+  const a = runOnce(); const b = runOnce();
+  const A = firstArrow(a.f, a.trace); const B = firstArrow(b.f, b.trace);
+  const expected = Math.max(PHYS.aimRange[0], -PHYS.aimRate * ((2 - 0.3) * TIME_SCALE)); // 1.7 real s up
+  assert.ok(Math.abs(A.angle - expected) < 2, `${A.angle} ≈ ${expected}`);
+  assert.equal(A.angle.toFixed(6), B.angle.toFixed(6));
+  // shot fires after the release plus at most the delay cap (0.5 game s = 0.75 real s)
+  assert.ok(A.i <= frames(2 + PHYS.aimDelayMax / TIME_SCALE) + 10, `fired at frame ${A.i}`);
+  assert.ok(A.i > frames(2) + frames(0.3), 'a long hold waits longer before the shot than a tap');
+});
+
+test('bow aim, still on after the release: keep up held and shoot again right away, the second arrow has a different angle', () => {
+  // hold 1 s (up from 0.3 s), release the attack key but KEEP up, press attack again at once
+  const { f, trace } = aimScenario((t, i) => ({ attackHeld: t < 1 || (t >= 1 + SIM_DT && t < 1 + 3 * SIM_DT), attack: i === 0 || i === frames(1) + 1, jumpHeld: t >= 0.3 }), 3);
+  assert.ok((f.arrowId ?? 0) >= 2, `two arrows (${f.arrowId})`);
+  const angles = trace.filter((x) => x.angle !== null).slice(0, 2).map((x) => x.angle);
+  assert.ok(Math.abs(angles[0] - angles[1]) > 3, `different angles: ${angles.map((x) => x.toFixed(1))}`);
+  assert.ok(angles[1] < angles[0], 'the second one is aimed higher: up is still held');
+  // and the aim did not change any more once the second arrow was away
+  const i2 = trace.findIndex((x) => x.arrows >= 2);
+  assert.equal(trace[i2 + 5].aim, trace[i2 + 30].aim, 'aim mode is over after the second shot');
 });
