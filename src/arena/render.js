@@ -460,7 +460,7 @@ export function createRenderer(canvas) {
     'attacking-4': { from: -115, to: 80, r: 96, fwd: 10, up: 0.62 }, // top → bottom
     'branch-up': { from: 75, to: -150, r: 104, fwd: 6, up: 0.55 },
     'branch-down': { from: -140, to: 85, r: 112, fwd: 10, up: 0.75 },
-    'branch-early': { ...THRUST, r: 140 },
+    'branch-early': { stab: true, reach: 170, up: 0.5 }, // the blade from the hip out to the lunge's end
     'branch-late': { from: 160, to: -15, r: 100, ry: 22, fwd: 0, up: 0.5 },
   };
   // The axe's chops: tall, heavy arcs.
@@ -477,17 +477,56 @@ export function createRenderer(canvas) {
   };
   // The spear swings through the same sphere: thrusts are thin arcs, the finisher and the impale's swing wide ones.
   const SPEAR_SLASHES = {
-    attacking: THRUST,
-    'attacking-2': { ...THRUST, from: 8, to: -6 },
+    // thrusts: the spear's tip travels from the hand out to the reach (see drawStab)
+    attacking: { stab: true, reach: 165, up: 0.52 },
+    'attacking-2': { stab: true, reach: 165, up: 0.5 },
     'attacking-3': { from: 150, to: -15, r: 160, ry: 24, fwd: 0, up: 0.55 },
     'jump-attacking': { from: -60, to: 55, r: 125, ry: 60, fwd: 6, up: 0.55 },
-    'dash-attacking': { ...THRUST, r: 200, from: -4, to: 6 },
+    'dash-attacking': { stab: true, reach: 225, up: 0.52 },
     special: { from: 0, to: 720, r: 120, ry: 24, fwd: 0, up: 0.5, spin: true },
-    'branch-up': { from: 80, to: -135, r: 140, fwd: 4, up: 0.55 },
-    'branch-down': { ...THRUST, r: 150 },
-    'branch-early': { ...THRUST, r: 170, from: -3, to: 5 },
-    'branch-late': { ...THRUST, r: 140 },
+    'branch-up': [{ from: 80, to: -135, r: 140, fwd: 4, up: 0.55 }, { stab: true, reach: 180, up: 0.4, ang: -38 }], // a slash up, then a diagonal stab
+    'branch-down': { stab: true, reach: 165, up: 0.52 },
+    'branch-early': { stab: true, reach: 190, up: 0.52 },
+    'branch-late': { stab: true, reach: 160, up: 0.52 },
   };
+  // the bow's uppercut
+  const BOW_SLASHES = { 'branch-up': { from: 80, to: -120, r: 66, fwd: 6, up: 0.5 } };
+  /** A stab: the blade/point travels from near the fighter's hand to `reach` (px), a bright streak behind the tip. `ang`: degrees (negative = up). */
+  function drawStab(f, sl, p, alpha, color) {
+    const ang = ((sl.ang ?? 0) * Math.PI) / 180;
+    const bx = f.x + f.facing * 12;
+    const by = f.y - PHYS.height * sl.up;
+    const e = 1 - (1 - p) * (1 - p); // fast out, easing in
+    const tip = 18 + (sl.reach - 18) * e;
+    const dx = f.facing * Math.cos(ang);
+    const dy = Math.sin(ang);
+    const back = Math.max(10, tip * 0.7); // how much of the shaft trails behind the tip
+    g.save();
+    g.lineCap = 'round';
+    for (let i = 0; i < 6; i++) { // tapered: thin near the hand, thick at the point
+      const k0 = i / 6;
+      const k1 = (i + 1) / 6;
+      g.globalAlpha = alpha * (0.25 + 0.7 * k1);
+      g.lineWidth = 3 + 11 * k1;
+      g.strokeStyle = color;
+      g.beginPath();
+      g.moveTo(bx + dx * (tip - back * (1 - k0)), by + dy * (tip - back * (1 - k0)));
+      g.lineTo(bx + dx * (tip - back * (1 - k1)), by + dy * (tip - back * (1 - k1)));
+      g.stroke();
+      g.strokeStyle = '#fffaf0';
+      g.lineWidth = 1.5 + 4 * k1;
+      g.stroke();
+    }
+    g.globalAlpha = alpha; // the point
+    g.fillStyle = '#fffaf0';
+    g.beginPath();
+    g.moveTo(bx + dx * (tip + 16), by + dy * (tip + 16));
+    g.lineTo(bx + dx * (tip - 6) - dy * 7, by + dy * (tip - 6) + dx * 7);
+    g.lineTo(bx + dx * (tip - 6) + dy * 7, by + dy * (tip - 6) - dx * 7);
+    g.closePath();
+    g.fill();
+    g.restore();
+  }
   function drawArc(f, sl, p, alpha, color) {
     const cx = f.x + f.facing * sl.fwd;
     const cy = f.y - PHYS.height * sl.up;
@@ -520,19 +559,26 @@ export function createRenderer(canvas) {
   }
   function drawSlash(f, color) {
     const w = f.weapon ?? 'sword';
-    const sl = (w === 'sword' ? SLASHES : w === 'axe' ? AXE_SLASHES : w === 'spear' ? SPEAR_SLASHES : null)?.[f.state];
+    const sl = (w === 'sword' ? SLASHES : w === 'axe' ? AXE_SLASHES : w === 'spear' ? SPEAR_SLASHES : w === 'bow' ? BOW_SLASHES : null)?.[f.state];
     const m = attacksOf(f)[f.state];
     if (!sl || !m) return;
     const fade = 0.14; // the trail lingers a little after the hit window
     const spans = m.wins.map((win) => win.at);
     if (m.swing) spans.push(m.swing); // the impale's swing is a sweep of its own
     spans.forEach(([a0, a1], i) => {
+      let s = Array.isArray(sl) ? sl[i] ?? sl.at(-1) : sl; // (a move can draw each window differently)
+      if (s.stab) { // the point starts out a little before the hit and arrives by its end
+        const from = a0 - 0.06;
+        if (f.t < from || f.t > a1 + fade) return;
+        drawStab(f, s, Math.min(1, (f.t - from) / (a1 - from)), f.t > a1 ? 1 - (f.t - a1) / fade : 1, color);
+        return;
+      }
       if (f.t < a0 || f.t > a1 + fade) return;
       const p = Math.min(1, (f.t - a0) / Math.max(0.01, a1 - a0));
       const alpha = f.t > a1 ? 1 - (f.t - a0 - (a1 - a0)) / fade : 1;
-      let arc = sl;
+      let arc = s;
       if (m.swing && i === spans.length - 1) arc = { from: 0, to: 180, r: 100, ry: 22, fwd: 0, up: 0.5 };
-      else if (i % 2 === 1 && !sl.spin) arc = { ...sl, from: sl.to, to: sl.from };
+      else if (i % 2 === 1 && !s.spin && !Array.isArray(sl)) arc = { ...s, from: s.to, to: s.from };
       drawArc(f, arc, p, alpha, color);
     });
   }
@@ -556,21 +602,47 @@ export function createRenderer(canvas) {
       g.ellipse(f.x, f.y - 6, 40 + 90 * p, 8 + 8 * p, 0, 0, Math.PI * 2);
       g.stroke();
       g.restore();
-    } else if (w === 'bow' && f.state === 'aiming') {
-      // aim mode: the bow raised at the aim angle, and where an arrow would fly
+    } else if (w === 'bow' && (f.state === 'aiming' || f.state === 'attacking' || (f.state === 'attacking-2' && f.nShot < 1))) {
+      // aim mode, from the first frame until the second arrow is loosed: the bow raised at the aim angle (the string drawn back
+      // while aiming, an arrow nocked until the first shot), and where an arrow would fly
       const ang = ((f.aim ?? 0) * Math.PI) / 180;
-      const x0 = f.x + f.facing * 30;
+      const first = m.shoot?.[0]?.at ?? 0.04;
+      const aiming = f.state === 'aiming';
+      const nocked = aiming || (f.state === 'attacking' && f.t < first);
+      const pull = aiming ? Math.min(1, f.t / 0.2) : f.state === 'attacking' && f.t < first ? 1 : 0;
+      const x0 = f.x + f.facing * 24;
       const y0 = f.y - PHYS.height * 0.62;
       g.save();
       g.strokeStyle = color;
-      g.lineWidth = 3;
-      g.globalAlpha = 0.9;
-      g.translate(x0 - f.facing * 6, y0);
+      g.lineWidth = 4;
+      g.globalAlpha = 0.95;
+      g.translate(x0, y0);
       g.rotate(f.facing > 0 ? ang : -ang);
       g.scale(f.facing, 1);
       g.beginPath();
-      g.arc(-6, 0, 26, -1.1, 1.1);
+      g.arc(-6, 0, 30, -1.1, 1.1); // the bow
       g.stroke();
+      const sx = 5 - 22 * pull;
+      g.strokeStyle = '#fffaf0';
+      g.lineWidth = 1.5;
+      g.beginPath(); // the string
+      g.moveTo(-6 + 13.5, -26.5);
+      g.lineTo(sx, 0);
+      g.lineTo(-6 + 13.5, 26.5);
+      g.stroke();
+      if (nocked) { // the arrow on the string
+        g.lineWidth = 2.5;
+        g.beginPath();
+        g.moveTo(sx, 0);
+        g.lineTo(40, 0);
+        g.stroke();
+        g.fillStyle = '#fffaf0';
+        g.beginPath();
+        g.moveTo(50, 0);
+        g.lineTo(38, -5);
+        g.lineTo(38, 5);
+        g.fill();
+      }
       g.restore();
       g.save();
       g.fillStyle = '#fffaf0';
@@ -579,7 +651,7 @@ export function createRenderer(canvas) {
         const sp = 1000;
         g.globalAlpha = 0.8 - k * 0.05;
         g.beginPath();
-        g.arc(x0 + f.facing * Math.cos(ang) * sp * tt, y0 + Math.sin(ang) * sp * tt + 0.5 * ARROW.gravity * tt * tt, 2.5, 0, Math.PI * 2);
+        g.arc(x0 + f.facing * Math.cos(ang) * (sp * tt + 40), y0 + Math.sin(ang) * (sp * tt + 40) + 0.5 * ARROW.gravity * tt * tt, 2.5, 0, Math.PI * 2);
         g.fill();
       }
       g.restore();

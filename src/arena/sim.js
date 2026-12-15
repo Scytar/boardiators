@@ -107,9 +107,9 @@ export const PHYS = {
   tauntTime: 1.0,
   // Downing: a hit that downs launches the victim (no control until it lands), then it lies there
   // untargetable while it gets up, then it still can't be hit for a moment.
-  downTime: 1.0, // landing → getting up again, untargetable
-  chargeDownTime: 2.0, // hit while charging at least one full MP section: down at once (no waiting to land), this long
-  getUpGrace: 1.0, // untargetable this long after getting up (stops with a time freeze, so a freeze can't waste it)
+  downTime: 0.7, // landing → getting up again, untargetable
+  chargeDownTime: 1.4, // hit while charging at least one full MP section: down at once (no waiting to land), this long
+  getUpGrace: 0.7, // untargetable this long after getting up (stops with a time freeze, so a freeze can't waste it)
   hitGuard: 0.12, // the referee ignores a second hit on the same victim within this (lag compensation can replay one)
   specialTime: 0.62, // the special: two full spins of the sword
   specialActive: [0.04, 0.58],
@@ -228,6 +228,8 @@ function branchFor(f, inp) {
   const c = comboOf(f);
   const i = c.indexOf(f.state);
   if (i < 0 || !f.grounded) return null;
+  // the bow: aim mode lasts until the second arrow is loosed, so the branches only open after it
+  if (f.weapon === 'bow' && (f.state === 'attacking' || (f.state === 'attacking-2' && f.nShot < 1))) return null;
   if (f.jumpBuf > 0) {
     f.jumpBuf = 0;
     return 'branch-up';
@@ -1005,6 +1007,31 @@ export function rebuildAttacks() {
     WEAPON_ATTACKS[id] = table;
   }
   for (const id of WEAPON_IDS) for (const [state, m] of Object.entries(WEAPON_ATTACKS[id])) if (id === 'sword' || WEAPONS[id].moves[state]) normalize(m);
+  // debug: a weapon's move can have its damage ratio changed (MOVE_SCALE, see tuning.js): the move is replaced by a scaled copy for that weapon only
+  for (const id of WEAPON_IDS) {
+    const table = WEAPON_ATTACKS[id];
+    for (const state of Object.keys(table)) {
+      const k = MOVE_SCALE[`${id}.${state}`];
+      if (k !== undefined && k !== 1) table[state] = scaledMove(table[state], state, k);
+    }
+  }
+}
+
+/** Per weapon and move: a factor on the move's damage ratio ("sword.attacking": 1.5). Empty = the normal game. */
+export const MOVE_SCALE = {};
+const baseRatio = (w, state) => (w.kind === 'sweep' ? 0 : w.ratio ?? (w.kind === 'pin' ? RATIO.pin : RATIO[state] ?? 100));
+function scaledMove(m, state, k) {
+  const c = { ...m };
+  c.wins = m.wins.map((w) => ({ ...w, ratio: baseRatio(w, state) * k }));
+  if (m.shoot) c.shoot = m.shoot.map((sh) => ({ ...sh, ratio: (sh.ratio ?? 100) * k }));
+  return c;
+}
+/** The damage ratio of a weapon's move (its first hit window / first arrow), at its normal value unless tuned. */
+export function moveRatio(weapon, state) {
+  const m = WEAPON_ATTACKS[weapon]?.[state];
+  if (!m) return 100;
+  if (m.shoot?.length) return m.shoot[0].ratio ?? 100;
+  return m.wins.length ? baseRatio(m.wins[0], state) : 100;
 }
 
 // A move's hit windows: `hits` (several) or the move's own `active` + box (one), each with the move's other fields as defaults.

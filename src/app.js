@@ -1918,10 +1918,30 @@ function buildDebugFields(values) {
     if (!groups.has(t.group)) groups.set(t.group, []);
     groups.get(t.group).push(t);
   }
+  const parents = new Map(); // 'Attack ratios › Sword': a sub menu inside the 'Attack ratios' one
+  const summaryOf = (label) => {
+    const sum = document.createElement('summary');
+    sum.textContent = label;
+    return sum;
+  };
   for (const [name, items] of groups) {
     const det = document.createElement('details');
-    const sum = document.createElement('summary');
-    sum.textContent = name;
+    const [top, sub] = name.split(' › ');
+    if (sub) {
+      if (!parents.has(top)) {
+        const p = document.createElement('details');
+        const ps = summaryOf(top);
+        const pn = document.createElement('span');
+        pn.className = 'n';
+        ps.append(pn);
+        p.append(ps);
+        p.classList.add('tune-parent');
+        parents.set(top, p);
+        box.append(p);
+      }
+      det.classList.add('tune-sub');
+    }
+    const sum = summaryOf(sub ?? name);
     const n = document.createElement('span');
     n.className = 'n';
     sum.append(n);
@@ -1954,7 +1974,7 @@ function buildDebugFields(values) {
       row.append(lab, inp, reset);
       det.append(row);
     }
-    box.append(det);
+    (sub ? parents.get(top) : box).append(det);
   }
   markDebugChanges(true);
 }

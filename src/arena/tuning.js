@@ -7,14 +7,25 @@
 // and every browser calls applyTuning(s.matchTuning) before simulating, so all
 // peers run the same physics. An empty object = the normal game.
 
-import { PHYS, MP, ARROW, SKILL_INVULN, FREEZE, CAMERA, RATIO, TIME_SCALE, setTimeScale, rebuildAttacks } from './sim.js';
+import { PHYS, MP, ARROW, SKILL_INVULN, MOVE_SCALE, moveRatio, FREEZE, CAMERA, RATIO, TIME_SCALE, setTimeScale, rebuildAttacks } from './sim.js';
 import { BOT_REACT } from './bot.js';
 import { STAT_DEFS } from './stats.js';
+import { WEAPON_IDS, WEAPONS } from './weapons.js';
 
 // [group, path, label, unit, min, max, step]
 // Units: "game s" are scaled by the pace (real seconds = game s ÷ pace); "real s" are not.
 // Base stats of every fighter (arena/stats.js): the debug editor builds these rows from STAT_DEFS.
 const STAT_ROWS = STAT_DEFS.map(([key, label, unit, min, max, step]) => ['Stats (every fighter)', `STATS.${key}`, label, unit, min, max, step]);
+
+// The damage ratio of every move of every weapon (the combo, its four branches, the jump and dash attacks, the skills): changing one scales
+// all of that move's hits (a flurry keeps its shape), and its arrows.
+const MOVE_NAMES = { attacking: 'Hit 1', 'attacking-2': 'Hit 2', 'attacking-3': 'Hit 3', 'attacking-4': 'Hit 4', 'branch-up': 'Up branch', 'branch-down': 'Down branch', 'branch-early': 'Early dash branch', 'branch-late': 'Late dash branch', 'jump-attacking': 'Jump attack', 'dash-attacking': 'Dash attack', special: 'Skill: spin (each hit)', volley: 'Skill: volley (each arrow)' };
+const BASE_RATIO = new Map();
+const RATIO_ROWS = WEAPON_IDS.flatMap((id) => {
+  const w = WEAPONS[id];
+  const states = [...w.combo, 'branch-up', 'branch-down', 'branch-early', 'branch-late', 'jump-attacking', 'dash-attacking', 'special', ...(id === 'bow' ? ['volley'] : [])];
+  return states.map((st) => [`Attack ratios › ${w.name}`, `WRATIO.${id}.${st}`, `${MOVE_NAMES[st]}${st === w.combo.at(-1) ? ' (last hit of the combo)' : ''}`, '%', 0, 3000, 5]);
+});
 
 const ROWS = [
   ...STAT_ROWS,
@@ -71,14 +82,8 @@ const ROWS = [
   ['Getting hit', 'PHYS.chargeDownTime', 'Down by an MP-charge break (starts at once)', 'game s', 0, 10, 0.05],
   ['Getting hit', 'PHYS.hitGuard', 'Referee guard against a replayed hit (lag compensation)', 'game s', 0, 1, 0.01],
 
-  ['Attack ratios (% of the damage)', 'RATIO.attacking', 'Ground attack, hit 1', '%', 0, 2000, 5],
-  ['Attack ratios (% of the damage)', 'RATIO.attacking-2', 'Ground attack, hit 2', '%', 0, 2000, 5],
-  ['Attack ratios (% of the damage)', 'RATIO.attacking-3', 'Ground attack, finisher', '%', 0, 2000, 5],
-  ['Attack ratios (% of the damage)', 'RATIO.jump-attacking', 'Jump attack', '%', 0, 2000, 5],
-  ['Attack ratios (% of the damage)', 'RATIO.dash-attacking', 'Dash attack', '%', 0, 2000, 5],
-  ['Attack ratios (% of the damage)', 'RATIO.special', 'Spin (each hit)', '%', 0, 2000, 5],
-  ['Attack ratios (% of the damage)', 'RATIO.pin', 'Sweep strike plunge', '%', 0, 2000, 5],
-  ['Attack ratios (% of the damage)', 'RATIO.chariot', 'Golden chariot', '%', 0, 2000, 5],
+  ['Attack ratios › Other', 'RATIO.pin', 'Sweep strike plunge', '%', 0, 2000, 5],
+  ['Attack ratios › Other', 'RATIO.chariot', 'Golden chariot', '%', 0, 2000, 5],
 
   ['Pits', 'RULES.fallDamage', 'Fall damage (hearts = 10 HP; ignores defense)', '♥', 0, 10, 1],
   ['Pits', 'PHYS.respawnTime', 'Respawn wait', 'real s', 0, 30, 0.5],
@@ -115,6 +120,8 @@ const ROWS = [
   ['Skill invulnerability (from the cast)', 'SKILL_INVULN.volley', '2 sections: the bow\'s volley', 'game s', 0, 5, 0.01],
   ['Skill invulnerability (from the cast)', 'SKILL_INVULN.chariot', '3 sections: the golden chariot', 'game s', 0, 5, 0.01],
 
+  ...RATIO_ROWS,
+
   ['Time freeze', 'FREEZE.near', 'Close radius', 'px', 0, 2000, 10],
   ['Time freeze', 'FREEZE.nearTime', 'Close freeze', 'real s', 0, 10, 0.05],
   ['Time freeze', 'FREEZE.far', 'Far radius', 'px', 0, 3000, 10],
@@ -136,6 +143,7 @@ function get(path) {
   if (obj === 'RULES') return RULES_DEFAULTS[key];
   if (obj === 'STATS') return STAT_DEFS.find((d) => d[0] === key)[6];
   if (obj === 'BOT') return BOT_REACT[key];
+  if (obj === 'WRATIO') { const v = Math.round(moveRatio(key, i)); BASE_RATIO.set(path, v); return v; }
   if (path === 'MP.secondsPerSection') return MP.section / MP.chargePerSec;
   const o = { PHYS, MP, ARROW, SKILL_INVULN, FREEZE, CAMERA, RATIO }[obj];
   return i === undefined ? o[key] : o[key][Number(i)];
@@ -146,6 +154,7 @@ function set(path, v) {
   if (obj === 'PACE') return setTimeScale(v);
   if (obj === 'RULES' || obj === 'STATS') return; // read by the reducer from s.matchTuning
   if (obj === 'BOT') return void (BOT_REACT[key] = v);
+  if (obj === 'WRATIO') return void (BASE_RATIO.get(path) > 0 && v !== BASE_RATIO.get(path) ? (MOVE_SCALE[`${key}.${i}`] = v / BASE_RATIO.get(path)) : delete MOVE_SCALE[`${key}.${i}`]);
   if (path === 'MP.secondsPerSection') return void (MP.chargePerSec = MP.section / v);
   const o = { PHYS, MP, ARROW, SKILL_INVULN, FREEZE, CAMERA, RATIO }[obj];
   if (i === undefined) o[key] = v;

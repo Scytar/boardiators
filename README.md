@@ -414,6 +414,17 @@ The room is drawn on a fixed **16:9 stage** that scales to any screen (letterbox
 - **Skill invulnerability.** Casting a skill makes the caster untargetable from the first frame for `SKILL_INVULN` (game s): spin 0.62, sweep strike 0.3 (its own states cover the rest), bow volley 0.85, golden chariot 0.5. Before, the spear's and axe's spin, the bow's skills and the chariot's summoning pose left the caster hittable. Each value is a debug row ("Skill invulnerability").
 - **Body blocking (v0.64.1: PvP too).** In PvP the opponents' bodies block you (never allies in Team Clash; the campaign's players never block each other). It now uses the monster's size by tier (`blockBox` in monster.js: small 48×70 … heavy 104×130, boss 125×210) instead of a gladiator-sized box, so the big sprites really stop you. Kept just under the allies' reach so bots can still hit what blocks them.
 
+## Defaults and damage-ratio menu (v0.65.0)
+
+- New defaults: down (landing → up) 0.7 s, grace after getting up 0.7 s, down by an MP-charge break 1.4 s.
+- Debug panel: **Attack ratios** is now a menu with a sub menu per weapon (Sword, Spear, Axe, Bow) listing the damage ratio of every hit of the combo, the four branches, the jump and dash attacks and the skills (+ "Other": sweep plunge, chariot). Changing a move scales all of its hits (a flurry keeps its shape) and its arrows, for that weapon only (`WRATIO.<weapon>.<move>`, `MOVE_SCALE` in sim.js).
+
+## Attack touch-ups (v0.65.1)
+
+- **Stabs are drawn as stabs** (sword early dash; the spear's thrusts, flurry, lunge, impale and diagonal stab): the point travels from the hand out to the reach with a tapered streak behind it. The spear's up branch is a slash up, then a diagonal stab.
+- Sword down branch hits at 0.15 s (was 0.34). Axe late dash spins four times (last hit knocks down).
+- **Bow:** aim mode (the bow drawn, string pulled, arrow nocked, trajectory) lasts until the second arrow is loosed, and the branches only open after it. Only the combo's last shot, the dash variations and the dash attack knock down. The uppercut has its trail.
+
 ## Weapons (v0.62.0)
 
 Every fighter has a `weapon`; the Weapon-slot item worn decides it (no weapon item, or the Gladius: the **sword**, unchanged). New Weapon items in all nine tiers: **Spear** (`spear_<level>`), **Battle Axe** (`axe_<level>`), **Longbow** (`bow_<level>`); they drop, sell, upgrade, enchant and refine like any item. Only the server (`db.gear` → room `gear` action → `player.weapon`) says who wields what; the sim reads `f.weapon` (set by the authority each tick and by the client's prediction).

@@ -207,7 +207,7 @@ test('knockdown: launched with no control until it lands, then untargetable whil
   run(f, I({ attack: true, x: 1 }), secs(PHYS.downTime - 0.1));
   assert.equal(f.state, 'knocked-down');
   assert.equal(canBeHit(f), false);
-  run(f, I(), secs(0.2));
+  run(f, I(), secs(0.12));
   assert.notEqual(f.state, 'knocked-down', `up again after about ${PHYS.downTime}s`);
   assert.ok(f.invuln > PHYS.getUpGrace * 0.9, 'and still untargetable for the grace second');
   assert.equal(canBeHit(f), false);
@@ -413,7 +413,7 @@ test('MP: hit while charging at least one section → charge lost, knocked down 
   assert.equal(f.dur, PHYS.chargeDownTime);
   run(f, I({ attackHeld: true }), secs(PHYS.chargeDownTime - 0.1));
   assert.equal(f.state, 'knocked-down', 'the getting down takes the long time');
-  run(f, I({ attackHeld: true }), secs(0.2));
+  run(f, I({ attackHeld: true }), secs(0.12));
   assert.notEqual(f.state, 'knocked-down');
   assert.ok(f.invuln > PHYS.getUpGrace * 0.9, 'then the grace second');
   assert.equal(f.charging, false, 'holding the key from before does not restart the charge');

@@ -33,7 +33,7 @@ export const WEAPON_IDS = Object.freeze(['sword', 'spear', 'axe', 'bow']);
 const SWORD = {
   'branch-up': { time: 0.46, hits: [{ at: [0.1, 0.22], fwd: [-12, 118], up: 1.35, down: 0.1, ratio: 110, knockdowns: false, knockdownsInAir: false, fx: { up: 900, rec: 0.85 } }], lunge: 80 },
   // a heavy overhead chop: huge damage, knocks down and back, and a long, vulnerable recovery
-  'branch-down': { time: 1.0, hits: [{ at: [0.34, 0.46], fwd: [-14, 126], up: 1.4, down: 0.05, ratio: 280, knockdowns: true, knockdownsInAir: false, fx: { push: 1050 } }], lunge: 0 },
+  'branch-down': { time: 0.85, hits: [{ at: [0.15, 0.27], fwd: [-14, 126], up: 1.4, down: 0.05, ratio: 280, knockdowns: true, knockdownsInAir: false, fx: { push: 1050 } }], lunge: 0 },
   // a thrust, and if it connects the victim is put in front of the blade and kicked off it, down
   'branch-early': {
     time: 0.72, dashes: true, lunge: 650, slide: 0.35,
@@ -123,13 +123,10 @@ export const WEAPONS = Object.freeze({
         time: 1.1, dashes: true, lunge: 420, slide: 0.18,
         hits: [0, 1, 2, 3].map((i) => ({ at: [0.1 + i * 0.12, 0.1 + i * 0.12 + 0.07], fwd: [-30, 112], up: 1.1, down: 0.05, ratio: i === 3 ? 90 : 60, knockdowns: i === 3, knockdownsInAir: false, fx: i === 3 ? { push: 700 } : { rec: 0.3 } })),
       },
-      // late dash: a horizontal spin all round, like the 1-section skill (two hits, the last knocks down)
+      // late dash: a horizontal spin all round, like the 1-section skill, four times over (the last hit knocks down)
       'branch-late': {
-        time: 0.7, dashes: true, lunge: 520, slide: 0.35,
-        hits: [
-          { at: [0.06, 0.26], fwd: [-112, 112], up: 0.85, down: 0.05, ratio: 80, knockdowns: false, knockdownsInAir: false, fx: { rec: 0.3 } },
-          { at: [0.3, 0.5], fwd: [-112, 112], up: 0.85, down: 0.05, ratio: 90, knockdowns: true, knockdownsInAir: false, fx: { push: 800 } },
-        ],
+        time: 1.2, dashes: true, lunge: 520, slide: 0.3,
+        hits: [0, 1, 2, 3].map((i) => ({ at: [0.06 + i * 0.22, 0.24 + i * 0.22], fwd: [-112, 112], up: 0.85, down: 0.05, ratio: i === 3 ? 90 : 60, knockdowns: i === 3, knockdownsInAir: false, fx: i === 3 ? { push: 800 } : { rec: 0.3 } })),
       },
     },
   },
@@ -144,9 +141,9 @@ export const WEAPONS = Object.freeze({
       'attacking-2': { time: 0.36, active: [9, 9], shoot: [{ at: 0.1, angle: 'aim', speed: 1000, ratio: 70 }], lunge: 0, knockdowns: false, knockdownsInAir: false },
       'attacking-3': { time: 0.36, active: [9, 9], shoot: [{ at: 0.1, angle: 'aim', speed: 1000, ratio: 70 }], lunge: 0, knockdowns: false, knockdownsInAir: false },
       'attacking-4': { time: 0.5, active: [9, 9], shoot: [{ at: 0.12, angle: 'aim', speed: 1100, ratio: 90, knockdowns: true }], lunge: 0, knockdowns: false, knockdownsInAir: false },
-      'jump-attacking': { time: 0.4, active: [9, 9], shoot: [{ at: 0.1, angle: 40, speed: 1000, ratio: 80, knockdownsInAir: true }], knockdowns: false, knockdownsInAir: true },
+      'jump-attacking': { time: 0.4, active: [9, 9], shoot: [{ at: 0.1, angle: 40, speed: 1000, ratio: 80 }], knockdowns: false, knockdownsInAir: false },
       // the dash attack is the early dash's backstep shot (and, like it, can't be run on from)
-      'dash-attacking': { time: 0.4, active: [9, 9], dashes: true, backwards: true, lunge: 700, slide: 0.45, shoot: [{ at: 0.04, angle: 0, speed: 1000, ratio: 70, fx: { push: 760, rec: 0.35 } }], knockdowns: false, knockdownsInAir: false },
+      'dash-attacking': { time: 0.4, active: [9, 9], dashes: true, backwards: true, lunge: 700, slide: 0.45, shoot: [{ at: 0.04, angle: 0, speed: 1000, ratio: 70, knockdowns: true, fx: { push: 760, rec: 0.35 } }], knockdowns: false, knockdownsInAir: false },
       special: { time: 0.55, active: [9, 9], shoot: [-12, 0, 12].map((angle) => ({ at: 0.15, angle, speed: 1000, ratio: 100 })), knockdowns: false, knockdownsInAir: false },
       volley: { time: 0.85, active: [9, 9], shoot: [-4, 4, 12, 20, 28, 36, 44].map((angle, i) => ({ at: 0.18 + i * 0.07, angle: -angle, speed: 1000, ratio: 80, knockdownsInAir: true })), knockdowns: false, knockdownsInAir: true },
       // up: a short uppercut, small damage, quick recovery, knocks up
@@ -154,9 +151,9 @@ export const WEAPONS = Object.freeze({
       // down: a little hop forward and a downward arrow at the top; the victim is staggered long, and so are you
       'branch-down': { time: 0.95, hop: [230, 650], shoot: [{ at: 'peak', angle: 55, speed: 1000, ratio: 90, knockdownsInAir: false, fx: { rec: 0.95 } }], knockdowns: false, knockdownsInAir: false },
       // early dash: a short backstep (can't run on) that looses an arrow behind, with knockback
-      'branch-early': { time: 0.4, dashes: true, backwards: true, lunge: 700, slide: 0.45, shoot: [{ at: 0.04, angle: 0, speed: 1000, ratio: 70, fx: { push: 760, rec: 0.35 } }], knockdowns: false, knockdownsInAir: false },
+      'branch-early': { time: 0.4, dashes: true, backwards: true, lunge: 700, slide: 0.45, shoot: [{ at: 0.04, angle: 0, speed: 1000, ratio: 70, knockdowns: true, fx: { push: 760, rec: 0.35 } }], knockdowns: false, knockdownsInAir: false },
       // late dash: the same, but you can run on after it
-      'branch-late': { time: 0.4, dashes: true, backwards: true, endRun: true, lunge: 700, slide: 0.9, shoot: [{ at: 0.04, angle: 0, speed: 1000, ratio: 70, fx: { push: 760, rec: 0.35 } }], knockdowns: false, knockdownsInAir: false },
+      'branch-late': { time: 0.4, dashes: true, backwards: true, endRun: true, lunge: 700, slide: 0.9, shoot: [{ at: 0.04, angle: 0, speed: 1000, ratio: 70, knockdowns: true, fx: { push: 760, rec: 0.35 } }], knockdowns: false, knockdownsInAir: false },
     },
   },
 });
