@@ -51,7 +51,7 @@ export const ANIMS = {
 };
 
 // States without a clip of their own wear another's (stretched to the move's time below)
-const ALIAS = { running: 'walking', 'attacking-4': 'attacking-3', 'branch-up': 'attacking', 'branch-down': 'attacking-3', 'branch-early': 'attacking', 'branch-late': 'dash-attacking', impaled: 'hit-recovery', aiming: 'idle' };
+const ALIAS = { running: 'walking', 'attacking-4': 'attacking-3', 'branch-up': 'attacking', 'branch-down': 'attacking-3', 'branch-early': 'attacking', 'branch-late': 'dash-attacking', impaled: 'hit-recovery', aiming: 'idle', blocking: 'idle' };
 
 // Debug tuning can change how long moves last; the animations stretch to match.
 const TIMED_BY = {

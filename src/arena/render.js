@@ -97,6 +97,7 @@ export const STATE_LABEL = {
   running: 'RUNNING',
   aiming: 'AIMING',
   impaled: 'IMPALED',
+  blocking: 'BLOCKING',
   'branch-up': 'UP BRANCH',
   'branch-down': 'DOWN BRANCH',
   'branch-early': 'EARLY DASH',
@@ -327,6 +328,7 @@ export function createRenderer(canvas) {
     drawSkillFx(f, player.color);
     if (f.state === 'special' && !(f.weapon && f.weapon !== 'sword')) drawSpin(f, player.color, false);
     drawWeaponFx(f, player.color, time);
+    if (f.state === 'blocking') drawGuard(f);
     drawOverhead({ f, player, me, say }, player.kind ? f.y - ((creatureSheets[player.kind] ? SHEET_HEIGHT : CREATURE_HEIGHT)[player.kind] ?? PHYS.height) : y);
   }
 
@@ -346,6 +348,10 @@ export function createRenderer(canvas) {
     const ring = OUTLINE[rel];
     const filters = [];
     if (f.freeze > 0) filters.push('saturate(0.25) brightness(1.15)'); // frozen in time: drained of colour
+    if (player.fatal) { // Fatal (0 HP, still standing): tinted red, breathing
+      const b = 0.5 + 0.5 * Math.sin(time / 380);
+      filters.push(`sepia(1) saturate(${(3 + 4 * b).toFixed(2)}) hue-rotate(-52deg) brightness(${(0.8 + 0.4 * b).toFixed(2)})`);
+    }
     if (ring) filters.push(`drop-shadow(1px 0 0 ${ring}) drop-shadow(-1px 0 0 ${ring}) drop-shadow(0 1px 0 ${ring}) drop-shadow(0 -1px 0 ${ring})`);
     if (filters.length) g.filter = filters.join(' ');
     g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H);
@@ -492,11 +498,12 @@ export function createRenderer(canvas) {
   // the bow's uppercut
   const BOW_SLASHES = { 'branch-up': { from: 80, to: -120, r: 66, fwd: 6, up: 0.5 } };
   /** A stab: the blade/point travels from near the fighter's hand to `reach` (px), a bright streak behind the tip. `ang`: degrees (negative = up). */
+  const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
   function drawStab(f, sl, p, alpha, color) {
     const ang = ((sl.ang ?? 0) * Math.PI) / 180;
     const bx = f.x + f.facing * 12;
     const by = f.y - PHYS.height * sl.up;
-    const e = 1 - (1 - p) * (1 - p); // fast out, easing in
+    const e = easeInOut(p); // slow start, a snap through the middle, settles on the point
     const tip = 18 + (sl.reach - 18) * e;
     const dx = f.facing * Math.cos(ang);
     const dy = Math.sin(ang);
@@ -579,8 +586,23 @@ export function createRenderer(canvas) {
       let arc = s;
       if (m.swing && i === spans.length - 1) arc = { from: 0, to: 180, r: 100, ry: 22, fwd: 0, up: 0.5 };
       else if (i % 2 === 1 && !s.spin && !Array.isArray(sl)) arc = { ...s, from: s.to, to: s.from };
-      drawArc(f, arc, p, alpha, color);
+      drawArc(f, arc, easeInOut(p), alpha, color); // ease-in-out: a wind-up, then the blow lands with a snap
     });
+  }
+
+  /** A blocked arrow: a bright guard arc in front of the fighter that fades with the short stagger. */
+  function drawGuard(f) {
+    const dur = f.rec || PHYS.flinchRecovery * PHYS.blockFactor;
+    const k = Math.min(1, (f.t ?? 0) / Math.max(0.05, dur));
+    g.save();
+    g.globalAlpha = 1 - 0.7 * k;
+    g.strokeStyle = '#ffe9b0';
+    g.lineWidth = 5;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.arc(f.x - f.facing * 6, f.y - PHYS.height * 0.55, 44, f.facing > 0 ? -1.0 : Math.PI - 1.0, f.facing > 0 ? 1.0 : Math.PI + 1.0);
+    g.stroke();
+    g.restore();
   }
 
   /** The spear's thrust streak, the axe's ground slam and the bow's draw flash (the arrows themselves: drawArrows). */

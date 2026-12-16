@@ -73,12 +73,12 @@ test('no hits during the countdown', () => {
 test('health hits 0 → eliminated; last one standing wins; restart resets', () => {
   let s = started(3, { maxHp: 2 });
   s = hit(s, 'host', 'b');
-  s = hit(s, 'host', 'b');
+  s = ok(s, { type: 'hit', by: 'host', victim: 'b', dir: 1, knockdown: true }, 'host'); // (0 HP alone is only Fatal, see below)
   assert.equal(P(s, 'b').alive, false);
   assert.equal(s.phase, Phase.PLAYING);
   assert.match(err(s, { type: 'hit', by: 'b', victim: 'c', dir: 1 }, 'host'), /Invalid/, 'the dead cannot hit');
   s = hit(s, 'c', 'host');
-  s = hit(s, 'c', 'host');
+  s = ok(s, { type: 'hit', by: 'c', victim: 'host', dir: 1, knockdown: true }, 'host');
   assert.equal(s.phase, Phase.OVER);
   assert.equal(s.winnerId, 'c');
   s = ok(s, { type: 'restart' }, 'host');
@@ -208,4 +208,28 @@ test("'hit' with dmg: the special deals 1–3 (clamped)", async () => {
   ok({ type: 'hit', by: 'h', victim: 'b', dir: 1, dmg: 1e9 }, 'h', t);
   assert.equal(hpB(), 0, 'absurd damage is capped, and kills');
   assert.ok(RULES);
+});
+
+test('Fatal: 0 HP is not death; no regen; regular hits do not kill; a knockdown or a fall does', () => {
+  let s = started(3, { maxHp: 2 });
+  s = hit(s, 'host', 'b');
+  s = hit(s, 'host', 'b');
+  assert.equal(P(s, 'b').alive, true, 'still standing');
+  assert.equal(P(s, 'b').fatal, true);
+  assert.equal(P(s, 'b').hp, 0);
+  assert.equal(s.lastHit.fatal, true);
+  P(s, 'b').stats.healthRegen = 5;
+  const r = ok(s, { type: 'regen' }, 'host', RULES.countdownMs);
+  assert.equal(P(r, 'b').hp, 0, 'no regeneration while Fatal');
+  s = hit(s, 'host', 'b');
+  assert.equal(P(s, 'b').alive, true, 'a regular hit does not kill a Fatal player');
+  const kd = ok(s, { type: 'hit', by: 'host', victim: 'b', dir: 1, knockdown: true }, 'host');
+  assert.equal(P(kd, 'b').alive, false, 'a knockdown does');
+  assert.equal(kd.lastHit.kill, true);
+  const fell = ok(s, { type: 'fall', victim: 'b' }, 'host');
+  assert.equal(P(fell, 'b').alive, false, 'so does the abyss');
+  const blocked = ok(s, { type: 'hit', by: 'host', victim: 'b', dir: 1, kind: 'arrow', blocked: true, knockdown: true }, 'host');
+  assert.equal(P(blocked, 'b').alive, true, 'a blocked arrow never knocks down');
+  const sweep = ok(s, { type: 'hit', by: 'host', victim: 'b', dir: 1, kind: 'sweep' }, 'host');
+  assert.equal(P(sweep, 'b').alive, false, 'a sweep is a knockdown');
 });

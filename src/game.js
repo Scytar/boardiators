@@ -456,7 +456,7 @@ const handlers = {
   // ---- match: the host's arena reports a sword hit (host only) ----
   // kind: 'sweep' (knocked down, no damage), 'pin' (the sweep strike's plunge) or 'chariot'. knockdown: this blow knocks the victim down.
   // dmg: whole HP, already worked out by the referee from attack, defense and crit (see arena/stats.js).
-  hit(s, { by, victim, dir, dmg = HP_PER_HEART, crit = false, kind, knockdown = false, fx }, sender, now) {
+  hit(s, { by, victim, dir, dmg = HP_PER_HEART, crit = false, kind, knockdown = false, fx, blocked = false }, sender, now) {
     if (sender !== s.hostId) return 'Only the host referees hits';
     if (s.phase !== Phase.PLAYING) return 'Not playing';
     if (now < s.startsAt) return 'Not started';
@@ -469,19 +469,26 @@ const handlers = {
     const k = ['sweep', 'pin', 'chariot'].includes(kind) ? kind : undefined;
     const damage = k === 'sweep' ? 0 : clamp(Math.round(Number(dmg)) || 1, 1, MAX_HIT);
     const isCrit = damage > 0 && crit === true;
+    const blk = blocked === true && kind === 'arrow'; // (the referee already scaled the damage; a block never knocks down)
+    const down = !blk && (knockdown === true || k === 'sweep' || k === 'pin'); // this blow knocks the victim down
+    const enemy = isEnemyId(v.id);
     v.hp = Math.max(0, v.hp - damage);
+    // A player at 0 HP is not dead: it is Fatal (no regeneration) until a knockdown or a fall in the abyss finishes it.
+    const dead = enemy ? v.hp <= 0 : v.hp <= 0 && down;
+    const fatal = !enemy && !dead && v.hp <= 0;
     const seq = (s.lastHit?.seq ?? 0) + 1;
-    s.lastHit = { seq, by: a.id, victim: v.id, dir: dir < 0 ? -1 : 1, hp: v.hp, dmg: damage, ...(isCrit ? { crit: true } : {}), ...(k ? { kind: k } : {}), ...(knockdown === true ? { knockdown: true } : {}), ...(cleanFx(fx) ? { fx: cleanFx(fx) } : {}) };
-    if (k === 'sweep') {
-      log(s, `${a.name} swept ${v.name} off their feet`);
-      return;
-    }
-    if (v.hp <= 0) {
+    s.lastHit = { seq, by: a.id, victim: v.id, dir: dir < 0 ? -1 : 1, hp: v.hp, dmg: damage, ...(isCrit ? { crit: true } : {}), ...(k ? { kind: k } : {}), ...(blk ? { blocked: true } : {}), ...(knockdown === true && !blk ? { knockdown: true } : {}), ...(dead ? { kill: true } : {}), ...(fatal ? { fatal: true } : {}), ...(cleanFx(fx) ? { fx: cleanFx(fx) } : {}) };
+    if (dead) {
       log(s, `${a.name} slew ${v.name}!`);
-      if (isEnemyId(v.id)) v.alive = false;
+      if (enemy) v.alive = false;
       else eliminate(s, v);
+    } else if (fatal) {
+      if (!v.fatal) log(s, `${a.name} left ${v.name} fatally wounded — one knockdown from the end`);
+      v.fatal = true;
+    } else if (k === 'sweep') {
+      log(s, `${a.name} swept ${v.name} off their feet`);
     } else {
-      const how = k === 'pin' ? `${a.name} skewered ${v.name}` : k === 'chariot' ? `${a.name}'s golden chariot trampled ${v.name}` : `${a.name} hit ${v.name}`;
+      const how = blk ? `${v.name} blocked ${a.name}'s arrow` : k === 'pin' ? `${a.name} skewered ${v.name}` : k === 'chariot' ? `${a.name}'s golden chariot trampled ${v.name}` : `${a.name} hit ${v.name}`;
       log(s, `${isCrit ? 'CRITICAL! ' : ''}${how} for ${damage} (${v.hp}/${v.maxHp} HP left)`);
     }
   },
@@ -493,7 +500,7 @@ const handlers = {
     if (now < s.startsAt) return 'Not started';
     for (const p of s.players) {
       const rate = p.stats?.healthRegen ?? 0;
-      if (!p.alive || rate <= 0 || p.hp >= p.maxHp) continue;
+      if (!p.alive || p.fatal || rate <= 0 || p.hp >= p.maxHp) continue; // (a Fatal fighter doesn't regenerate)
       p.regenAcc = (p.regenAcc ?? 0) + rate; // fractions of an HP add up
       const whole = Math.floor(p.regenAcc);
       p.regenAcc -= whole;
@@ -563,7 +570,7 @@ Object.assign(handlers, {
     c.stage++;
     Object.assign(c, { map: stageOf(mission, c.stage).map, wave: 0, waves: stageOf(mission, c.stage).waves.length, enemies: [], phase: 'fight', gatherAt: 0, summons: 0, waypoint: MAPS[stageOf(mission, c.stage).map].waypoint });
     spawnWave(s);
-    for (const p of s.players) if (p.connected) Object.assign(p, { alive: true, hp: Math.max(p.hp, Math.ceil(p.maxHp * (p.alive ? 0.5 : 0.5))) }); // everybody gets up with at least half health
+    for (const p of s.players) if (p.connected && !p.alive) Object.assign(p, { alive: true, fatal: false, hp: Math.ceil(p.maxHp / 2) }); // the fallen get up with half health; whoever is standing keeps their HP (and Fatal)
     s.startsAt = now + 1500; // a moment to look around
     log(s, `${stageOf(mission, c.stage).title}`);
   },
@@ -584,7 +591,7 @@ Object.assign(handlers, {
     if (sender !== s.hostId) return 'Only the room runs the campaign';
     const p = playerById(s, id);
     if (!s.campaign || !p || p.alive || !p.connected || !s.players.some((x) => x.alive)) return 'Cannot revive';
-    Object.assign(p, { alive: true, hp: Math.ceil(p.maxHp / 2) });
+    Object.assign(p, { alive: true, fatal: false, hp: Math.ceil(p.maxHp / 2) });
     log(s, `${p.name} gets back up`);
   },
 });
@@ -627,7 +634,7 @@ function mergeBonus(a = {}, b = {}) {
 
 function vitals(hearts, values = {}, bonus = {}) {
   const stats = buildStats(hearts, values, bonus);
-  return { hp: stats.health, maxHp: stats.health, stats, regenAcc: 0 };
+  return { hp: stats.health, maxHp: stats.health, stats, regenAcc: 0, fatal: false };
 }
 
 /** Display name of the room's arena. */
@@ -636,7 +643,7 @@ export const mapName = (s) => (MAPS[s.campaign?.map ?? s.settings.map] ?? MAPS[D
 // ------------------------------------------------------------- Mechanics ---
 
 function eliminate(s, victim) {
-  Object.assign(victim, { alive: false, hp: 0 });
+  Object.assign(victim, { alive: false, hp: 0, fatal: false });
   const alive = s.players.filter((p) => p.alive);
   if (s.campaign) { // a team: the mission is lost when nobody is left standing
     if (!alive.length && s.phase === Phase.PLAYING) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { world, closeWorlds } from './net-helpers.js';
 import { MAPS, MAP_IDS } from '../src/arena/maps.js';
 import { EXPEDITIONS } from '../src/arena/expeditions.js';
-import { MISSIONS, MISSION_IDS, summonsOf, DIFFICULTIES, DIFFICULTY_IDS, ENEMY_KINDS, hpScale, enemyBonus, missionLocked, difficultyLocked, missionReward, lockedReason, GATHER_MS } from '../src/arena/campaign.js';
+import { MISSIONS, MISSION_IDS, summonsOf, DIFFICULTIES, DIFFICULTY_IDS, ENEMY_KINDS, hpScale, enemyBonus, missionLocked, difficultyLocked, missionReward, lockedReason, GATHER_MS, CARRYOVER_SCALE } from '../src/arena/campaign.js';
 import { buildStats } from '../src/arena/stats.js';
 import { createGame, reduce, minPlayersFor } from '../src/game.js';
 import { Room } from '../src/room.js';
@@ -32,12 +32,13 @@ test('difficulty: reaction time, stats and rewards as designed; party size scale
   assert.deepEqual(DIFFICULTY_IDS.map((d) => [DIFFICULTIES[d].react, DIFFICULTIES[d].stats, DIFFICULTIES[d].rewards]), [[2.5, 1, 0.5], [1, 1, 1], [0.5, 1.2, 1.2], [0.1, 1.6, 1.8]]);
   assert.deepEqual([1, 2, 3, 4].map(hpScale), [1, 1.2, 1.6, 2]);
   const hp = (kind, d, n) => enemyBonus(kind, d, n).health;
-  assert.equal(hp('boar', 'normal', 1), 70);
-  assert.equal(hp('boar', 'normal', 4), 140);
-  assert.equal(hp('boar', 'hard', 1), 84); // ×1.2
-  assert.equal(hp('boar', 'gladiator', 2), Math.round(70 * 1.6 * 1.2));
-  assert.equal(buildStats(0, {}, enemyBonus('boar', 'gladiator', 1)).attack, Math.round(90 * 1.6));
-  assert.equal(buildStats(0, {}, enemyBonus('sprite', 'easy', 1)).attack, 60);
+  const C = CARRYOVER_SCALE; // HP carries over between stages, so the monsters are tougher (and hit harder) by this much
+  assert.equal(hp('boar', 'normal', 1), Math.round(70 * C.health));
+  assert.equal(hp('boar', 'normal', 4), Math.round(140 * C.health));
+  assert.equal(hp('boar', 'hard', 1), Math.round(84 * C.health)); // ×1.2
+  assert.equal(hp('boar', 'gladiator', 2), Math.round(70 * 1.6 * 1.2 * C.health));
+  assert.equal(buildStats(0, {}, enemyBonus('boar', 'gladiator', 1)).attack, Math.round(90 * 1.6 * C.attack));
+  assert.equal(buildStats(0, {}, enemyBonus('sprite', 'easy', 1)).attack, Math.round(60 * C.attack));
   // rewards: Easy halves everything (and the item drop chance), Hard ×1.2, Gladiator ×1.8
   const m = MISSIONS.whispering_grove;
   const r = (d) => missionReward(m, d, () => 0.5);
@@ -84,14 +85,14 @@ test('rules: a campaign can start with one player; enemies are not players; no f
   assert.equal(c.stage, 0);
   assert.equal(c.enemies.length, 3);
   assert.equal(s.players.length, 1);
-  assert.equal(c.enemies[0].maxHp, Math.round(25 * 1.2), 'hard: ×1.2, a party of one: ×1');
+  assert.equal(c.enemies[0].maxHp, Math.round(25 * 1.2 * CARRYOVER_SCALE.health), 'hard: ×1.2, a party of one: ×1');
   assert.match(reduce(s, { type: 'hit', by: 'p1', victim: 'p1', dir: 1 }, 'p1', 5000).error, /host|Invalid/);
   s.hostId = 'p1';
   assert.match(reduce(s, { type: 'hit', by: 'e1', victim: 'e2', dir: 1, dmg: 5 }, 'p1', 5000).error, /friendly/);
-  let x = reduce(s, { type: 'hit', by: 'p1', victim: 'e1', dir: 1, dmg: 999 }, 'p1', 5000);
+  let x = reduce(s, { type: 'hit', by: 'p1', victim: 'e1', dir: 1, dmg: 999, knockdown: true }, 'p1', 5000);
   assert.equal(x.state.campaign.enemies[0].alive, false);
   assert.equal(x.state.phase, 'playing', 'an enemy dying does not end the match');
-  x = reduce(s, { type: 'hit', by: 'e1', victim: 'p1', dir: 1, dmg: 999 }, 'p1', 5000);
+  x = reduce(s, { type: 'hit', by: 'e1', victim: 'p1', dir: 1, dmg: 999, knockdown: true }, 'p1', 5000);
   assert.equal(x.state.phase, 'over');
   assert.equal(x.state.campaign.phase, 'defeat');
 });
@@ -103,7 +104,7 @@ test('a campaign needs three players to scale enemies ×1.6: health follows the 
     s = reduce(s, { type: 'settings', patch: { mode: 'campaign' } }, 'p1', 0).state;
     for (const p of s.players) p.ready = true;
     s = reduce(s, { type: 'start' }, 'p1', 0).state;
-    assert.equal(s.campaign.enemies[0].maxHp, Math.round(25 * k), `${n} players`);
+    assert.equal(s.campaign.enemies[0].maxHp, Math.round(25 * k * CARRYOVER_SCALE.health), `${n} players`);
   }
 });
 
@@ -139,11 +140,11 @@ const fullMission = (title, mission, firstHp, bossMap) => test(title, async () =
     seenStages.add(c().stage);
     seenPhases.add(c().phase);
     if (c().phase === 'clear') {
-      // the human walks to the sign (the bots go there on their own); until everybody is there the countdown does not start
+      // the human walks to the sign (the bots go there on their own); one gladiator at the sign is enough to start the countdown
       if (!c().gatherAt && Math.abs(human().x - c().waypoint.x) > c().waypoint.w / 2) {
         const bots = room().state.players.filter((p) => p.bot).map((p) => auth().fighters.get(p.id).f);
         if (bots.every((f) => Math.abs(f.x - c().waypoint.x) <= c().waypoint.w / 2)) {
-          assert.equal(c().gatherAt, 0, 'the human is not at the sign yet: no countdown');
+          assert.ok(c().gatherAt > 0, 'the bots are at the sign and the human is not: the countdown runs anyway');
           human().x = c().waypoint.x;
         }
       }
@@ -160,8 +161,8 @@ const fullMission = (title, mission, firstHp, bossMap) => test(title, async () =
   assert.equal(c().map, bossMap);
   assert.equal(c().summons, 2, 'the boss called for help at 66% and 33%');
 });
-fullMission('a full mission with allies: waves, the sign lights up, 3 seconds together, next stage, the boss, victory', 'whispering_grove', 50, 'grove_boss');
-fullMission('the Hollow Timberlands play through too (sloped platforms and all)', 'hollow_timberlands', 80, 'timber_boss');
+fullMission('a full mission with allies: waves, the sign lights up, 3 seconds together, next stage, the boss, victory', 'whispering_grove', 70, 'grove_boss');
+fullMission('the Hollow Timberlands play through too (sloped platforms and all)', 'hollow_timberlands', 112, 'timber_boss');
 
 test('rewards and the unlock gate on the server: Easy pays half and records the clear; Hard is refused until Normal is cleared', () => {
   let t = 1_000_000;
@@ -249,5 +250,23 @@ test('every expedition has its mission: same order, level, mineral; every map, e
   for (let i = 1; i < hp.length; i++) assert.ok(hp[i] > hp[i - 1], `boss health grows: ${hp}`);
 });
 for (const id of ['quarry', 'hoard']) {
-  fullMission(`the ${id} mission plays through`, id, ENEMY_KINDS[`${id}_s`].health * 2, `${id}_boss`);
+  fullMission(`the ${id} mission plays through`, id, Math.round(ENEMY_KINDS[`${id}_s`].health * 2 * CARRYOVER_SCALE.health), `${id}_boss`);
 }
+
+test('next stage: whoever is standing keeps their HP (and Fatal); the fallen get up with half', () => {
+  let s = createGame('p1');
+  for (const id of ['p1', 'p2', 'p3']) s = reduce(s, { type: 'join', name: id }, id, 0).state;
+  s = reduce(s, { type: 'settings', patch: { mode: 'campaign' } }, 'p1', 0).state;
+  for (const p of s.players) p.ready = true;
+  s = reduce(s, { type: 'start' }, 'p1', 0).state;
+  const [a, b, c] = s.players;
+  Object.assign(a, { hp: 7 });
+  Object.assign(b, { hp: 0, fatal: true });
+  Object.assign(c, { hp: 0, alive: false });
+  Object.assign(s.campaign, { phase: 'clear', enemies: [] });
+  s = reduce(s, { type: 'pveAdvance' }, 'p1', 5000).state;
+  const [a2, b2, c2] = s.players;
+  assert.equal(a2.hp, 7, 'no healing at the sign');
+  assert.deepEqual([b2.hp, b2.fatal, b2.alive], [0, true, true], 'Fatal stays Fatal');
+  assert.deepEqual([c2.alive, c2.hp], [true, Math.ceil(c2.maxHp / 2)]);
+});

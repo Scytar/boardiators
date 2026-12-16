@@ -72,9 +72,9 @@ test('Team Clash: no friendly fire; the match ends when a whole team is down; th
   assert.equal(L.act({ type: 'start' }), null);
   const now = 10_000;
   assert.equal(L.act({ type: 'hit', by: 'p1', victim: 'p3', dir: 1, dmg: 10 }, 'p1', now), 'No friendly fire');
-  assert.equal(L.act({ type: 'hit', by: 'p1', victim: 'p2', dir: 1, dmg: 9999 }, 'p1', now), null);
+  assert.equal(L.act({ type: 'hit', by: 'p1', victim: 'p2', dir: 1, dmg: 9999, knockdown: true }, 'p1', now), null);
   assert.equal(L.s.phase, Phase.PLAYING, 'one blue is still up');
-  assert.equal(L.act({ type: 'hit', by: 'p3', victim: 'p4', dir: 1, dmg: 9999 }, 'p1', now), null);
+  assert.equal(L.act({ type: 'hit', by: 'p3', victim: 'p4', dir: 1, dmg: 9999, knockdown: true }, 'p1', now), null);
   assert.equal(L.s.phase, Phase.OVER);
   assert.equal(L.s.winnerTeam, 'a');
   assert.deepEqual(['p1', 'p2', 'p3', 'p4'].map((id) => won(L.s, id)), [true, false, true, false]);

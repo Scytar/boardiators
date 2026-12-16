@@ -77,6 +77,7 @@ const ROWS = [
 
   ['Getting hit', 'PHYS.knockback.0', 'Knockback sideways', 'px/s', 0, 5000, 10],
   ['Getting hit', 'PHYS.knockback.1', 'Knockback upwards', 'px/s', 0, 5000, 10],
+  ['Getting hit', 'PHYS.blockFactor', 'Sword blocking an arrow: damage and stagger share', '×', 0, 1, 0.05],
   ['Getting hit', 'PHYS.downTime', 'Down: landing → up again (untargetable)', 'game s', 0, 10, 0.05],
   ['Getting hit', 'PHYS.getUpGrace', 'Grace after getting up (untargetable, pauses with a time freeze)', 'game s', 0, 10, 0.05],
   ['Getting hit', 'PHYS.chargeDownTime', 'Down by an MP-charge break (starts at once)', 'game s', 0, 10, 0.05],

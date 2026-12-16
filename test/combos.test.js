@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  spawnFighter, stepFighter, findHits, applyHit, applyHitEffect, attacksOf, hurtbox, carryImpaled, NO_INPUT, SIM_DT, TIME_SCALE, PHYS, ARROW, pack, unpack,
+  spawnFighter, stepFighter, findHits, applyHit, applyHitEffect, attacksOf, hurtbox, carryImpaled, canBlockArrow, NO_INPUT, SIM_DT, TIME_SCALE, PHYS, ARROW, pack, unpack,
 } from '../src/arena/sim.js';
 import { reduce, createGame } from '../src/game.js';
 import { colosseum } from './helpers.js';
@@ -425,4 +425,31 @@ test('bow aim, still on after the release: keep up held and shoot again right aw
   // and the aim did not change any more once the second arrow was away
   const i2 = trace.findIndex((x) => x.arrows >= 2);
   assert.equal(trace[i2 + 5].aim, trace[i2 + 30].aim, 'aim mode is over after the second shot');
+});
+
+test('blocking: a sword on the move facing an arrow blocks it (no knockdown, short stagger); others do not', () => {
+  const arrow = { dir: -1, ratio: 70, kd: true };
+  const mk = (state, weapon = 'sword', facing = 1) => Object.assign(as(weapon), { state, facing });
+  for (const st of ['walking', 'running', 'dashing', 'jumping', 'jump-dashing']) assert.ok(canBlockArrow(mk(st), arrow), st);
+  assert.ok(!canBlockArrow(mk('idle'), arrow), 'standing still');
+  assert.ok(!canBlockArrow(mk('walking', 'axe'), arrow), 'only swords');
+  assert.ok(!canBlockArrow(mk('walking', 'sword', -1), arrow), 'facing away');
+  // a real arrow from a bow against a walking sword
+  const bow = as('bow', 300, 'b');
+  const v = foe(520, 'v'); v.weapon = 'sword'; v.facing = -1;
+  run(bow, I({ attack: true, attackHeld: true }));
+  const seen = new Set();
+  let hit = null;
+  for (let i = 0; i < 150 && !hit; i++) {
+    run(bow, I()); stepFighter(v, I({ x: -1 }));
+    hit = findHits([{ id: 'b', f: bow }, { id: 'v', f: v }], seen).find((h) => h.kind === 'arrow') ?? null;
+  }
+  assert.ok(hit, 'the arrow lands');
+  assert.equal(hit.blocked, true);
+  assert.equal(hit.knockdown, false);
+  applyHitEffect(v, hit);
+  assert.equal(v.state, 'blocking');
+  assert.ok(Math.abs(v.rec - PHYS.flinchRecovery * PHYS.blockFactor) < 1e-9, 'the stagger is 30%');
+  run(v, I(), secs(0.2));
+  assert.notEqual(v.state, 'blocking', 'back in control quickly');
 });

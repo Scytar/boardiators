@@ -23,7 +23,7 @@ const HW = PHYS.width / 2;
 export const BOT_REACT = { normal: 0.32, hard: 0.14 }; // seconds between decisions
 // `difficulty` can also be a number: the seconds between decisions (the campaign's enemies, see arena/campaign.js).
 /** Hit-stunned, launched or lying down: no control. */
-const stunned = (f) => f.state === 'hit-recovery' || f.state === 'downed' || f.state === 'knocked-down';
+const stunned = (f) => f.state === 'hit-recovery' || f.state === 'blocking' || f.state === 'downed' || f.state === 'knocked-down';
 const isHard = (d) => d === 'hard' || (typeof d === 'number' && d <= 0.5);
 
 export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, rand = Math.random) {
@@ -47,10 +47,10 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   }
   // Keep the combo going: press attack again during hits 1 and 2 (once per swing, whatever the
   // decision timer says), if the target is still in reach.
-  if ((me.state === 'attacking' || me.state === 'attacking-2') && mem.chained !== me.atkId) {
+  if ((me.state === 'attacking' || me.state === 'attacking-2' || me.state === 'attacking-3') && mem.chained !== me.atkId) {
     const t = nearest(me, others);
     mem.chained = me.atkId;
-    if (t && Math.abs(t.x - me.x) < PHYS.attackReach + PHYS.width && Math.abs(t.y - me.y) < PHYS.height && rand() < (isHard(difficulty) ? 0.9 : 0.6)) {
+    if (t && Math.abs(t.x - me.x) < PHYS.attackReach + PHYS.width && Math.abs(t.y - me.y) < PHYS.height && (t.fatal || rand() < (isHard(difficulty) ? 0.9 : 0.6))) { // (a Fatal target: always go for the knockdown)
       return { ...NO_INPUT, attack: true };
     }
   }
@@ -107,7 +107,8 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
 
   const closeEnough = adx < reach && Math.abs(dy) < PHYS.height * 0.8;
   const busy = me.state in ATTACKS || me.state === 'dashing' || me.state === 'jump-dashing' || me.state === 'taunting' || me.state === 'leaping' || me.state === 'stuck' || me.state === 'knocked-down' || me.state === 'summoning';
-  if (closeEnough && !busy) {
+  const finish = Boolean(target.fatal) && me.dashCd <= 0 && adx > 40 && adx < 230 && clearPath(me, dir); // a Fatal target: a dash attack knocks down
+  if (closeEnough && !busy && !finish) {
     if (me.facing !== dir) mem.x = dir; // turn first, swing on the next decision
     else out.attack = true;
   }
@@ -119,7 +120,7 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
       out.jump = true;
       mem.hold = 0.3;
     } else if (clearPath(me, -dir)) out.dash = -dir;
-  } else if (!busy && !out.attack && me.dashCd <= 0 && adx > reach && adx < 230 && Math.abs(dy) < PHYS.height && clearPath(me, dir) && rand() < (isHard(difficulty) ? 0.35 : 0.15)) {
+  } else if (!busy && !out.attack && me.dashCd <= 0 && (adx > reach || finish) && adx < 230 && Math.abs(dy) < PHYS.height && clearPath(me, dir) && rand() < (finish ? 0.9 : isHard(difficulty) ? 0.35 : 0.15)) {
     out.dash = dir; // dash attack: dash in now, swing on the next frame
     mem.x = dir;
     mem.attackNext = true;

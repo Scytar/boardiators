@@ -487,3 +487,17 @@ Debug panel (Getting hit): down time, grace, charge-break time, and the referee'
 - Bow: the dotted trajectory preview is gone (only the tilted bow remains).
 - Both dash variants (early and late) shoot at the aimed angle, and the bow is drawn tilted in them.
 - The late dash ends faster (0.4 -> 0.26) so you can move on sooner.
+
+## v0.66.0 – blocking and Fatal
+- **Blocking:** a sword that is walking, running, dashing or jumping while facing an arrow blocks it (new `blocking` state). Damage and stagger drop to 30% (`PHYS.blockFactor`), the arrow's knockdown is ignored. Only arrows; only swords.
+- **Fatal:** a player reaching 0 HP is no longer dead. Fatal players do not regenerate, are tinted red with a breathing pulse, and survive regular damage; any knockdown (finisher, sweep, plunge, dash attack, charge break) or a fall into the abyss kills them. Enemies in the campaign still die at 0 HP.
+- Bots go for knockdowns (dash attack, full combo) against Fatal targets.
+
+## v0.67.0 – campaign carry-over
+- HP, MP and status (including Fatal) now carry to the next stage; the sign no longer heals. Fallen players still get up with half HP.
+- One standing player at the sign is enough to start the 3 s countdown.
+- Balance: monsters have ×1.4 HP and ×1.2 attack (`CARRYOVER_SCALE` in `arena/campaign.js`), on top of difficulty and party scaling.
+
+## v0.67.1
+- Slash arcs and stabs are drawn with ease-in-out (slow wind-up, snap through the middle) so the hit feels heavier.
+- Music: hits in a streak no longer re-trigger the dip; they only move the goal. A dip on its way in keeps its schedule, one on its way out turns around at the normal speed, and the hold restarts from the arrival.

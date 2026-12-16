@@ -23,7 +23,7 @@
 
 import { computeDamage } from './stats.js';
 import { blockBox } from './monster.js';
-import { canBeHit, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, stepProjectiles, respawnFighter, farthestSpot, timeFreeze, applyHitEffect, findHits, pack, hurtbox, carryImpaled, PHYS, NO_INPUT } from './sim.js';
+import { canBeHit, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, stepProjectiles, respawnFighter, farthestSpot, timeFreeze, applyHitEffect, findHits, pack, hurtbox, carryImpaled, chargeBreaks, PHYS, NO_INPUT } from './sim.js';
 import { monsterThink, MOVES, MOVE_BY_N, WINDUP, RECOVER, movesOf } from './monster.js';
 import { entityById, isEnemyId, spawnSlot, isClash, allies } from '../game.js';
 import { DIFFICULTIES, summonsOf, GATHER_MS, REVIVE_MS } from './campaign.js';
@@ -117,7 +117,12 @@ export class Authority {
       this.stage = c.stage;
       this.activate();
       for (const id of [...this.fighters.keys()]) if (isEnemyId(id)) this.fighters.delete(id);
-      for (const p of s.players) this.fighters.set(p.id, { ...(this.fighters.get(p.id) ?? { bot: Boolean(p.bot), difficulty: p.difficulty, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0 }), f: spawnFighter(p.id, p.seat, spawnSlot(s, p.id)), mem: {}, cd: {}, move: null, ai: null });
+      for (const p of s.players) {
+        const old = this.fighters.get(p.id)?.f;
+        const f = spawnFighter(p.id, p.seat, spawnSlot(s, p.id));
+        if (old && old.state !== 'fallen') Object.assign(f, { mp: old.mp, freeze: old.freeze ?? 0 }); // MP and status carry over to the next stage
+        this.fighters.set(p.id, { ...(this.fighters.get(p.id) ?? { bot: Boolean(p.bot), difficulty: p.difficulty, mem: {}, queue: [], bank: 0, starve: 0, ack: 0, lastSeq: 0 }), f, mem: {}, cd: {}, move: null, ai: null });
+      }
       this.hist = [];
       this.seenSwings.clear();
       this.mercyUntil.clear();
@@ -182,7 +187,7 @@ export class Authority {
         const f = this.fighters.get(p.id)?.f;
         return f && Math.abs(f.x - c.waypoint.x) <= c.waypoint.w / 2 && f.state !== 'fallen';
       };
-      const everyone = alive.length > 0 && alive.every(inZone);
+      const everyone = alive.some(inZone); // one standing gladiator at the sign is enough to start the countdown
       if (everyone && !c.gatherAt) act({ type: 'pveGather', at: now + GATHER_MS });
       else if (!everyone && c.gatherAt) act({ type: 'pveGather', at: 0 });
       else if (c.gatherAt && now >= c.gatherAt) act({ type: 'pveAdvance' });
@@ -373,6 +378,7 @@ export class Authority {
   stepOne(id, F, input, frozen) {
     F.f.mpRegen = this.player(id)?.stats?.mpRegen; // each fighter's own MP regeneration stat
     F.f.weapon = this.player(id)?.weapon ?? 'sword'; // and its weapon (decides its moves)
+    F.f.fatal = Boolean(this.player(id)?.fatal); // (the bots look at it: a Fatal target is finished with a knockdown)
     stepFighter(F.f, input, SIM_DT, frozen, this.solidsFor(id));
     if (F.f.state === 'fallen' && F.f.t >= PHYS.respawnTime * TIME_SCALE) { // f.t is game time; respawnTime is real seconds
       respawnFighter(F.f, farthestSpot(this.fightersFor(id).filter((f) => f.state !== 'fallen').map((f) => f.x)));
@@ -473,14 +479,17 @@ export class Authority {
         // body (lag compensation) being hit twice by the same blow.
         this.mercyUntil.set(hit.victim, now + (PHYS.hitGuard * 1000) / TIME_SCALE);
         // attack_ratio × attack × 1/(100 + defense), see arena/stats.js
-        const { dmg, crit } = computeDamage(hit.ratio, this.player(hit.by)?.stats, this.player(hit.victim)?.stats);
-        this.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg, crit, knockdown: hit.knockdown, kind: hit.kind, fx: hit.fx });
+        const calc = computeDamage(hit.ratio, this.player(hit.by)?.stats, this.player(hit.victim)?.stats);
+        const dmg = hit.blocked ? Math.max(1, Math.round(calc.dmg * PHYS.blockFactor)) : calc.dmg; // a blocked arrow: 30% of the damage
+        const VF = this.fighters.get(hit.victim)?.f;
+        const knockdown = hit.knockdown || (!hit.blocked && VF && chargeBreaks(VF)); // breaking a charge knocks down too (it finishes a Fatal fighter)
+        this.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg, crit: calc.crit, knockdown, kind: hit.kind, fx: hit.fx, blocked: hit.blocked });
         this.onState();
       }
     }
     if (now >= this.nextRegen) { // health regeneration ticks once a second
       this.nextRegen = now + 1000;
-      if (players.some((p) => p.alive && p.hp < p.maxHp && (p.stats?.healthRegen ?? 0) > 0)) {
+      if (players.some((p) => p.alive && !p.fatal && p.hp < p.maxHp && (p.stats?.healthRegen ?? 0) > 0)) {
         this.dispatch({ type: 'regen' });
         this.onState();
       }

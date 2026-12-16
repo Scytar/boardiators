@@ -99,6 +99,7 @@ export const PHYS = {
   comboLunge: 1.3, // the finisher steps this much further than hits 1 and 2
   flinchRecovery: 0.3, // a hit that doesn't down only staggers the victim for this long (no launch, no mercy): it can be followed up
   flinchPush: 120, // px/s
+  blockFactor: 0.3, // a sword blocking an arrow takes this share of the damage, and of the stagger
   attackLunge: 140, // small forward step when swinging on the ground
   jumpAttackTime: 0.38, // jump attack: an overhead swing from top to bottom
   jumpAttackActive: [0.08, 0.21],
@@ -692,6 +693,15 @@ export const STATES = {
   },
 };
 
+STATES.blocking = {
+  // Entered only through block(): an arrow was stopped. No control until it ends.
+  update(f, inp, dt) {
+    if (f.grounded) f.vx = approach(f.vx, 0, PHYS.groundAccel * 0.3 * dt);
+    if (f.t >= (f.rec || PHYS.flinchRecovery * PHYS.blockFactor)) return settle(f, inp);
+    return null;
+  },
+};
+
 export const STATE_NAMES = Object.freeze(Object.keys(STATES));
 
 function enter(f, name, inp) {
@@ -1172,9 +1182,30 @@ export function pin(f, dir) {
   f.invuln = 0;
 }
 
+/** The states in which a sword can raise a guard against an arrow it is facing: on the move, dashing, in the air (or already blocking). */
+const BLOCKING_STATES = new Set(['walking', 'running', 'dashing', 'jumping', 'jump-dashing', 'blocking']);
+
+/** Does this fighter stop the arrow? Only a sword, only while walking / running / dashing / jumping towards it. */
+export const canBlockArrow = (f, ar) => (!f.weapon || f.weapon === 'sword') && BLOCKING_STATES.has(f.state) && f.facing === -ar.dir;
+
+/** Does a hit now break the fighter's MP charge (and so knock it down)? */
+export const chargeBreaks = (f) => Boolean(f.charging && f.charge >= MP.section - 1e-6);
+
+/** An arrow blocked: a short stagger (a share of the normal one), no knockdown, the charge is left alone. */
+export function block(f, dir, fx = null) {
+  f.facing = -dir;
+  f.flinch = false;
+  f.heavy = false;
+  enter(f, 'blocking', NO_INPUT);
+  f.rec = (fx?.rec ?? PHYS.flinchRecovery) * PHYS.blockFactor;
+  f.vx = dir * PHYS.flinchPush * PHYS.blockFactor;
+  f.invuln = 0;
+}
+
 /** What a hit event (`{ kind, knockdown, dir }`, as the referee broadcasts it) does to the victim. */
 export function applyHitEffect(f, h) {
-  if (h.kind === 'sweep') knockDown(f, h.dir);
+  if (h.blocked) block(f, h.dir, h.fx);
+  else if (h.kind === 'sweep') knockDown(f, h.dir);
   else if (h.kind === 'pin') pin(f, h.dir);
   else applyHit(f, h.dir, Boolean(h.knockdown), h.fx);
 }
@@ -1245,7 +1276,8 @@ export function findHits(fighters, seen, onlyBy = null) {
         const key = `${a.id}:a${ar.id}:${v.id}`;
         if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
         seen.add(key);
-        hits.push({ by: a.id, victim: v.id, dir: ar.dir, ratio: ar.ratio, knockdown: Boolean(ar.kd || (ar.kdAir && !v.f.grounded)), kind: 'arrow', ...(ar.fx ? { fx: { ...ar.fx } } : {}) });
+        const blocked = canBlockArrow(v.f, ar); // blocking ignores the arrow's knockdown
+        hits.push({ by: a.id, victim: v.id, dir: ar.dir, ratio: ar.ratio, knockdown: !blocked && Boolean(ar.kd || (ar.kdAir && !v.f.grounded)), kind: 'arrow', ...(blocked ? { blocked: true } : {}), ...(ar.fx ? { fx: { ...ar.fx } } : {}) });
         if (!ar.pierce) { ar.dead = true; break; }
       }
     }

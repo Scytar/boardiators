@@ -26,6 +26,9 @@ export const DIFFICULTY_IDS = Object.freeze(Object.keys(DIFFICULTIES));
 export const HP_SCALE = Object.freeze([1, 1, 1.2, 1.6, 2]); // by number of human + bot players (index 0 unused)
 export const hpScale = (players) => HP_SCALE[Math.max(1, Math.min(4, players))];
 
+/** HP, MP and status now carry over from stage to stage (no more healing at the sign), so the monsters hit and last harder to compensate. */
+export const CARRYOVER_SCALE = Object.freeze({ health: 1.4, attack: 1.2 });
+
 export const GATHER_MS = 3000; // everyone at the sign for this long and the party moves on
 export const REVIVE_MS = 5000; // a fallen gladiator gets back up this long after, while a teammate still stands
 
@@ -161,9 +164,9 @@ export function enemyBonus(kind, difficulty, players) {
   const k = ENEMY_KINDS[kind];
   const d = DIFFICULTIES[difficulty] ?? DIFFICULTIES.normal;
   return {
-    attack: Math.round(k.attack * d.stats) - 100,
+    attack: Math.round(k.attack * d.stats * CARRYOVER_SCALE.attack) - 100,
     defense: Math.round(k.defense * d.stats),
-    health: Math.max(1, Math.round(k.health * d.stats * hpScale(players))),
+    health: Math.max(1, Math.round(k.health * d.stats * hpScale(players) * CARRYOVER_SCALE.health)),
     mpRegen: k.mpRegen - 2,
   };
 }

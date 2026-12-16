@@ -215,7 +215,7 @@ test('hit rule: a dead attacker’s arrow or chariot counts, a dead attacker’s
   for (const id of ['b', 'c']) st = reduce(st, { type: 'ready', ready: true }, id, 0).state;
   st = reduce(st, { type: 'start' }, 'host', -3000).state;
   const act = (a) => reduce(st, { type: 'hit', dir: 1, dmg: 3, ...a }, 'host', 0);
-  st = act({ by: 'host', victim: 'b', dmg: 9999 }).state; // b dies
+  st = act({ by: 'host', victim: 'b', dmg: 9999, knockdown: true }).state; // b dies
   assert.equal(st.players.find((p) => p.id === 'b').alive, false);
   assert.match(act({ by: 'b', victim: 'c' }).error, /Invalid/, 'a dead fighter’s blow is refused');
   const hpBefore = st.players.find((p) => p.id === 'c').hp;
@@ -254,7 +254,7 @@ test('server: an archer who dies still has her arrow hit an enemy', async () => 
   // she looses an arrow, and falls right away
   FA.arrows.push({ id: 1, x0: 330, y0: FA.y - 60, dir: 1, speed: 900, vy: 0, age: 0, ratio: 100, kd: false, kdAir: false, pierce: false });
   ARROW.gravity = 0;
-  room.dispatch({ type: 'hit', by: foe.id, victim: ana, dir: 1, dmg: 9999 }, room.state.hostId);
+  room.dispatch({ type: 'hit', by: foe.id, victim: ana, dir: 1, dmg: 9999, knockdown: true }, room.state.hostId);
   assert.equal(room.state.players.find((p) => p.id === ana).alive, false);
   await w.run(900);
   ARROW.gravity = 500;

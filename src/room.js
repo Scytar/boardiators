@@ -199,7 +199,7 @@ export class Room {
     if (this.tally.matchId !== this.state.matchId) this.tally = { matchId: this.state.matchId, by: {} };
     const t = (this.tally.by[h.by] ??= { dmg: 0, kills: 0 });
     t.dmg += h.dmg;
-    if (h.hp <= 0) t.kills++;
+    if (h.kill ?? h.hp <= 0) t.kills++;
   }
 
   /** The match just ended: signed-in players earn XP (damage dealt, kills, finishing, winning), kept in the database. */

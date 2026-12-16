@@ -62,6 +62,7 @@ const playing = new Set();
 // Crossfader position: 0 = all main, 1 = all dream. Kept as a list of timed
 // segments so we can tell where it is at any moment (to interrupt cleanly).
 let segments = []; // [{ t0, dur, from, to }]
+let dipInEnd = 0; // audio time the current hit dip reaches the dream version (0 = no dip)
 let restingMix = 0; // value when no segment applies / before music starts
 
 export const musicVolume = () => volume;
@@ -109,6 +110,7 @@ function planFades(steps) {
   let x = mixAt(now);
   let t = now;
   segments = [];
+  dipInEnd = 0;
   for (const { to, dur, hold = 0 } of steps) {
     t += hold;
     if (to !== x) segments.push({ t0: t, dur, from: x, to });
@@ -150,10 +152,24 @@ function applyFades(now) {
  */
 export function musicHardDream(hold = HARD_HOLD) {
   if (restingMix === 1) return; // already dreaming (dead / match over / low health): stay there
-  planFades(hold === Infinity ? [{ to: 1, dur: HARD_IN }] : [
-    { to: 1, dur: HARD_IN },
-    { to: 0, dur: HARD_OUT, hold },
-  ]);
+  const ac = audioContext();
+  const now = ac?.currentTime ?? 0;
+  if (hold === Infinity) {
+    planFades([{ to: 1, dur: HARD_IN * (1 - mixAt(now)) }]);
+    return;
+  }
+  // Hits in a streak never queue transitions: they only move the goal. A dip already on its way in keeps its
+  // schedule, one on its way out turns around at the usual speed, and the hold restarts from the arrival.
+  const x = mixAt(now);
+  const inProgress = dipInEnd > now;
+  const arrive = inProgress ? dipInEnd : now + HARD_IN * (1 - x);
+  const keep = inProgress ? segments.filter((sg) => sg.to === 1 && sg.t0 + sg.dur > now) : [];
+  segments = [...keep];
+  if (!inProgress && x < 1) segments.push({ t0: now, dur: arrive - now, from: x, to: 1 });
+  segments.push({ t0: arrive + hold, dur: HARD_OUT, from: 1, to: 0 });
+  dipInEnd = arrive;
+  restingMix = 0;
+  applyFades(now);
 }
 /** Drift into the dream version and stay there. */
 export const musicToDream = () => restingMix !== 1 && planFades([{ to: 1, dur: SMOOTH }]);

@@ -864,7 +864,7 @@ function updateCampaignHud(s) {
   let line = `${where} · ${stage.title} · ${DIFFICULTIES[c.difficulty].name}`;
   if (c.phase === 'fight') line += ` · Wave ${c.wave + 1}/${c.waves} · Enemies left: ${foes.length}`;
   else if (c.gatherAt) line += ` · Moving on in ${Math.max(0, Math.ceil((c.gatherAt - ctx.session.now()) / 1000))}…`;
-  else line += ' · ✔ Clear! Everyone gather at the sign ➜';
+  else line += ' · ✔ Clear! Gather at the sign ➜';
   if (boss) line += ` · ${boss.name}: ${Math.round((boss.hp / boss.maxHp) * 100)}%`;
   if (line !== campaignHudText) {
     campaignHudText = line;
