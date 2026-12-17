@@ -30,6 +30,7 @@ import { MOVE_BY_N } from './monster.js';
 import { loadCreatureSheets, drawSheetCreature, SHEET_HEIGHT } from './creature-sheets.js';
 import { ENEMY_KINDS } from './campaign.js';
 import { loadSprites, loadChariot, CHARIOT, pickFrame, FRAME_W, FRAME_H, ANCHOR, SCALE } from './sprites.js';
+import { drawPaperDoll } from './paperdoll.js';
 
 const REF_W = 1280; // the classic view: what a 1280×720 map shows at zoom 1
 const REF_H = 720;
@@ -122,6 +123,7 @@ export function createRenderer(canvas) {
   let viewW = 0;
   let viewH = 0;
   let sprites = null;
+  let paperDoll = false; // feature flag: the paper-doll sword fighter (see .env.example)
   loadSprites().then((s) => (sprites = s));
   onBackdrop(() => worldCache.clear());
   onBackground(() => worldCache.clear()); // the painted forest arrived: repaint the grove maps with it
@@ -332,6 +334,17 @@ export function createRenderer(canvas) {
     drawOverhead({ f, player, me, say }, player.kind ? f.y - ((creatureSheets[player.kind] ? SHEET_HEIGHT : CREATURE_HEIGHT)[player.kind] ?? PHYS.height) : y);
   }
 
+  /** The paper-doll fighter, in sprite pixels with the feet at (0, 0): drawSprite's transform applies. */
+  function paperDollPaint(f, color, time) {
+    const span = f.state === 'knocked-down' ? f.dur || 1 : attacksOf(f)[f.state]?.time || 0.6;
+    drawPaperDoll(g, f.state, {
+      p: Math.min(1, Math.max(0, (f.t ?? 0) / Math.max(0.01, span))),
+      clock: f.freeze > 0 ? 0 : (time / 1000) * TIME_SCALE, // frozen: the pose holds
+      vy: f.vy ?? 0,
+      color,
+    });
+  }
+
   function drawSprite(f, player, me, rel, blink, time) {
     let fr = f.freeze > 0 ? heldFrames.get(f.id) : null;
     if (!fr) fr = pickFrame(f, time);
@@ -354,12 +367,14 @@ export function createRenderer(canvas) {
     }
     if (ring) filters.push(`drop-shadow(1px 0 0 ${ring}) drop-shadow(-1px 0 0 ${ring}) drop-shadow(0 1px 0 ${ring}) drop-shadow(0 -1px 0 ${ring})`);
     if (filters.length) g.filter = filters.join(' ');
-    g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H);
+    const pd = paperDoll && (!f.weapon || f.weapon === 'sword'); // the paper doll is for the sword fighter only
+    const paint = () => (pd ? paperDollPaint(f, player.color, time) : g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H));
+    paint();
     if ((f.state === 'hit-recovery' || f.state === 'downed') && f.t < 0.1) {
       g.filter = 'none';
       g.globalCompositeOperation = 'lighter';
       g.globalAlpha = 0.6;
-      g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H);
+      paint();
     }
     g.restore();
   }
@@ -1358,6 +1373,10 @@ export function createRenderer(canvas) {
 
   return {
     camera,
+    /** Feature flags from the server (.env): { paperDoll }. */
+    setFeatures(flags) {
+      paperDoll = !!flags?.paperDoll;
+    },
     /** A fighter was eliminated: play the death over the spot (`dir`: the way the last blow pushed, -1/1). */
     death(c) {
       spawnCorpse(c);

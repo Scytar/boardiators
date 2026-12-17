@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Paper-doll preview</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #1d1a17; color: #eee; margin: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+    figure { margin: 0; background: #2c2723; border-radius: 8px; padding: 6px; text-align: center; font-size: 12px; }
+    canvas { width: 100%; background: #3b342e; image-rendering: pixelated; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Paper-doll poses</h1>
+  <p>Draft preview of <code>src/arena/paperdoll.js</code>. Each figure shows the progress of an attack or knock-down (0 → 1, a full swing) and a walk cycle.</p>
+  <div class="grid" id="grid"></div>
+  <script type="module">
+    import { drawPaperDoll } from '../src/arena/paperdoll.js';
+    const STATES = ['idle', 'walking', 'running', 'jumping', 'dashing', 'attacking', 'attacking-2', 'attacking-3', 'jump-attacking', 'dash-attacking', 'special', 'sweeping', 'blocking', 'hit-recovery', 'knocked-down', 'taunting'];
+    const grid = document.getElementById('grid');
+    const SCALE = 3;
+    const draw = (canvas, state, p, clock, vy) => {
+      const g = canvas.getContext('2d');
+      g.clearRect(0, 0, canvas.width, canvas.height);
+      g.save();
+      g.translate(canvas.width / 2, canvas.height - 14);
+      g.scale(SCALE, SCALE);
+      g.fillStyle = 'rgba(0,0,0,0.25)';
+      g.fillRect(-14, 0, 28, 1);
+      drawPaperDoll(g, state, { p, clock, vy, color: '#e53935' });
+      g.restore();
+    };
+    for (const state of STATES) {
+      const fig = document.createElement('figure');
+      const canvas = document.createElement('canvas');
+      canvas.width = 150; canvas.height = 150;
+      fig.append(canvas, state);
+      grid.append(fig);
+      if (['walking', 'running', 'idle'].includes(state)) {
+        let t = 0;
+        const loop = () => { draw(canvas, state, 0, t, 0); t += 1 / 60; requestAnimationFrame(loop); };
+        loop();
+      } else {
+        let p = 0;
+        const loop = () => { draw(canvas, state, p, 0, 0); p = (p + 0.01) % 1.2; requestAnimationFrame(loop); };
+        loop();
+      }
+    }
+  </script>
+</body>
+</html>

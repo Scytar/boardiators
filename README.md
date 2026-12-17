@@ -506,6 +506,18 @@ Debug panel (Getting hit): down time, grace, charge-break time, and the referee'
 - Spear late dash: the second hit draws the swing-back arc (throwing the impaled enemy behind) instead of a second stab.
 - Spear down combo: each of the eight stabs is drawn with a random lean of up to ±10° (steady per stab; hitboxes unchanged).
 
+## v0.69.0 – paper-doll draft (feature flag)
+
+- **Feature flag from `.env`**: copy `.env.example` to `.env` and set `FEATURE_PAPER_DOLL=1`, then restart the server (Node 21.7 or newer). The flag reaches the browser through `/api/config` (`features.paperDoll`). Both `server/index.js` and `dev-server.mjs` read it through `server/features.js`. Off by default.
+- **Paper-doll sword fighter** (`src/arena/paperdoll.js`, draft, medium fidelity): body, head (helmet with the player's plume), arms, legs and sword are separate shapes, posed per state from keyframes: idle, walk, run, dash, jump up/fall, the three sword attacks, the lean-in dash attack, the spin, the sweep, guard, hurt, knock-down, taunt and plunge. Only the sword fighter uses it, and the other weapons keep their sprites. The renderer is unchanged apart from choosing between the two in `drawSprite`.
+- The preview page `tools/paperdoll-preview.html` (served by the dev server at `/tools/paperdoll-preview.html`) shows the poses without a match.
+- Not yet: a shield, real art, the other weapons, and sprite-cutting from the sheet. The poses are a first pass, so tune the keyframes in `paperdoll.js` after watching them in a match.
+
+## v0.68.1
+
+- **Debug menu**: invulnerability rows for every skill (sword/bow MP1 `special`, `sweeping`, `volley`, `chariot`, `axe1`, `axe2`, `axe3`, `spear1`, `spear2`, `aimcast`), and the options are laid out in a 3-column grid (2 on medium and 1 on narrow screens; the attack-ratio sub menus use the grid too).
+- **Stab hitboxes** now reach the drawn tip (hand offset 12 px + the drawn reach): spear thrusts 150→177, spear lunge 175→202, spear dash thrust 215→237, spear impale 150→172, sword lunge 150→182.
+
 ## v0.68.0 – weapon skills
 Each weapon now has its own MP1 / MP2 / MP3 (`skills` in `weapons.js`; phases are plain moves, documented in the file header). Damage adds up, for one defender in front, to **200% / 350% / 500%** (the bow's MP1 can reach 300% when all 3 arrows hit).
 - **Sword:** MP1 two spins (stagger, then knockdown; 100% each), MP2 sweep strike (plunge now 350%), MP3 golden chariot (500%).

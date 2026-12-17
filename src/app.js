@@ -1686,6 +1686,7 @@ const socialUi = createSocialUi({
 const syncSocial = () => (account.user ? social.connect() : social.disconnect());
 $('#signout').onclick = () => account.signOut();
 account.init().then(() => {
+  renderer.setFeatures(account.features);
   syncSocial();
   adoptProfile();
   updateAccountUi();

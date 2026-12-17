@@ -44,6 +44,7 @@ const loadGis = () => (gisLoading ??= new Promise((resolve, reject) => {
 export function createAccount({ base = apiBase() } = {}) {
   const a = {
     available: false, // the server has Google sign-in configured
+    features: {}, // feature flags from the server (.env)
     clientId: '',
     user: null,
     profile: null,
@@ -89,6 +90,7 @@ export function createAccount({ base = apiBase() } = {}) {
     try {
       const cfg = await call('GET', '/api/config');
       a.available = cfg.accounts;
+      a.features = cfg.features ?? {};
       a.clientId = cfg.googleClientId;
     } catch {
       return a; // no server reachable: guest

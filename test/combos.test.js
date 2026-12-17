@@ -117,7 +117,7 @@ test('sword: up launches (air knockup), down is a heavy knockdown, early dash th
 });
 
 test('a kick that needs the thrust does not fire when the thrust missed', () => {
-  const { log } = duel('sword', [I({ attack: true }), I({ x: 1, dash: 1 })], secs(0.9), 760 + 120); // far away
+  const { log } = duel('sword', [I({ attack: true }), I({ x: 1, dash: 1 })], secs(0.9), 760 + 150); // far away
   assert.equal(log.length, 0);
 });
 

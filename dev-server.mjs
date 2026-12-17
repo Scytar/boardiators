@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { networkInterfaces } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { features } from './server/features.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const useHttps = process.argv.includes('--https');
@@ -35,6 +36,7 @@ const lanIps = Object.values(networkInterfaces())
 async function handler(req, res) {
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^([/\\])+/, '');
   if (path.startsWith('certs')) return res.writeHead(403).end(); // never serve the private key
+  if (path === 'api/config') return res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ accounts: false, features: features() })); // the game server's config, minus sign-in
   const file = join(root, path || 'index.html');
   if (!file.startsWith(root)) return res.writeHead(403).end();
   try {

@@ -30,6 +30,7 @@ import { openDb } from './db.js';
 import { Social } from './social.js';
 import { verifyGoogleIdToken } from './google.js';
 import { VERSION } from '../src/version.js';
+import { features } from './features.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const RATE = { perSecond: 240, burst: 400 }; // messages a socket may send (inputs alone are ~60/s)
@@ -84,7 +85,7 @@ export function createGameServer({ port = 8080, allowedOrigins = [], maxRooms = 
       if (allowedOrigins.length && origin && !allowedOrigins.includes(origin)) return send(403, { error: 'Origin not allowed' }), true;
       const token = bearer(req);
       const user = token ? db.userByToken(token) : null;
-      if (req.method === 'GET' && path === '/api/config') return send(200, { accounts: true, googleClientId }), true;
+      if (req.method === 'GET' && path === '/api/config') return send(200, { accounts: true, googleClientId, features: features() }), true;
       if (req.method === 'POST' && (path === '/auth/signup' || path === '/auth/login' || path === '/api/link/google')) {
         if (path !== '/api/link/google') { // (linking already needs a session)
           const ip = req.socket.remoteAddress;

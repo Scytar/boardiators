@@ -3,3 +3,4 @@ certs/
 data/
 boardiators/
 *.zip
+.env

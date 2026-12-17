@@ -83,7 +83,9 @@ const url = (p) => `http://localhost:${port}${p}`;
 const post = (p, body, token) => fetch(url(p), { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
 
 test('API: config, sign-in, /api/me, profile, logout, delete', async () => {
-  assert.deepEqual(await (await fetch(url('/api/config'))).json(), { accounts: true, googleClientId: CLIENT });
+  const cfg = await (await fetch(url('/api/config'))).json();
+  assert.deepEqual({ accounts: cfg.accounts, googleClientId: cfg.googleClientId }, { accounts: true, googleClientId: CLIENT });
+  assert.equal(typeof cfg.features.paperDoll, 'boolean'); // the feature flags from .env
   assert.equal((await post('/auth/google', { credential: 'garbage' })).status, 401);
   const r = await post('/auth/google', { credential: idToken({ sub: '2002', email: 'bo@example.com', name: 'Bo' }) });
   assert.equal(r.status, 200);

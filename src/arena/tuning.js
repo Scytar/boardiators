@@ -116,11 +116,16 @@ const ROWS = [
   ['Golden chariot', 'PHYS.chariotBehind', 'Appears this far behind the caster', 'px', -2000, 2000, 10],
   ['Golden chariot', 'PHYS.summonTime', 'Caster\'s summoning pose', 'game s', 0, 3, 0.01],
 
-  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.special', '1 section: the spin', 'game s', 0, 5, 0.01],
-  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.sweeping', '2 sections: the sweep strike (sword, spear, axe)', 'game s', 0, 5, 0.01],
-  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.volley', '2 sections: the bow\'s volley', 'game s', 0, 5, 0.01],
-  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.aimcast', '3 sections: the ethereal arrow / spear', 'game s', 0, 5, 0.01],
-  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.chariot', '3 sections: the golden chariot', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.special', 'Sword MP1 spin / bow MP1 arrows: 1 section', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.sweeping', 'Sword / spear / axe MP2 sweeping strike: 2 sections', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.volley', 'Bow MP2 volley: 2 sections', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.chariot', 'Sword MP3 golden chariot: 3 sections', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.axe1', 'Axe MP1 throw: 1 section', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.axe2', 'Axe MP2 shockwave: 1 section', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.axe3', 'Axe MP3 dive: 1 section', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.spear1', 'Spear MP1 overhead swing: 1 section', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.spear2', 'Spear MP2 flurry: 1 section', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.aimcast', 'Spear / bow MP3 ethereal shot: 3 sections', 'game s', 0, 5, 0.01],
 
   ...RATIO_ROWS,
 

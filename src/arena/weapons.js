@@ -47,7 +47,7 @@ const SWORD = {
   'branch-early': {
     time: 0.72, dashes: true, lunge: 650, slide: 0.35,
     hits: [
-      { at: [0.06, 0.2], fwd: [0, 150], up: 0.75, down: -0.15, ratio: 90, knockdowns: false, knockdownsInAir: false, fx: { snap: 88, rec: 0.6 } },
+      { at: [0.06, 0.2], fwd: [0, 182], up: 0.75, down: -0.15, ratio: 90, knockdowns: false, knockdownsInAir: false, fx: { snap: 88, rec: 0.6 } },
       { at: [0.34, 0.46], fwd: [-10, 140], up: 0.9, down: 0, ratio: 80, knockdowns: true, knockdownsInAir: false, needs: [0], fx: { push: 950 } },
     ],
   },
@@ -57,7 +57,7 @@ const SWORD = {
 
 // The spear swings through the same slash sphere as the sword and the axe: the box is that sphere's reach.
 const SPEAR_SWING = { fwd: [-8, 150], up: 0.95, down: 0.0 };
-const SPEAR_STAB = { fwd: [-8, 150], up: 0.95, down: 0 };
+const SPEAR_STAB = { fwd: [-8, 177], up: 0.95, down: 0 };
 
 export const WEAPONS = Object.freeze({
   sword: {
@@ -77,7 +77,7 @@ export const WEAPONS = Object.freeze({
       // the finisher: a horizontal slash all the way round in front, knocks down and back
       'attacking-3': { time: 0.62, active: [0.2, 0.31], fwd: [-14, 170], up: 1.1, down: 0.05, ratio: 130, lunge: 330, knockdowns: true, knockdownsInAir: false, fx: { push: 850 } },
       'jump-attacking': { time: 0.4, active: [0.08, 0.24], fwd: [-4, 125], up: 0.7, down: 0.35, ratio: 100, knockdowns: false, knockdownsInAir: true },
-      'dash-attacking': { time: 0.75, active: [0.08, 0.32], fwd: [0, 215], up: 0.8, down: -0.2, ratio: 130, lunge: 1100, knockdowns: true, knockdownsInAir: false },
+      'dash-attacking': { time: 0.75, active: [0.08, 0.32], fwd: [0, 237], up: 0.8, down: -0.2, ratio: 130, lunge: 1100, knockdowns: true, knockdownsInAir: false },
       // MP1: time freezes, a leap forward and a heavy overhead swing that knocks down (200%)
       spear1: { time: 0.9, freeze: true, hop: [420, 700], hits: [{ at: [0.3, 0.5], fwd: [-10, 185], up: 1.4, down: 0.05, ratio: 200, knockdowns: true, knockdownsInAir: true, fx: { push: 900 } }] },
       // MP2: time freezes (not for the caster), four horizontal spins while moving forward, the last one knocks down (350%)
@@ -105,12 +105,12 @@ export const WEAPONS = Object.freeze({
         })),
       },
       // a lunge forward: heavy knockback, and a long recovery
-      'branch-early': { time: 0.85, dashes: true, lunge: 950, slide: 0.45, hits: [{ at: [0.06, 0.3], fwd: [-8, 175], up: 0.95, down: 0, ratio: 130, knockdowns: false, knockdownsInAir: false, fx: { push: 1050, rec: 0.55 } }] },
+      'branch-early': { time: 0.85, dashes: true, lunge: 950, slide: 0.45, hits: [{ at: [0.06, 0.3], fwd: [-8, 202], up: 0.95, down: 0, ratio: 130, knockdowns: false, knockdownsInAir: false, fx: { push: 1050, rec: 0.55 } }] },
       // late: dash on, impale whoever it meets (they're held on the point), swing round 180° to the other side, throw them down and back
       'branch-late': {
         time: 1.0, dashes: true, lunge: 900, slide: 0.9, swing: [0.34, 0.7],
         hits: [
-          { at: [0.05, 0.2], fwd: [0, 150], up: 0.95, down: 0, ratio: 70, knockdowns: false, knockdownsInAir: false, fx: { hold: true } },
+          { at: [0.05, 0.2], fwd: [0, 172], up: 0.95, down: 0, ratio: 70, knockdowns: false, knockdownsInAir: false, fx: { hold: true } },
           { at: [0.7, 0.78], fwd: [-170, 170], up: 1.1, down: 0.1, ratio: 150, knockdowns: true, knockdownsInAir: true, needs: [0], fx: { push: 900 } },
         ],
       },
