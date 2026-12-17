@@ -19,7 +19,7 @@ test('damage: attack_ratio is a % of the damage; each move has its own', async (
   const { RATIO } = await import('../src/arena/sim.js');
   const base = buildStats(5);
   const d = (ratio) => computeDamage(ratio, base, base, 0.99).dmg;
-  assert.deepEqual([RATIO.attacking, RATIO.pin, RATIO.chariot].map(d), [10, 20, 30]);
+  assert.deepEqual([RATIO.attacking, RATIO.pin, RATIO.chariot].map(d), [10, 35, 50]);
   assert.equal(d(50), 5);
   assert.equal(d(250), 25);
 });

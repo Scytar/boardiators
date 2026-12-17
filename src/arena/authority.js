@@ -23,7 +23,7 @@
 
 import { computeDamage } from './stats.js';
 import { blockBox } from './monster.js';
-import { canBeHit, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, stepProjectiles, respawnFighter, farthestSpot, timeFreeze, applyHitEffect, findHits, pack, hurtbox, carryImpaled, chargeBreaks, PHYS, NO_INPUT } from './sim.js';
+import { canBeHit, SIM_DT, TIME_SCALE, MAP, groundAt, setMap, spawnFighter, stepFighter, stepProjectiles, respawnFighter, farthestSpot, timeFreeze, freezesCaster, applyHitEffect, findHits, pack, hurtbox, carryImpaled, chargeBreaks, PHYS, NO_INPUT } from './sim.js';
 import { monsterThink, MOVES, MOVE_BY_N, WINDUP, RECOVER, movesOf } from './monster.js';
 import { entityById, isEnemyId, spawnSlot, isClash, allies } from '../game.js';
 import { DIFFICULTIES, summonsOf, GATHER_MS, REVIVE_MS } from './campaign.js';
@@ -448,7 +448,7 @@ export class Authority {
       this.seenSpecials.set(p.id, sp);
       for (const q of everyone) {
         const F = this.fighters.get(q.id);
-        if (F && q.alive) timeFreeze(f.x, f.y, F.f);
+        if (F && q.alive && !(q.id === p.id && !freezesCaster(f))) timeFreeze(f.x, f.y, F.f); // (the spear's spin leaves its caster free)
       }
     }
   }

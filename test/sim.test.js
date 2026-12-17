@@ -18,7 +18,7 @@ const secs = (s) => Math.round(s / (SIM_DT * TIME_SCALE)); // game seconds → f
 const at = (x, y = WORLD.floorY) => Object.assign(spawnFighter('a', 0), { x, y });
 
 test('the states exist (8 basic, attacks, specials, fallen)', () => {
-  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'downed', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down', 'summoning', 'attacking-2', 'attacking-3', 'attacking-4', 'blocking', 'volley', 'running', 'aiming', 'impaled', 'branch-up', 'branch-down', 'branch-early', 'branch-late'].sort());
+  assert.deepEqual([...STATE_NAMES].sort(), ['attacking', 'dash-attacking', 'dashing', 'fallen', 'hit-recovery', 'idle', 'downed', 'jump-attacking', 'jump-dashing', 'jumping', 'special', 'taunting', 'walking', 'sweeping', 'leaping', 'plunging', 'stuck', 'knocked-down', 'summoning', 'attacking-2', 'attacking-3', 'attacking-4', 'blocking', 'volley', 'running', 'aiming', 'impaled', 'axe1', 'axe1b', 'axe2', 'axe3', 'axe3b', 'axe3c', 'spear1', 'spear2', 'aimcast', 'aimshot', 'branch-up', 'branch-down', 'branch-early', 'branch-late'].sort());
 });
 
 test('idle ⇄ walking, facing follows the input', () => {
@@ -242,7 +242,7 @@ test('each attack knocks down always, only in the air, or never', () => {
   assert.deepEqual(flags('attacking-4'), [true, false], 'the finisher always');
   assert.deepEqual(flags('jump-attacking'), [false, true], 'the jump attack only in the air');
   assert.deepEqual(flags('dash-attacking'), [true, false], 'the dash attack always');
-  assert.deepEqual(flags('special'), [true, false], 'the spin always');
+  assert.deepEqual([ATTACKS.special.wins[0].knockdowns, ATTACKS.special.wins[1].knockdowns], [false, true], 'the spin: a stagger, then a knockdown');
   assert.deepEqual(flags('sweeping'), [true, false]);
   assert.deepEqual(flags('plunging'), [true, false]);
   for (const a of Object.values(ATTACKS)) for (const w of a.wins) assert.ok(typeof w.knockdowns === 'boolean' && typeof w.knockdownsInAir === 'boolean');
@@ -550,7 +550,7 @@ test('sweep strike: release 2 sections (holding a direction picks the side) → 
   assert.equal(f.state, 'stuck');
   assert.ok(pinHit, 'the plunge hit the foe');
   assert.equal(pinHit.kind, 'pin');
-  assert.equal(pinHit.ratio, 200);
+  assert.equal(pinHit.ratio, 350);
   pin(foe, pinHit.dir);
   assert.equal(foe.state, 'knocked-down');
   assert.equal(foe.dnd, true, 'the pin is a knockdown: untargetable while it gets up');
@@ -629,7 +629,7 @@ test('golden chariot: ethereal, 500 real px/s straight across, through walls; tr
   const foe = Object.assign(at(chariotX(f.chariot) + 40), { id: 'foe' });
   const seen = new Set();
   const hits = findHits([{ id: 'f', f }, { id: 'foe', f: foe }], seen);
-  assert.deepEqual(hits.map((h) => [h.victim, h.ratio, h.kind, h.dir]), [['foe', 300, 'chariot', 1]]);
+  assert.deepEqual(hits.map((h) => [h.victim, h.ratio, h.kind, h.dir]), [['foe', 500, 'chariot', 1]]);
   assert.equal(findHits([{ id: 'f', f }, { id: 'foe', f: foe }], seen).length, 0, 'once per chariot');
   // it keeps going through the arena wall, then it's gone
   run(f, I(), realFrames(3));

@@ -15,7 +15,7 @@ import { TEAMS } from '../game.js';
 
 /** Outline colour by relation to the viewer: white = you, blue = allies, red = enemies. */
 const OUTLINE = { me: '#ffffff', ally: '#3b9bff', enemy: '#ff3b3b' };
-import { MAP, PHYS, MP, CAMERA, TIME_SCALE, ATTACKS, attacksOf, attackBox, chariotX, arrowX, arrowY, arrowVy, ARROW, groundAt, platformY } from './sim.js';
+import { MAP, PHYS, MP, CAMERA, TIME_SCALE, ATTACKS, attacksOf, attackBox, chariotX, arrowX, arrowY, arrowVy, arrowSize, ARROW, groundAt, platformY } from './sim.js';
 import { paintColosseum } from './colosseum.js';
 import { paintRuins, drawRuinsLight, drawRuinsFront } from './ruins.js';
 import { onBackdrop } from './backdrops.js';
@@ -476,6 +476,8 @@ export function createRenderer(canvas) {
     'attacking-3': { from: -140, to: 90, r: 120, fwd: 10, up: 0.85 },
     'jump-attacking': { from: -120, to: 80, r: 100, fwd: 8, up: 0.6 },
     'dash-attacking': { from: 60, to: -130, r: 120, fwd: 20, up: 0.8 },
+    axe1: { from: 80, to: -140, r: 120, fwd: 6, up: 0.6 }, // the heavy up swing
+    axe1b: { from: -150, to: 95, r: 140, fwd: 10, up: 0.9 }, // and the heavy down swing
     'branch-up': { from: 70, to: -120, r: 82, fwd: 4, up: 0.5 },
     'branch-down': { from: -145, to: 90, r: 130, fwd: 10, up: 0.9 },
     'branch-early': { from: -120, to: 240, r: 100, ry: 46, fwd: 0, up: 0.55, spin: true },
@@ -489,11 +491,12 @@ export function createRenderer(canvas) {
     'attacking-3': { from: 150, to: -15, r: 160, ry: 24, fwd: 0, up: 0.55 },
     'jump-attacking': { from: -60, to: 55, r: 125, ry: 60, fwd: 6, up: 0.55 },
     'dash-attacking': { stab: true, reach: 225, up: 0.52 },
-    special: { from: 0, to: 720, r: 120, ry: 24, fwd: 0, up: 0.5, spin: true },
+    spear1: { from: -115, to: 85, r: 175, fwd: 6, up: 0.75 }, // the heavy overhead swing
+    spear2: { from: 0, to: 360, r: 130, ry: 24, fwd: 0, up: 0.5, spin: true }, // four spins, one per hit
     'branch-up': [{ from: 80, to: -135, r: 140, fwd: 4, up: 0.55 }, { stab: true, reach: 180, up: 0.4, ang: -38 }], // a slash up, then a diagonal stab
-    'branch-down': { stab: true, reach: 165, up: 0.52 },
+    'branch-down': { stab: true, reach: 165, up: 0.52, jitter: 10 }, // each of the eight stabs leans up to ±10° at random
     'branch-early': { stab: true, reach: 190, up: 0.52 },
-    'branch-late': { stab: true, reach: 160, up: 0.52 },
+    'branch-late': [{ stab: true, reach: 160, up: 0.52 }, { from: 10, to: 190, r: 130, ry: 30, fwd: 0, up: 0.5 }], // the impaling stab, then the swing back that throws them behind
   };
   // the bow's uppercut
   const BOW_SLASHES = { 'branch-up': { from: 80, to: -120, r: 66, fwd: 6, up: 0.5 } };
@@ -577,6 +580,10 @@ export function createRenderer(canvas) {
       if (s.stab) { // the point starts out a little before the hit and arrives by its end
         const from = a0 - 0.06;
         if (f.t < from || f.t > a1 + fade) return;
+        if (s.jitter) { // a steady pseudo-random lean per stab (not per frame)
+          const h = Math.sin((f.atkId ?? 0) * 131.7 + i * 17.3) * 43758.5453;
+          s = { ...s, ang: (s.ang ?? 0) + s.jitter * (2 * (h - Math.floor(h)) - 1) };
+        }
         drawStab(f, s, Math.min(1, (f.t - from) / (a1 - from)), f.t > a1 ? 1 - (f.t - a1) / fade : 1, color);
         return;
       }
@@ -609,6 +616,9 @@ export function createRenderer(canvas) {
   function drawWeaponFx(f, color, time) {
     const w = f.weapon;
     if (!w || w === 'sword') return;
+    if (f.state === 'axe2') return drawThrownAxe(f, color);
+    if (f.state === 'axe3c') return drawShockwave(f);
+    if (f.state === 'aimcast' || f.state === 'aimshot') return drawEtherealAim(f, color, time);
     const m = attacksOf(f)[f.state];
     if (!m && !(w === 'bow' && f.state === 'aiming')) return; // (aiming has no move data: its preview still draws)
     if (w === 'axe' && f.state === 'special') {
@@ -691,6 +701,92 @@ export function createRenderer(canvas) {
     }
   }
 
+
+  /** MP2 of the axe: the axe flies out along the ground and is pulled back by a golden hand-chain. */
+  function drawThrownAxe(f, color) {
+    const m = attacksOf(f).axe2;
+    const [o, b] = m.wins;
+    const n = o.fwd[0];
+    const far = o.fwd[1];
+    const k = f.t < o.at[0] ? 0 : f.t <= o.at[1] ? (f.t - o.at[0]) / (o.at[1] - o.at[0]) : f.t < b.at[0] ? 1 : f.t <= b.at[1] ? 1 - (f.t - b.at[0]) / (b.at[1] - b.at[0]) : 0;
+    if (f.t > b.at[1] + 0.1) return;
+    const pos = n + (far - n) * k;
+    const hx = f.x + f.facing * 20;
+    const hy = f.y - PHYS.height * 0.62;
+    const ax = f.x + f.facing * pos;
+    const ay = f.y - PHYS.height * 0.55;
+    g.save();
+    g.lineCap = 'round';
+    g.globalAlpha = 0.55; // the magic hands' chain
+    g.strokeStyle = '#ffe9b0';
+    g.lineWidth = 3;
+    g.setLineDash([8, 6]);
+    g.beginPath(); g.moveTo(hx, hy); g.lineTo(ax, ay); g.stroke();
+    g.setLineDash([]);
+    g.globalAlpha = 1;
+    g.translate(ax, ay);
+    g.rotate(f.t * 26 * f.facing); // the axe spins as it flies
+    g.strokeStyle = '#8a6a3a';
+    g.lineWidth = 5;
+    g.beginPath(); g.moveTo(-26, 0); g.lineTo(26, 0); g.stroke();
+    g.fillStyle = '#dfe6ee';
+    g.strokeStyle = color;
+    g.lineWidth = 2;
+    g.beginPath(); g.moveTo(14, 0); g.quadraticCurveTo(34, -34, 40, 0); g.quadraticCurveTo(34, 34, 14, 0); g.fill(); g.stroke();
+    g.restore();
+  }
+
+  /** MP3 of the axe: the shockwave along the ground (the hit window's reach). */
+  function drawShockwave(f) {
+    const [a0, a1] = attacksOf(f).axe3c.wins[0].at;
+    if (f.t < a0 || f.t > a1 + 0.3) return;
+    const p = Math.min(1, (f.t - a0) / (a1 - a0 + 0.3));
+    g.save();
+    g.globalAlpha = 1 - p;
+    g.strokeStyle = '#ffe9b0';
+    g.lineWidth = 8 * (1 - p) + 2;
+    g.beginPath();
+    g.ellipse(f.x, f.y - 4, 30 + 290 * p, 6 + 22 * p, 0, 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+  }
+
+  /** MP3 of the bow and the spear: the weapon raised at the aim angle, a ghostly glow gathering, then the flash of the shot. */
+  function drawEtherealAim(f, color, time) {
+    const w = f.weapon;
+    const casting = f.state === 'aimcast';
+    const m = attacksOf(f)[f.state];
+    const ang = ((f.aim ?? 0) * Math.PI) / 180;
+    const k = casting ? Math.min(1, f.t / m.time) : Math.max(0, 1 - f.t / m.time);
+    g.save();
+    g.translate(f.x + f.facing * 24, f.y - PHYS.height * 0.62);
+    g.rotate(f.facing > 0 ? ang : -ang);
+    g.scale(f.facing, 1);
+    if (w === 'bow') {
+      g.strokeStyle = color;
+      g.lineWidth = 4;
+      g.beginPath(); g.arc(-6, 0, 34, -1.1, 1.1); g.stroke();
+      const pull = casting ? Math.min(1, f.t / 0.25) : 0;
+      g.strokeStyle = '#fffaf0';
+      g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(-6 + 15, -31); g.lineTo(5 - 26 * pull, 0); g.lineTo(-6 + 15, 31); g.stroke();
+    } else { // the spear held back over the shoulder, point forward
+      g.translate(-18, 0);
+      g.strokeStyle = '#d9c9a0';
+      g.lineWidth = 5;
+      g.beginPath(); g.moveTo(-60, 0); g.lineTo(60, 0); g.stroke();
+      g.fillStyle = '#fffaf0';
+      g.beginPath(); g.moveTo(84, 0); g.lineTo(58, -8); g.lineTo(58, 8); g.fill();
+    }
+    const r = 12 + 26 * k + 3 * Math.sin(time / 60);
+    const gl = g.createRadialGradient(56, 0, 0, 56, 0, r);
+    gl.addColorStop(0, `rgba(255,255,255,${0.9 * k})`);
+    gl.addColorStop(1, 'rgba(190,220,255,0)');
+    g.fillStyle = gl;
+    g.fillRect(56 - r, -r, r * 2, r * 2);
+    g.restore();
+  }
+
   /** Arrows in flight: a shaft with a head and fletching, a short glow trail behind. */
   function drawArrows(f, color) {
     for (const a of f.arrows ?? []) {
@@ -700,6 +796,22 @@ export function createRenderer(canvas) {
       g.translate(hx, hy);
       g.scale(a.dir, 1);
       g.rotate(Math.atan2(arrowVy(a), Math.abs(a.speed))); // it points where it's going: nose down as it falls
+      if (a.eth) { // ethereal: a big, pale, glowing shape with a long ghostly trail
+        const [len, h] = arrowSize(a);
+        const grad = g.createLinearGradient(-len * 2.2, 0, 0, 0);
+        grad.addColorStop(0, 'rgba(200,225,255,0)');
+        grad.addColorStop(1, 'rgba(235,245,255,0.75)');
+        g.fillStyle = grad;
+        g.beginPath(); g.moveTo(-len * 2.2, 0); g.lineTo(-len * 0.2, -h * 0.45); g.lineTo(0, 0); g.lineTo(-len * 0.2, h * 0.45); g.closePath(); g.fill();
+        g.globalAlpha = 0.9;
+        g.strokeStyle = '#f4faff';
+        g.lineWidth = a.eth === 2 ? 7 : 9;
+        g.beginPath(); g.moveTo(-len, 0); g.lineTo(-8, 0); g.stroke();
+        g.fillStyle = '#ffffff';
+        g.beginPath(); g.moveTo(8, 0); g.lineTo(-24, -h * 0.55); g.lineTo(-24, h * 0.55); g.closePath(); g.fill();
+        g.restore();
+        continue;
+      }
       const grad = g.createLinearGradient(-ARROW.len * 1.6, 0, 0, 0);
       grad.addColorStop(0, 'rgba(255,255,255,0)');
       grad.addColorStop(1, color);
@@ -753,7 +865,7 @@ export function createRenderer(canvas) {
           prev = pt;
         }
       }
-    } else if (st === 'plunging') {
+    } else if (st === 'plunging' || st === 'axe3b') {
       if (f.vy > 0) {
         // falling like a stone: speed lines above, the blade's glow below
         g.globalAlpha = 0.7;
@@ -787,7 +899,7 @@ export function createRenderer(canvas) {
         }
         g.fill();
       }
-    } else if (st === 'stuck' && f.t < 0.3) {
+    } else if ((st === 'stuck' || st === 'axe3c') && f.t < 0.3) {
       // impact: a dust ring and cracks in the ground
       const p = f.t / 0.3;
       g.globalAlpha = 1 - p;

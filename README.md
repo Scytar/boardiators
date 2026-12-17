@@ -501,3 +501,15 @@ Debug panel (Getting hit): down time, grace, charge-break time, and the referee'
 ## v0.67.1
 - Slash arcs and stabs are drawn with ease-in-out (slow wind-up, snap through the middle) so the hit feels heavier.
 - Music: hits in a streak no longer re-trigger the dip; they only move the goal. A dip on its way in keeps its schedule, one on its way out turns around at the normal speed, and the hold restarts from the arrival.
+
+## v0.67.2
+- Spear late dash: the second hit draws the swing-back arc (throwing the impaled enemy behind) instead of a second stab.
+- Spear down combo: each of the eight stabs is drawn with a random lean of up to ±10° (steady per stab; hitboxes unchanged).
+
+## v0.68.0 – weapon skills
+Each weapon now has its own MP1 / MP2 / MP3 (`skills` in `weapons.js`; phases are plain moves, documented in the file header). Damage adds up, for one defender in front, to **200% / 350% / 500%** (the bow's MP1 can reach 300% when all 3 arrows hit).
+- **Sword:** MP1 two spins (stagger, then knockdown; 100% each), MP2 sweep strike (plunge now 350%), MP3 golden chariot (500%).
+- **Bow:** MP1 three arrows at the current aim (100% each); MP2 the volley, kept (7 × 50%); MP3 1 s of aiming (up/down), time freeze, one large ethereal arrow (500%, knocks down) that pierces everything, walls included, with no drop.
+- **Axe:** MP1 heavy up swing (knocks up) → freeze → heavy down swing (knockdown); MP2 freeze, the axe is thrown and pulled back, hurting both ways (175% + 175%); MP3 crouch, high jump, freeze at the apex, dive (hits whoever is under it) and a shockwave that knocks down everyone on the ground (airborne foes are spared).
+- **Spear:** MP1 freeze, leap forward, heavy swing down (knockdown); MP2 freeze that does not affect the caster, four spins while moving forward (last one knocks down); MP3 lean back and aim 0.5 s, freeze, an ethereal spear (500%, knocks down, pierces everything).
+- New window fields `travel` and `groundedOnly`, ethereal projectiles (`eth`), `freezesCaster`; `test/skills.test.js`.

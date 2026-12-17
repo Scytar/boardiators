@@ -57,7 +57,9 @@ test('axe: slower and harder-hitting than the sword', () => {
 test('weapons: only the sword’s special is a free pass; the spear/axe special and the bow’s moves can be hit', () => {
   for (const w of ['spear', 'axe', 'bow']) assert.equal(canBeHit({ ...as(w), state: 'special' }), true, w);
   assert.equal(canBeHit({ ...as('sword'), state: 'special' }), false);
-  assert.equal(canBeHit({ ...as('spear'), state: 'sweeping' }), false, 'the leap strike stays a free pass');
+  assert.equal(canBeHit({ ...as('spear'), state: 'spear1' }), false, 'the spear’s skills are free passes');
+  assert.equal(canBeHit({ ...as('axe'), state: 'axe3b' }), false);
+  assert.equal(canBeHit({ ...as('axe'), state: 'axe3c' }), true, 'the slam’s recovery is not');
 });
 
 test('bow: every shot of the combo looses an arrow; the fourth knocks down', () => {
@@ -102,7 +104,7 @@ test('bow: a missed arrow flies on and ends; the special fans three, the 2-secti
   ARROW.gravity = 0; // (a falling arrow can end on the ground before we count)
   const sp = as('bow');
   sp.state = 'special'; sp.t = 0; sp.nShot = 0;
-  run(sp, NO_INPUT, secs(0.3));
+  run(sp, NO_INPUT, secs(0.45));
   assert.equal(sp.arrows.length, 3);
   const vo = as('bow');
   Object.assign(vo, { state: 'volley', t: 0, nShot: 0 });
@@ -114,7 +116,7 @@ test('bow: a missed arrow flies on and ends; the special fans three, the 2-secti
 });
 
 test('bow: releasing a 2-section charge runs the volley; the sword’s runs the sweep strike', () => {
-  for (const [w, state] of [['bow', 'volley'], ['sword', 'sweeping'], ['spear', 'sweeping']]) {
+  for (const [w, state] of [['bow', 'volley'], ['sword', 'sweeping'], ['spear', 'spear2'], ['axe', 'axe2']]) {
     const f = as(w);
     f.mp = 100;
     run(f, I({ attackHeld: true }), Math.round(1.3 / SIM_DT));

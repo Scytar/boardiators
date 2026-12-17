@@ -27,6 +27,15 @@
 //   shoot       [{ at, angle, speed, ratio, knockdowns, knockdownsInAir, pierce, up, fx }]: arrows loosed `at` seconds in
 //               (`at: 'peak'` = at the top of a hop; `angle`: degrees, 0 = ahead, + down; 'aim' = the bow's aimed angle)
 
+// SKILLS. `skills: [mp1, mp2, mp3]` names the state each MP level casts ('chariot' = the golden chariot). A skill is one move
+// or a chain of them (`next`: the state it flows into), every phase a move of this table. Skill-only move fields:
+//   freeze    the time freeze starts as this phase begins (everyone near is held, the caster too unless `noSelf`)
+//   hop       [forward, up] px/s: a jump as the phase starts            lunge/runUntil   keep running forward until that time
+//   crouch/jump/next   a premeditated high jump: crouch this long, jump at this speed, go on to `next` at the apex
+//   dive      hang, then drop straight down (until the ground), then `next`        aim   up/down adjust the aim during it
+// and window fields `travel: 'out' | 'back'` (the box follows a thrown weapon along fwd) and `groundedOnly` (misses anyone airborne).
+// The damage of a skill's hits adds up (one defender in front) to 200% (MP1), 350% (MP2) and 500% (MP3); the bow's MP1 can reach 300% (3 arrows).
+
 export const WEAPON_IDS = Object.freeze(['sword', 'spear', 'axe', 'bow']);
 
 // The sword's moves are the PHYS-driven ATTACKS (sim.js); this holds only what is new for the branches.
@@ -53,14 +62,14 @@ const SPEAR_STAB = { fwd: [-8, 150], up: 0.95, down: 0 };
 export const WEAPONS = Object.freeze({
   sword: {
     name: 'Sword', icon: '⚔', blurb: 'Balanced: a 4-hit combo; up launches, down smashes, dashes thrust-and-kick or slash through.',
-    skill2: 'sweeping', combo: ['attacking', 'attacking-2', 'attacking-3', 'attacking-4'], moves: SWORD,
+    skills: ['special', 'sweeping', 'chariot'], combo: ['attacking', 'attacking-2', 'attacking-3', 'attacking-4'], moves: SWORD,
     branchNames: { up: 'Rising slash', down: 'Heavy chop', early: 'Thrust + kick', late: 'Dash-through slash' },
   },
 
   // Poke, launch, a flurry; impales on a late dash.
   spear: {
     name: 'Spear', icon: '🔱', blurb: 'Long reach: three thrusts into a sweeping slash; up launches, down flurries, dashes lunge or impale.',
-    skill2: 'sweeping', untargetable: ['sweeping', 'leaping', 'plunging'], combo: ['attacking', 'attacking-2', 'attacking-3'],
+    skills: ['spear1', 'spear2', 'aimcast'], untargetable: ['spear1', 'spear2', 'aimcast', 'aimshot'], combo: ['attacking', 'attacking-2', 'attacking-3'],
     branchNames: { up: 'Launcher + thrust', down: '8-thrust flurry', early: 'Lunge', late: 'Impale' },
     moves: {
       attacking: { time: 0.38, active: [0.1, 0.18], ...SPEAR_STAB, ratio: 90, lunge: 200, knockdowns: false, knockdownsInAir: false },
@@ -69,8 +78,16 @@ export const WEAPONS = Object.freeze({
       'attacking-3': { time: 0.62, active: [0.2, 0.31], fwd: [-14, 170], up: 1.1, down: 0.05, ratio: 130, lunge: 330, knockdowns: true, knockdownsInAir: false, fx: { push: 850 } },
       'jump-attacking': { time: 0.4, active: [0.08, 0.24], fwd: [-4, 125], up: 0.7, down: 0.35, ratio: 100, knockdowns: false, knockdownsInAir: true },
       'dash-attacking': { time: 0.75, active: [0.08, 0.32], fwd: [0, 215], up: 0.8, down: -0.2, ratio: 130, lunge: 1100, knockdowns: true, knockdownsInAir: false },
-      special: { time: 0.55, active: [0.12, 0.34], fwd: [0, 240], up: 0.72, down: -0.28, ratio: 160, knockdowns: true, knockdownsInAir: false },
-      sweeping: { fwd: [0, 175] },
+      // MP1: time freezes, a leap forward and a heavy overhead swing that knocks down (200%)
+      spear1: { time: 0.9, freeze: true, hop: [420, 700], hits: [{ at: [0.3, 0.5], fwd: [-10, 185], up: 1.4, down: 0.05, ratio: 200, knockdowns: true, knockdownsInAir: true, fx: { push: 900 } }] },
+      // MP2: time freezes (not for the caster), four horizontal spins while moving forward, the last one knocks down (350%)
+      spear2: {
+        time: 1.25, freeze: true, noSelf: true, lunge: 260, runUntil: 0.95,
+        hits: [0, 1, 2, 3].map((i) => ({ at: [0.08 + i * 0.22, 0.26 + i * 0.22], fwd: [-135, 135], up: 0.85, down: 0.05, ratio: i < 3 ? 80 : 110, knockdowns: i === 3, knockdownsInAir: false, fx: i === 3 ? { push: 800 } : { rec: 0.3 } })),
+      },
+      // MP3: lean back and aim (0.5 s), time freezes, an ethereal spear is thrown: no drop, pierces everything (500%)
+      aimcast: { time: 0.5, aim: true, next: 'aimshot' },
+      aimshot: { time: 0.45, freeze: true, shoot: [{ at: 0.04, angle: 'aim', speed: 1500, ratio: 500, knockdowns: true, pierce: true, eth: 2 }] },
       // up: slash upward (air knockup), then a diagonal thrust after it that knocks down
       'branch-up': {
         time: 0.8, lunge: 60,
@@ -103,7 +120,7 @@ export const WEAPONS = Object.freeze({
   // Slow, heavy, short: tall overhead chops that hit hard; a ground slam.
   axe: {
     name: 'Axe', icon: '🪓', blurb: 'Slow and heavy: a 3-hit combo; up punches and jumps, down smashes, dashes spin.',
-    skill2: 'sweeping', untargetable: ['sweeping', 'leaping', 'plunging'], combo: ['attacking', 'attacking-2', 'attacking-3'],
+    skills: ['axe1', 'axe2', 'axe3'], untargetable: ['axe1', 'axe1b', 'axe2', 'axe3', 'axe3b'], combo: ['attacking', 'attacking-2', 'attacking-3'],
     branchNames: { up: 'Uppercut jump', down: 'Heavy chop', early: 'Forward spin', late: 'Whirlwind' },
     moves: {
       attacking: { time: 0.5, active: [0.2, 0.3], fwd: [-20, 105], up: 1.2, down: -0.05, ratio: 140, lunge: 90, knockdowns: false, knockdownsInAir: false },
@@ -111,9 +128,22 @@ export const WEAPONS = Object.freeze({
       'attacking-3': { time: 0.78, active: [0.3, 0.42], fwd: [-30, 125], up: 1.4, down: 0.05, ratio: 220, lunge: 160, knockdowns: true, knockdownsInAir: false },
       'jump-attacking': { time: 0.5, active: [0.14, 0.3], fwd: [-30, 105], up: 1.2, down: 0.3, ratio: 160, knockdowns: true, knockdownsInAir: false },
       'dash-attacking': { time: 0.9, active: [0.12, 0.34], fwd: [-20, 125], up: 1.6, down: 0.05, ratio: 180, lunge: 800, knockdowns: true, knockdownsInAir: false },
-      special: { time: 0.7, active: [0.3, 0.42], fwd: [-115, 135], up: 0.35, down: 0.1, ratio: 180, knockdowns: true, knockdownsInAir: false },
-      sweeping: { fwd: [0, 135] },
-      plunging: { fwd: [-40, 80], down: 0.6, ratio: 300 },
+      // MP1: a heavy up swing that knocks up, time freezes, then a heavy down swing that knocks down (80% + 120% = 200%)
+      axe1: { time: 0.45, next: 'axe1b', hits: [{ at: [0.12, 0.26], fwd: [-10, 125], up: 1.4, down: 0.05, ratio: 80, knockdowns: false, knockdownsInAir: false, fx: { up: 900, rec: 2 } }] },
+      axe1b: { time: 0.7, freeze: true, hits: [{ at: [0.1, 0.24], fwd: [-20, 140], up: 3, down: 0.05, ratio: 120, knockdowns: true, knockdownsInAir: true, fx: { push: 900 } }] },
+      // MP2: time freezes, the axe is thrown forward and pulled back by magic hands, hurting both ways (175% + 175% = 350%)
+      axe2: {
+        time: 1.0, freeze: true,
+        hits: [
+          { at: [0.12, 0.42], travel: 'out', fwd: [20, 340], up: 1.0, down: 0.1, ratio: 175, knockdowns: false, knockdownsInAir: false, fx: { rec: 0.6 } },
+          { at: [0.5, 0.8], travel: 'back', fwd: [20, 340], up: 1.0, down: 0.1, ratio: 175, knockdowns: true, knockdownsInAir: true, fx: { push: -260 } },
+        ],
+      },
+      // MP3: crouch, a high jump, time freezes at the apex, then the axe comes down full force: whoever is under it, and a shockwave
+      // that knocks down everyone on the ground around (500%)
+      axe3: { time: 2, crouch: 0.25, jump: 1650, next: 'axe3b' },
+      axe3b: { time: 1, freeze: true, dive: true, next: 'axe3c', hits: [{ at: [0.001, 1], fwd: [-44, 84], up: 0.2, down: 0.7, ratio: 500, knockdowns: true, knockdownsInAir: true }] },
+      axe3c: { time: 0.55, hits: [{ at: [0.02, 0.14], fwd: [-320, 320], up: 0.6, down: 0.1, ratio: 500, knockdowns: true, knockdownsInAir: false, groundedOnly: true, fx: { push: 700 } }] },
       // up: a light uppercut that lifts you too, so a jump attack can follow; knocks the victim up
       'branch-up': { time: 0.55, hop: [60, 760], hits: [{ at: [0.06, 0.22], fwd: [-10, 85], up: 1.2, down: 0.15, ratio: 70, knockdowns: false, knockdownsInAir: false, fx: { up: 820, rec: 0.95 } }] },
       // down: a heavy chop that throws the enemy far back, down
@@ -134,7 +164,7 @@ export const WEAPONS = Object.freeze({
   // Arrows. Attack: stop and AIM (up/down), shoot on release; the angle stays for the next three shots.
   bow: {
     name: 'Bow', icon: '🏹', blurb: 'Hold attack to aim (up/down), release to shoot, then three more shots; punch up, hop-shoot down, dash-and-shoot.',
-    skill2: 'volley', starter: 'aiming', untargetable: [], combo: ['attacking', 'attacking-2', 'attacking-3', 'attacking-4'],
+    skills: ['special', 'volley', 'aimcast'], starter: 'aiming', untargetable: ['aimcast', 'aimshot'], combo: ['attacking', 'attacking-2', 'attacking-3', 'attacking-4'],
     branchNames: { up: 'Uppercut', down: 'Hop shot', early: 'Backstep shot', late: 'Running backstep shot' },
     moves: {
       attacking: { time: 0.36, active: [9, 9], shoot: [{ at: 0.04, angle: 'aim', speed: 1000, ratio: 70 }], lunge: 0, knockdowns: false, knockdownsInAir: false },
@@ -144,8 +174,13 @@ export const WEAPONS = Object.freeze({
       'jump-attacking': { time: 0.4, active: [9, 9], shoot: [{ at: 0.1, angle: 40, speed: 1000, ratio: 80 }], knockdowns: false, knockdownsInAir: false },
       // the dash attack is the early dash's backstep shot (and, like it, can't be run on from)
       'dash-attacking': { time: 0.4, active: [9, 9], dashes: true, backwards: true, lunge: 700, slide: 0.45, shoot: [{ at: 0.04, angle: 0, speed: 1000, ratio: 70, knockdowns: true, fx: { push: 760, rec: 0.35 } }], knockdowns: false, knockdownsInAir: false },
-      special: { time: 0.55, active: [9, 9], shoot: [-12, 0, 12].map((angle) => ({ at: 0.15, angle, speed: 1000, ratio: 100 })), knockdowns: false, knockdownsInAir: false },
-      volley: { time: 0.85, active: [9, 9], shoot: [-4, 4, 12, 20, 28, 36, 44].map((angle, i) => ({ at: 0.18 + i * 0.07, angle: -angle, speed: 1000, ratio: 80, knockdownsInAir: true })), knockdowns: false, knockdownsInAir: true },
+      // MP1: three arrows at the current aim (all can hit the same target: up to 300%)
+      special: { time: 0.7, active: [9, 9], hits: null, shoot: [0.15, 0.27, 0.39].map((at) => ({ at, angle: 'aim', speed: 1000, ratio: 100 })), knockdowns: false, knockdownsInAir: false },
+      // MP2: the volley (7 × 50% = 350%)
+      volley: { time: 0.85, active: [9, 9], shoot: [-4, 4, 12, 20, 28, 36, 44].map((angle, i) => ({ at: 0.18 + i * 0.07, angle: -angle, speed: 1000, ratio: 50, knockdownsInAir: true })), knockdowns: false, knockdownsInAir: true },
+      // MP3: 1 s to aim, time freezes, a large ethereal arrow that pierces everything, walls included, with no drop (500%)
+      aimcast: { time: 1.0, aim: true, next: 'aimshot' },
+      aimshot: { time: 0.5, freeze: true, shoot: [{ at: 0.05, angle: 'aim', speed: 1500, ratio: 500, knockdowns: true, pierce: true, eth: 1 }] },
       // up: a short uppercut, small damage, quick recovery, knocks up
       'branch-up': { time: 0.3, lunge: 40, hits: [{ at: [0.06, 0.14], fwd: [-10, 62], up: 1.1, down: 0.1, ratio: 40, knockdowns: false, knockdownsInAir: false, fx: { up: 650, rec: 0.6 } }] },
       // down: a little hop forward and a downward arrow at the top; the victim is staggered long, and so are you

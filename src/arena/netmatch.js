@@ -18,7 +18,7 @@
 //   m.pump();  m.view();  m.onState(state);  m.me();  m.stop();
 
 import { blockBox } from './monster.js';
-import { SIM_DT, hurtbox, spawnFighter, stepFighter, stepProjectiles, timeFreeze, applyHitEffect, unpack } from './sim.js';
+import { SIM_DT, hurtbox, spawnFighter, stepFighter, stepProjectiles, timeFreeze, freezesCaster, applyHitEffect, unpack } from './sim.js';
 import { applyTuning } from './tuning.js';
 import { setMap } from './sim.js';
 import { spawnSlot, allies } from '../game.js';
@@ -72,7 +72,7 @@ export function startNetMatch({ session, input, clock = () => performance.now(),
       ? st.players.filter((p) => p.alive && p.id !== myId && !allies(st, myId, p.id)).map((p) => remotes.get(p.id)?.snaps.at(-1)?.f).filter((f) => f && f.state !== 'fallen').map(hurtbox)
       : session.state.campaign.enemies.filter((e) => e.alive).map((e) => [remotes.get(e.id)?.snaps.at(-1)?.f, e.kind]).filter(([f]) => f && f.state !== 'fallen').map(([f, kind]) => blockBox(f, kind));
     stepFighter(mine, inp, SIM_DT, frozen, solids);
-    if ((mine.spId ?? 0) > before) timeFreeze(mine.x, mine.y, mine); // my own special freezes me, like on the server
+    if ((mine.spId ?? 0) > before && freezesCaster(mine)) timeFreeze(mine.x, mine.y, mine); // my own special freezes me, like on the server
   }
 
   function step(out) {

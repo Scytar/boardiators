@@ -999,7 +999,7 @@ function actionSounds(id, f) {
     spunFor.set(id, f.spId);
     sfx.spin();
   }
-  if (f.state === 'plunging' && f.vy > 0 && spunFor.get(id) !== f.spId) {
+  if ((f.state === 'plunging' || f.state === 'axe3b') && f.vy > 0 && spunFor.get(id) !== f.spId) {
     spunFor.set(id, f.spId);
     sfx.plunge();
   }
@@ -1014,7 +1014,9 @@ function actionSounds(id, f) {
   else if (f.state === 'dash-attacking') sfx.swing(2);
   else if (f.state === 'sweeping') sfx.sweep();
   else if (f.state === 'summoning') sfx.chariot();
-  else if (f.state === 'stuck') sfx.impact();
+  else if (f.state === 'stuck' || f.state === 'axe3c') sfx.impact();
+  else if (f.state === 'axe1' || f.state === 'axe1b' || f.state === 'spear1' || f.state === 'axe2') sfx.swing(2);
+  else if (f.state === 'spear2') sfx.spin();
   else if (f.state === 'knocked-down' && was !== 'knocked-down') (f.heavy ? sfx.mpBreak : sfx.thud)(); // an MP-charge break goes down at once, in the air
   else if (f.state === 'hit-recovery' && f.heavy) sfx.mpBreak();
   else if (f.state === 'taunting') sfx.taunt();

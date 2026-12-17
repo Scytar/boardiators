@@ -19,11 +19,11 @@ const STAT_ROWS = STAT_DEFS.map(([key, label, unit, min, max, step]) => ['Stats 
 
 // The damage ratio of every move of every weapon (the combo, its four branches, the jump and dash attacks, the skills): changing one scales
 // all of that move's hits (a flurry keeps its shape), and its arrows.
-const MOVE_NAMES = { attacking: 'Hit 1', 'attacking-2': 'Hit 2', 'attacking-3': 'Hit 3', 'attacking-4': 'Hit 4', 'branch-up': 'Up branch', 'branch-down': 'Down branch', 'branch-early': 'Early dash branch', 'branch-late': 'Late dash branch', 'jump-attacking': 'Jump attack', 'dash-attacking': 'Dash attack', special: 'Skill: spin (each hit)', volley: 'Skill: volley (each arrow)' };
+const MOVE_NAMES = { attacking: 'Hit 1', 'attacking-2': 'Hit 2', 'attacking-3': 'Hit 3', 'attacking-4': 'Hit 4', 'branch-up': 'Up branch', 'branch-down': 'Down branch', 'branch-early': 'Early dash branch', 'branch-late': 'Late dash branch', 'jump-attacking': 'Jump attack', 'dash-attacking': 'Dash attack', special: 'Skill 1: spin / arrows (each hit)', volley: 'Skill 2: volley (each arrow)', axe1: 'Skill 1: up swing', axe1b: 'Skill 1: down swing', axe2: 'Skill 2: throw and pull (each way)', axe3b: 'Skill 3: dive', axe3c: 'Skill 3: shockwave', spear1: 'Skill 1: leap and swing', spear2: 'Skill 2: spins (each hit)', aimshot: 'Skill 3: ethereal shot' };
 const BASE_RATIO = new Map();
 const RATIO_ROWS = WEAPON_IDS.flatMap((id) => {
   const w = WEAPONS[id];
-  const states = [...w.combo, 'branch-up', 'branch-down', 'branch-early', 'branch-late', 'jump-attacking', 'dash-attacking', 'special', ...(id === 'bow' ? ['volley'] : [])];
+  const states = [...w.combo, 'branch-up', 'branch-down', 'branch-early', 'branch-late', 'jump-attacking', 'dash-attacking', ...({ sword: ['special'], bow: ['special', 'volley', 'aimshot'], axe: ['axe1', 'axe1b', 'axe2', 'axe3b', 'axe3c'], spear: ['spear1', 'spear2', 'aimshot'] }[id])];
   return states.map((st) => [`Attack ratios › ${w.name}`, `WRATIO.${id}.${st}`, `${MOVE_NAMES[st]}${st === w.combo.at(-1) ? ' (last hit of the combo)' : ''}`, '%', 0, 3000, 5]);
 });
 
@@ -119,6 +119,7 @@ const ROWS = [
   ['Skill invulnerability (from the cast)', 'SKILL_INVULN.special', '1 section: the spin', 'game s', 0, 5, 0.01],
   ['Skill invulnerability (from the cast)', 'SKILL_INVULN.sweeping', '2 sections: the sweep strike (sword, spear, axe)', 'game s', 0, 5, 0.01],
   ['Skill invulnerability (from the cast)', 'SKILL_INVULN.volley', '2 sections: the bow\'s volley', 'game s', 0, 5, 0.01],
+  ['Skill invulnerability (from the cast)', 'SKILL_INVULN.aimcast', '3 sections: the ethereal arrow / spear', 'game s', 0, 5, 0.01],
   ['Skill invulnerability (from the cast)', 'SKILL_INVULN.chariot', '3 sections: the golden chariot', 'game s', 0, 5, 0.01],
 
   ...RATIO_ROWS,

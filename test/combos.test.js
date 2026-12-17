@@ -269,8 +269,9 @@ test('bow: the dash attack is the early dash’s backstep shot, and the combo da
 
 test('skills: every skill makes its caster untargetable from the cast (a debug value each); spear, axe and bow too', async () => {
   const { SKILL_INVULN, canBeHit, MP: M } = await import('../src/arena/sim.js');
+  const { WEAPONS } = await import('../src/arena/weapons.js');
   for (const weapon of ['sword', 'spear', 'axe', 'bow']) {
-    for (const [sections, key] of [[1, 'special'], [2, weapon === 'bow' ? 'volley' : 'sweeping'], [3, 'chariot']]) {
+    for (const [sections, key] of [1, 2, 3].map((n) => [n, WEAPONS[weapon].skills[n - 1]])) {
       const f = as(weapon); f.mp = 100;
       run(f, I({ attackHeld: true }), 1);
       f.charge = sections * M.section; f.charging = true;
@@ -281,7 +282,7 @@ test('skills: every skill makes its caster untargetable from the cast (a debug v
     }
   }
   SKILL_INVULN.chariot = 0;
-  const g = as('axe'); g.mp = 100; run(g, I({ attackHeld: true }), 1); g.charge = 3 * M.section; g.charging = true; run(g, I(), 1);
+  const g = as('sword'); g.mp = 100; run(g, I({ attackHeld: true }), 1); g.charge = 3 * M.section; g.charging = true; run(g, I(), 1);
   assert.equal(canBeHit(g), true, 'a 0 value turns it off');
   SKILL_INVULN.chariot = 0.5;
 });
