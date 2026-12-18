@@ -334,16 +334,41 @@ export function createRenderer(canvas) {
     drawOverhead({ f, player, me, say }, player.kind ? f.y - ((creatureSheets[player.kind] ? SHEET_HEIGHT : CREATURE_HEIGHT)[player.kind] ?? PHYS.height) : y);
   }
 
-  /** The paper-doll fighter, in sprite pixels with the feet at (0, 0): drawSprite's transform applies. */
-  function paperDollPaint(f, color, time) {
+  /** The paper-doll fighter, in sprite pixels with the feet at (0, 0): drawSprite's transform applies. `ring`: its outline colour. */
+  function paperDollPaint(f, color, time, ring) {
     const span = f.state === 'knocked-down' ? f.dur || 1 : attacksOf(f)[f.state]?.time || 0.6;
-    drawPaperDoll(g, f.state, {
+    const opts = {
       p: Math.min(1, Math.max(0, (f.t ?? 0) / Math.max(0.01, span))),
       clock: f.freeze > 0 ? 0 : (time / 1000) * TIME_SCALE, // frozen: the pose holds
       vy: f.vy ?? 0,
       color,
       weapon: f.weapon ?? 'sword',
-    });
+    };
+    if (ring) drawPaperDoll(g, f.state, { ...opts, ink: ring, grow: 1.2 }); // the outline pass, then the figure on top
+    drawPaperDoll(g, f.state, opts);
+  }
+
+  // Sprite sheets with the team outline and the frozen look already baked in, once per sheet and variant: at draw time
+  // each fighter is a plain drawImage, with no canvas filter (a filter pass per draw was the cost with many fighters).
+  const bakedSheets = new WeakMap();
+  function bakedSheet(sheet, ring, frozen) {
+    let per = bakedSheets.get(sheet);
+    if (!per) { per = new Map(); bakedSheets.set(sheet, per); }
+    const key = `${ring ?? ''}|${frozen ? 1 : 0}`;
+    let c = per.get(key);
+    if (c) return c;
+    c = document.createElement('canvas');
+    c.width = sheet.width;
+    c.height = sheet.height;
+    const cx = c.getContext('2d');
+    const filters = [
+      frozen && 'saturate(0.25) brightness(1.15)', // frozen in time: drained of colour
+      ring && `drop-shadow(1px 0 0 ${ring}) drop-shadow(-1px 0 0 ${ring}) drop-shadow(0 1px 0 ${ring}) drop-shadow(0 -1px 0 ${ring})`,
+    ].filter(Boolean);
+    cx.filter = filters.join(' ') || 'none';
+    cx.drawImage(sheet, 0, 0);
+    per.set(key, c);
+    return c;
   }
 
   /** A dark aura behind a Fatal fighter (0 HP, still standing): a soft ellipse around the body that breathes. */
@@ -377,14 +402,11 @@ export function createRenderer(canvas) {
     g.globalAlpha = blink ? 0.4 : 1;
     g.translate(Math.round(f.x), Math.round(f.y));
     g.scale(f.facing < 0 ? -SCALE : SCALE, SCALE);
-    // an outline says who is who: white = you, blue = allies, red = enemies
+    // an outline says who is who: white = you, blue = allies, red = enemies (baked in: no filters at draw time)
     const ring = OUTLINE[rel];
-    const filters = [];
-    if (f.freeze > 0) filters.push('saturate(0.25) brightness(1.15)'); // frozen in time: drained of colour
-    if (ring) filters.push(`drop-shadow(1px 0 0 ${ring}) drop-shadow(-1px 0 0 ${ring}) drop-shadow(0 1px 0 ${ring}) drop-shadow(0 -1px 0 ${ring})`);
-    if (filters.length) g.filter = filters.join(' ');
     const pd = paperDoll; // the paper doll draws every weapon (see paperdoll.js)
-    const paint = () => (pd ? paperDollPaint(f, player.color, time) : g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H));
+    const src = pd || (!ring && !f.freeze) ? sheet : bakedSheet(sheet, ring, f.freeze > 0);
+    const paint = () => (pd ? paperDollPaint(f, player.color, time, ring) : g.drawImage(src, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H));
     paint();
     if ((f.state === 'hit-recovery' || f.state === 'downed') && f.t < 0.1) {
       g.filter = 'none';

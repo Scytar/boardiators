@@ -210,10 +210,15 @@ export function poseFor(state, opts = {}) {
 }
 
 /** Draws the fighter's parts in order: back limbs, torso, head, front arm, then the held weapon. `color` is the plume. */
-export function drawPaperDoll(g, state, { p = 0, clock = 0, vy = 0, color = '#ffffff', weapon = 'sword' } = {}) {
+// `ink` + `grow`: the outline pass. The same figure drawn in one colour with every line `grow` px fatter on each side, so
+// the normal pass on top leaves an outline. No canvas filters, so it costs path draws, not a filter pass per fighter.
+export function drawPaperDoll(g, state, { p = 0, clock = 0, vy = 0, color = '#ffffff', weapon = 'sword', ink = null, grow = 0 } = {}) {
   const kind = WEAPON_KINDS.includes(weapon) ? weapon : 'sword';
   const P = poseFor(state, { p, clock, vy, weapon: kind });
   const L = PAPER_DOLL;
+  const inked = ink != null;
+  const gr = inked ? grow : 0;
+  const ink_ = (c) => (inked ? ink : c); // the colour to draw with (the ink in the outline pass)
   const along = (o, a, len) => [o[0] + len * Math.sin(a), o[1] + len * Math.cos(a)]; // limbs: 0 = down
   const upward = (o, a, len) => [o[0] + len * Math.sin(a), o[1] - len * Math.cos(a)]; // body: 0 = up
   const at = (o, s, v) => [o[0] + s * v[0], o[1] + s * v[1]]; // o + s × a direction
@@ -221,25 +226,29 @@ export function drawPaperDoll(g, state, { p = 0, clock = 0, vy = 0, color = '#ff
     g.beginPath();
     g.moveTo(pts[0][0], pts[0][1]);
     for (const q of pts.slice(1)) g.lineTo(q[0], q[1]);
-    g.lineWidth = width;
+    g.lineWidth = width + 2 * gr;
     g.lineCap = 'round';
     g.lineJoin = 'round';
-    g.strokeStyle = col;
+    g.strokeStyle = ink_(col);
     g.stroke();
+  };
+  // a filled shape; in the outline pass it is also stroked fat in the ink, which is what makes the outline
+  const paintFill = (col) => {
+    if (inked) { g.lineWidth = 2 * gr; g.lineJoin = 'round'; g.strokeStyle = ink; g.stroke(); }
+    g.fillStyle = ink_(col);
+    g.fill();
   };
   const fillPoly = (pts, col) => {
     g.beginPath();
     g.moveTo(pts[0][0], pts[0][1]);
     for (const q of pts.slice(1)) g.lineTo(q[0], q[1]);
     g.closePath();
-    g.fillStyle = col;
-    g.fill();
+    paintFill(col);
   };
   const dot = (c, r, col) => {
     g.beginPath();
-    g.arc(c[0], c[1], r, 0, TAU);
-    g.fillStyle = col;
-    g.fill();
+    g.arc(c[0], c[1], r + gr, 0, TAU);
+    paintFill(col);
   };
   const leg = (hip, th, sh, col) => {
     const knee = along(hip, th, L.thigh);
@@ -280,14 +289,15 @@ export function drawPaperDoll(g, state, { p = 0, clock = 0, vy = 0, color = '#ff
   // head: a face, a steel helmet over the top with a cheek guard, an eye slit, a red plume in the player's colour
   dot(head, 5.8, COLORS.skin);
   g.beginPath();
-  g.arc(head[0], head[1] - 0.8, 6.6, Math.PI, TAU);
+  g.arc(head[0], head[1] - 0.8, 6.6 + gr, Math.PI, TAU);
   g.closePath();
-  g.fillStyle = COLORS.steel;
-  g.fill();
-  g.fillStyle = COLORS.steelDark;
-  g.fillRect(head[0] + 1, head[1] + 1.5, 4.5, 3.5);
-  g.fillStyle = COLORS.eye;
-  g.fillRect(head[0] + 2.2, head[1] - 0.5, 2.2, 1.2);
+  paintFill(COLORS.steel);
+  if (!inked) { // the face details sit inside the outline anyway
+    g.fillStyle = COLORS.steelDark;
+    g.fillRect(head[0] + 1, head[1] + 1.5, 4.5, 3.5);
+    g.fillStyle = COLORS.eye;
+    g.fillRect(head[0] + 2.2, head[1] - 0.5, 2.2, 1.2);
+  }
   stroke([[head[0] - 1, head[1] - 7.5], [head[0] - 6, head[1] - 12], [head[0] - 9, head[1] - 6]], 3.2, color);
 
   // front arm, with its pauldron, then the held weapon in the hand
@@ -315,12 +325,7 @@ export function drawPaperDoll(g, state, { p = 0, clock = 0, vy = 0, color = '#ff
     // a staff with a glowing orb at its head, held up and out
     const orb = at(hand, L.spear - 2, d);
     stroke([at(hand, -L.grip, d), at(hand, L.spear - 10, d)], 2, COLORS.wood);
-    g.save();
-    g.shadowColor = '#8fd3ff';
-    g.shadowBlur = 8;
-    g.fillStyle = '#bfe9ff';
-    g.beginPath(); g.arc(orb[0], orb[1], 3.6, 0, Math.PI * 2); g.fill();
-    g.restore();
+    g.beginPath(); g.arc(orb[0], orb[1], 3.6 + gr, 0, Math.PI * 2); paintFill('#bfe9ff'); // no blur: it costs a lot per frame
   } else { // bow: the bow is held upright; the string runs to the back hand, and an arrow is nocked when drawn
     const top = at(hand, L.bow, d);
     const bottom = at(hand, -L.bow, d);
@@ -328,9 +333,9 @@ export function drawPaperDoll(g, state, { p = 0, clock = 0, vy = 0, color = '#ff
     g.beginPath();
     g.moveTo(top[0], top[1]);
     g.quadraticCurveTo(bulge[0], bulge[1], bottom[0], bottom[1]);
-    g.lineWidth = 2;
+    g.lineWidth = 2 + 2 * gr;
     g.lineCap = 'round';
-    g.strokeStyle = COLORS.wood;
+    g.strokeStyle = ink_(COLORS.wood);
     g.stroke();
     stroke([top, backHand, bottom], 0.6, COLORS.string);
     if (P.draw > 0.5) {
