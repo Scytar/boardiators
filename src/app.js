@@ -33,7 +33,7 @@ import { startNetMatch } from './arena/netmatch.js';
 import { createInput } from './arena/input.js';
 import { createRenderer } from './arena/render.js';
 import { MP, chargedSections } from './arena/sim.js';
-import { WEAPONS } from './arena/weapons.js';
+import { WEAPONS, WEAPON_IDS } from './arena/weapons.js';
 import { TUNABLES, sanitizeTuning, tuningCount } from './arena/tuning.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -713,6 +713,12 @@ $('#lobby-players').addEventListener('click', (e) => {
     const bot = playerById(S(), diff.dataset.botDiff);
     dispatch({ type: 'botDifficulty', id: bot.id, difficulty: nextDifficulty(bot.difficulty, S().debug) });
   }
+  const bw = e.target.closest('[data-bot-weapon]');
+  if (bw) { // the next weapon in WEAPON_IDS (sword, spear, axe, bow), wrapping round
+    const bot = playerById(S(), bw.dataset.botWeapon);
+    const next = WEAPON_IDS[(WEAPON_IDS.indexOf(bot.weapon ?? 'sword') + 1) % WEAPON_IDS.length];
+    dispatch({ type: 'botWeapon', id: bot.id, weapon: next });
+  }
 });
 
 // ================================================================ ARENA ===
@@ -1225,11 +1231,16 @@ function playerItem(p, { me, inGame, lobby, hostId, canRemoveBots, team } = {}) 
   }
   if (p.level > 1) name.append(Object.assign(document.createElement('small'), { className: 'lv', textContent: `Lv ${p.level}` }));
   li.append(dot, name);
-  if (lobby) { // everybody sees what everybody wields
+  if (lobby) { // everybody sees what everybody wields; the host taps a bot's weapon to change it
     const w = WEAPONS[p.weapon] ?? WEAPONS.sword;
-    const wp = document.createElement('span');
-    wp.className = 'pweapon';
-    wp.title = `${w.name}: ${w.blurb}`;
+    const hostBot = Boolean(p.bot && canRemoveBots);
+    const wp = document.createElement(hostBot ? 'button' : 'span');
+    wp.className = 'pweapon' + (hostBot ? ' bot-weapon' : '');
+    if (hostBot) {
+      wp.type = 'button';
+      wp.dataset.botWeapon = p.id;
+    }
+    wp.title = `${w.name}: ${w.blurb}` + (hostBot ? '. Tap to change this bot\'s weapon' : '');
     wp.textContent = `${w.icon} ${w.name}`;
     li.append(wp);
   }

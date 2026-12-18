@@ -344,12 +344,12 @@ test('MP: holding attack charges in any state (hit-recovery, downed, knocked dow
   }
 });
 
-test('MP: hold attack to charge (a section per 0.6 s, up to your MP); release on the ground to spin', () => {
+test('MP: hold attack to charge (a section per 0.75 s, up to your MP); release on the ground to spin', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
   const f = Object.assign(at(400), { mp: 80 });
   run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.3));
   assert.equal(f.charging, true);
-  assert.ok(f.charge > 14 && f.charge < 18, `0.3 s ≈ half a section (${f.charge})`);
+  assert.ok(Math.abs(f.charge - 0.3 * MP.chargePerSec) < 1.5, `0.3 s of charge (${f.charge})`);
   run(f, I({ attackHeld: true }), realFrames(5));
   assert.ok(Math.abs(f.charge - f.mp) < 1.5, 'never more than you have');
   // Released with less than a section: nothing happens, nothing spent
@@ -360,7 +360,7 @@ test('MP: hold attack to charge (a section per 0.6 s, up to your MP); release on
   assert.ok(g.mp >= 80);
   // A full section: the special, which costs that section
   const h = Object.assign(at(400), { mp: 50 });
-  run(h, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.65));
+  run(h, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.65 / 0.8));
   const before = h.mp; // (it also regenerated a little while charging)
   run(h, I());
   assert.equal(h.state, 'special');
@@ -381,7 +381,7 @@ test('MP: hold attack to charge (a section per 0.6 s, up to your MP); release on
 test('MP: no skill in the air; the spin deals 1', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
   const f = Object.assign(at(400), { mp: 100 });
-  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.65));
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 0.65 / 0.8));
   const foe = Object.assign(at(450), { id: 'foe' });
   run(f, I());
   assert.equal(f.state, 'special');
@@ -508,7 +508,7 @@ test('time freeze: the special raises spId, which travels in the network packet 
 test('sweep strike: release 2 sections (holding a direction picks the side) → sweep, leap, freeze at the top, plunge, stuck', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
   const f = Object.assign(at(400), { id: 'f', mp: 100, facing: -1 });
-  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.3)); // 2 sections
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 1.3 / 0.8)); // 2 sections
   const before = f.mp;
   run(f, I({ x: 1 }));
   assert.equal(f.state, 'sweeping');
@@ -573,16 +573,16 @@ test('MP: the sections charged pick the skill (1 spin, 2 sweep strike, 3 chariot
     run(f, I({ x }));
     return { f, spent: before - f.mp };
   };
-  const one = cast(0.65);
+  const one = cast(0.65 / 0.8); // (holds are longer than they were: the charge is 80% of its old speed)
   assert.equal(one.f.state, 'special');
   assert.ok(Math.abs(one.spent - MP.section) < 1e-6, `1 section (${one.spent})`);
-  const two = cast(1.25); // 2 sections, no direction held: still the sweep strike
+  const two = cast(1.25 / 0.8); // 2 sections, no direction held: still the sweep strike
   assert.equal(two.f.state, 'sweeping');
   assert.ok(Math.abs(two.spent - 2 * MP.section) < 1e-6, `2 sections (${two.spent})`);
-  const twoMore = cast(1.6); // between 2 and 3: still 2, and only 2 are spent
+  const twoMore = cast(1.6 / 0.8); // between 2 and 3: still 2, and only 2 are spent
   assert.equal(twoMore.f.state, 'sweeping');
   assert.ok(Math.abs(twoMore.spent - 2 * MP.section) < 1e-6);
-  const three = cast(2.2);
+  const three = cast(2.2 / 0.8);
   assert.equal(three.f.state, 'summoning');
   assert.ok(three.f.chariot);
   assert.ok(Math.abs(three.spent - 3 * MP.section) < 1e-6);
@@ -616,7 +616,7 @@ test('MP: 5% buffer — 95% of a section counts, even with less MP than it costs
 test('golden chariot: ethereal, 500 real px/s straight across, through walls; tramples each foe once for 3', () => {
   const realFrames = (s) => Math.round(s / SIM_DT);
   const f = Object.assign(at(300), { id: 'f', mp: 100, facing: -1 });
-  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 2.2));
+  run(f, I({ attackHeld: true }), realFrames(MP.chargeDelay + 2.2 / 0.8));
   run(f, I({ x: 1 })); // facing right
   const c = f.chariot;
   assert.equal(c.dir, 1);
@@ -688,7 +688,7 @@ test('attack key: every press swings at once (if it can) and starts charging at 
   // ...and a release on the ground casts the skill for what was charged (here 1 section)
   const b = Object.assign(at(400), { mp: 100 });
   run(b, I({ attack: true, attackHeld: true }));
-  run(b, I({ attackHeld: true }), realFrames(0.62));
+  run(b, I({ attackHeld: true }), realFrames(0.62 / 0.8));
   assert.equal(chargedSections(b.charge), 1);
   run(b, I());
   assert.equal(b.state, 'special');

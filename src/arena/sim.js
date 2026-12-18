@@ -46,7 +46,7 @@ export const MP = {
   section: 100 / 3,
   regenTick: 0.5, // regen comes in ticks every half second...
   regenPerSec: 2, // ...adding up to 2% per second
-  chargePerSec: 100 / 3 / 0.6, // holding attack charges a section every 0.6 s
+  chargePerSec: (100 / 3 / 0.6) * 0.8, // holding attack charges a section every 0.75 s (80% of the old pace)
   chargeDelay: 0, // hold attack this long before charging begins (0: from the press)
   showAfter: 0.3, // the charge animation only shows after holding attack this long
   buffer: 0.05, // a section counts as charged from 95%
@@ -81,7 +81,7 @@ export const PHYS = {
   dashTime: 0.16, // ≈ 176 px
   dashCooldown: 0.4,
   runSpeed: 640, // holding the direction after a dash keeps you running: slower than the dash's burst, well faster than walking
-  aimRate: 60, // the bow's aim moves this many degrees per game second (up/down)
+  aimRate: 120, // the bow's aim moves this many degrees per game second (up/down)
   aimDelayMax: 0.5, // holding the attack key adds up to this long (game s) before the first arrow is loosed, to aim some more
   aimRange: [-80, 50], // [highest, lowest] aim, degrees (negative = up)
   impaleMax: 1.3, // an impaled victim is let go after this long at the latest (game s)
@@ -265,7 +265,11 @@ function skillState() {
         f.vy = -m.hop[1];
         f.grounded = false;
         f.platform = -1;
-      } else if (m.crouch !== undefined) f.vx = 0;
+      } else if (m.crouch !== undefined) {
+        f.vx = 0;
+        f.diveLevel = f.y; // the dive comes back down to this level, whatever platforms it passes
+        f.divePlatform = f.platform;
+      }
       else f.vx = f.grounded ? f.facing * (m.lunge ?? 0) : f.vx;
     },
     update(f, inp, dt) {
@@ -302,6 +306,7 @@ function moveState() {
       if (combo && f.state !== 'attacking' && inp?.x) f.facing = Math.sign(inp.x); // turn between swings
       f.atkId++;
       f.atkBuf = 0;
+      f.blinked = false;
       if (isBranch(f.state)) {
         f.jumpBuf = 0;
         if (m.dashes) {
@@ -336,6 +341,10 @@ function moveState() {
         const next = c[c.indexOf(f.state) + 1];
         if (next && f.atkBuf > 0 && f.t >= (m.shoot ? m.time * 0.8 + delay : m.active[1]) && (!m.shoot || f.nShot >= 1) && f.grounded) return next;
       } else if (m.hop && !m.shoot && !f.grounded && f.atkBuf > 0 && f.t >= m.active[1]) return 'jump-attacking'; // a jump attack out of the uppercut's jump
+      if (m.blink && !f.blinked && f.t >= m.blink.at) { // teleport: a step forward, kept inside the arena
+        f.blinked = true;
+        f.x = Math.min(MAP.right - PHYS.width / 2, Math.max(MAP.left + PHYS.width / 2, f.x + f.facing * m.blink.dist));
+      }
       if (f.t >= m.time + delay) {
         if (m.endRun && f.grounded && inp.x === f.dashDir) return 'running';
         return settle(f, inp);
@@ -815,7 +824,8 @@ export function stepFighter(f, input, dt = SIM_DT, frozen = false, solids = null
   if (f.state === 'fallen') return f;
   const mv = attacksOf(f)[f.state];
   if (mv?.shoot && !frozen) fireShots(f, mv);
-  integrate(f, dt, STATES[f.state].gravity !== false, mv?.pass ? null : solids);
+  const phasing = WEAPONS[f.weapon]?.phaseDash && (f.state === 'dashing' || f.state === 'jump-dashing'); // the scepter's dash goes through bodies
+  integrate(f, dt, STATES[f.state].gravity !== false, mv?.pass || phasing ? null : solids);
   if (MAP.pitY !== null && f.y > MAP.pitY) enter(f, 'fallen', inp);
   return f;
 }
@@ -874,7 +884,7 @@ export const arrowY = (a) => a.y0 + a.vy * a.age + (a.eth ? 0 : 0.5 * ARROW.grav
 /** The arrow's vertical speed now (px/s, + = falling): where it points. */
 export const arrowVy = (a) => a.vy + (a.eth ? 0 : ARROW.gravity * a.age);
 /** The arrow's size [length, height]. */
-export const arrowSize = (a) => (a.eth === 2 ? [200, 38] : a.eth ? [150, 64] : [ARROW.len, ARROW.h]);
+export const arrowSize = (a) => (a.eth === 2 ? [200, 38] : a.eth === 3 ? [70, 30] : a.eth === 4 ? [110, 26] : a.eth ? [150, 64] : [ARROW.len, ARROW.h]);
 /** The arrow's hitbox: its head is at the front. */
 export function arrowBox(a) {
   const hx = arrowX(a);
@@ -900,10 +910,11 @@ function fireShots(f, m) {
     if (sh.at === 'peak' ? !(f.t > 0.05 && f.vy >= 0) : f.t < sh.at + (f.state === 'attacking' ? f.shotDelay ?? 0 : 0)) break; // 'peak': at the top of a hop
     f.nShot++;
     const rad = ((sh.angle === 'aim' ? f.aim ?? 0 : sh.angle ?? 0) * Math.PI) / 180;
+    const dir = sh.back ? -f.facing : f.facing; // `back`: the other way round (the scepter's firebolt)
     f.arrowId = (f.arrowId ?? 0) + 1;
     if (f.arrows.length >= ARROW.max) f.arrows.shift();
     f.arrows.push({
-      id: f.arrowId, x0: f.x + f.facing * 30, y0: f.y - PHYS.height * (sh.up ?? 0.62), dir: f.facing,
+      id: f.arrowId, x0: f.x + dir * 30, y0: f.y - PHYS.height * (sh.up ?? 0.62), dir,
       speed: Math.cos(rad) * sh.speed, vy: Math.sin(rad) * sh.speed, age: 0,
       ratio: sh.ratio ?? 100, kd: Boolean(sh.knockdowns), kdAir: Boolean(sh.knockdownsInAir), pierce: Boolean(sh.pierce), ...(sh.eth ? { eth: sh.eth } : {}), ...(sh.fx ? { fx: sh.fx } : {}),
     });
@@ -1012,7 +1023,9 @@ function integrate(f, dt, gravity, solids = null) {
   f.y += f.vy * dt;
   f.grounded = false;
   f.platform = -1;
-  const g = groundAt(f.x);
+  // The axe's dive (MP3) passes every platform and lands only at the level it leapt from.
+  const diving = f.state === 'axe3b' && f.diveLevel !== undefined;
+  const g = diving ? null : groundAt(f.x);
   if (g) {
     // Walking down a slope: stay glued to it (a ≤45° slope drops ≤ the step you took).
     const glue = wasGrounded && wasPlatform < 0 && f.vy >= 0 ? Math.abs(f.x - prevX) * 1.05 + 2 : 0;
@@ -1029,7 +1042,13 @@ function integrate(f, dt, gravity, solids = null) {
       }
     }
   }
-  if (!f.grounded && f.vy >= 0 && f.dropT <= 0) {
+  if (diving && f.vy >= 0 && f.y >= f.diveLevel) {
+    f.y = f.diveLevel;
+    f.vy = 0;
+    f.grounded = true;
+    f.platform = f.divePlatform ?? -1;
+  }
+  if (!diving && !f.grounded && f.vy >= 0 && f.dropT <= 0) {
     // One-way platforms: only land when coming down onto the top edge.
     MAP.platforms.forEach((_, i) => {
       const py = platformY(i, f.x);

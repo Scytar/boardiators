@@ -8,18 +8,23 @@
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
     figure { margin: 0; background: #2c2723; border-radius: 8px; padding: 6px; text-align: center; font-size: 12px; }
     canvas { width: 100%; background: #3b342e; image-rendering: pixelated; border-radius: 4px; }
+    select { font-size: 15px; padding: 4px 8px; }
   </style>
 </head>
 <body>
   <h1>Paper-doll poses</h1>
-  <p>Draft preview of <code>src/arena/paperdoll.js</code>. Each figure shows the progress of an attack or knock-down (0 → 1, a full swing) and a walk cycle.</p>
+  <p>Draft preview of <code>src/arena/paperdoll.js</code>. Attacks and knock-downs play through once, looping poses run on a clock.</p>
+  <p><label>Weapon <select id="weapon"><option>sword</option><option>spear</option><option>axe</option><option>bow</option></select></label></p>
   <div class="grid" id="grid"></div>
   <script type="module">
     import { drawPaperDoll } from '../src/arena/paperdoll.js';
-    const STATES = ['idle', 'walking', 'running', 'jumping', 'dashing', 'attacking', 'attacking-2', 'attacking-3', 'jump-attacking', 'dash-attacking', 'special', 'sweeping', 'blocking', 'hit-recovery', 'knocked-down', 'taunting'];
+    const STATES = ['idle', 'walking', 'running', 'jumping', 'dashing', 'attacking', 'attacking-2', 'attacking-3', 'jump-attacking', 'dash-attacking', 'special', 'sweeping', 'blocking', 'hit-recovery', 'knocked-down', 'taunting', 'aiming', 'volley', 'aimshot', 'branch-up'];
+    const LOOPING = new Set(['idle', 'walking', 'running', 'aiming']);
     const grid = document.getElementById('grid');
+    const weapon = document.getElementById('weapon');
     const SCALE = 3;
-    const draw = (canvas, state, p, clock, vy) => {
+    const runs = [];
+    const draw = (canvas, state, p, clock, vy, w) => {
       const g = canvas.getContext('2d');
       g.clearRect(0, 0, canvas.width, canvas.height);
       g.save();
@@ -27,7 +32,7 @@
       g.scale(SCALE, SCALE);
       g.fillStyle = 'rgba(0,0,0,0.25)';
       g.fillRect(-14, 0, 28, 1);
-      drawPaperDoll(g, state, { p, clock, vy, color: '#e53935' });
+      drawPaperDoll(g, state, { p, clock, vy, color: '#e53935', weapon: w });
       g.restore();
     };
     for (const state of STATES) {
@@ -36,16 +41,17 @@
       canvas.width = 150; canvas.height = 150;
       fig.append(canvas, state);
       grid.append(fig);
-      if (['walking', 'running', 'idle'].includes(state)) {
-        let t = 0;
-        const loop = () => { draw(canvas, state, 0, t, 0); t += 1 / 60; requestAnimationFrame(loop); };
-        loop();
-      } else {
-        let p = 0;
-        const loop = () => { draw(canvas, state, p, 0, 0); p = (p + 0.01) % 1.2; requestAnimationFrame(loop); };
-        loop();
-      }
+      runs.push({ canvas, state, t: 0 });
     }
+    const tick = () => {
+      for (const r of runs) {
+        r.t += 1 / 60;
+        if (LOOPING.has(r.state)) draw(r.canvas, r.state, 0, r.t, 0, weapon.value);
+        else draw(r.canvas, r.state, (r.t * 0.8) % 1.2, 0, 0, weapon.value);
+      }
+      requestAnimationFrame(tick);
+    };
+    tick();
   </script>
 </body>
 </html>

@@ -417,8 +417,8 @@ test('bow aim, 2 s hold: the aim goes further up and the shot lands there; the d
 });
 
 test('bow aim, still on after the release: keep up held and shoot again right away, the second arrow has a different angle', () => {
-  // hold 1 s (up from 0.3 s), release the attack key but KEEP up, press attack again at once
-  const { f, trace } = aimScenario((t, i) => ({ attackHeld: t < 1 || (t >= 1 + SIM_DT && t < 1 + 3 * SIM_DT), attack: i === 0 || i === frames(1) + 1, jumpHeld: t >= 0.3 }), 3);
+  // hold 0.8 s (aim from 0.3 s: the aim is twice as fast now, so a shorter hold keeps it off the limit), release the attack key but KEEP up, press attack again at once
+  const { f, trace } = aimScenario((t, i) => ({ attackHeld: t < 0.8 || (t >= 0.8 + SIM_DT && t < 0.8 + 3 * SIM_DT), attack: i === 0 || i === frames(0.8) + 1, jumpHeld: (t >= 0.3 && t < 0.6) || (t >= 1.5 && t < 2.1) }), 3); // (up is held in two spells: the aim is twice as fast now, so it would hit its limit while the first arrow waits for its aim delay)
   assert.ok((f.arrowId ?? 0) >= 2, `two arrows (${f.arrowId})`);
   const angles = trace.filter((x) => x.angle !== null).slice(0, 2).map((x) => x.angle);
   assert.ok(Math.abs(angles[0] - angles[1]) > 3, `different angles: ${angles.map((x) => x.toFixed(1))}`);

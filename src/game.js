@@ -233,6 +233,16 @@ const handlers = {
     p.difficulty = difficulty;
   },
 
+  // the host's weapon for a bot (lobby): the bot fights with that weapon's moves and tactics
+  botWeapon(s, { id, weapon }, sender) {
+    if (sender !== s.hostId) return 'Only the host can change bots';
+    if (s.phase !== Phase.LOBBY) return 'Game already in progress';
+    const p = playerById(s, id);
+    if (!p?.bot) return 'Not a bot';
+    if (!WEAPON_IDS.includes(weapon)) return 'Unknown weapon';
+    p.weapon = weapon;
+  },
+
   removeBot(s, { id }, sender) {
     if (sender !== s.hostId) return 'Only the host can remove bots';
     if (s.phase !== Phase.LOBBY) return 'Game already in progress';

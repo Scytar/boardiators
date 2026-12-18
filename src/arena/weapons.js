@@ -36,7 +36,7 @@
 // and window fields `travel: 'out' | 'back'` (the box follows a thrown weapon along fwd) and `groundedOnly` (misses anyone airborne).
 // The damage of a skill's hits adds up (one defender in front) to 200% (MP1), 350% (MP2) and 500% (MP3); the bow's MP1 can reach 300% (3 arrows).
 
-export const WEAPON_IDS = Object.freeze(['sword', 'spear', 'axe', 'bow']);
+export const WEAPON_IDS = Object.freeze(['sword', 'spear', 'axe', 'bow', 'scepter']);
 
 // The sword's moves are the PHYS-driven ATTACKS (sim.js); this holds only what is new for the branches.
 const SWORD = {
@@ -143,7 +143,7 @@ export const WEAPONS = Object.freeze({
       // that knocks down everyone on the ground around (500%)
       axe3: { time: 2, crouch: 0.25, jump: 1650, next: 'axe3b' },
       axe3b: { time: 1, freeze: true, dive: true, next: 'axe3c', hits: [{ at: [0.001, 1], fwd: [-44, 84], up: 0.2, down: 0.7, ratio: 500, knockdowns: true, knockdownsInAir: true }] },
-      axe3c: { time: 0.55, hits: [{ at: [0.02, 0.14], fwd: [-320, 320], up: 0.6, down: 0.1, ratio: 500, knockdowns: true, knockdownsInAir: false, groundedOnly: true, fx: { push: 700 } }] },
+      axe3c: { time: 0.55, hits: [{ at: [0.02, 0.14], fwd: [-2000, 2000], up: 0.6, down: 0.1, ratio: 500, knockdowns: true, knockdownsInAir: false, groundedOnly: true, fx: { push: 700 } }] }, // the shockwave covers the whole arena
       // up: a light uppercut that lifts you too, so a jump attack can follow; knocks the victim up
       'branch-up': { time: 0.55, hop: [60, 760], hits: [{ at: [0.06, 0.22], fwd: [-10, 85], up: 1.2, down: 0.15, ratio: 70, knockdowns: false, knockdownsInAir: false, fx: { up: 820, rec: 0.95 } }] },
       // down: a heavy chop that throws the enemy far back, down
@@ -162,6 +162,31 @@ export const WEAPONS = Object.freeze({
   },
 
   // Arrows. Attack: stop and AIM (up/down), shoot on release; the angle stays for the next three shots.
+  // The scepter: magic. A reach-long two-hit thrust, a blink slash, earth spikes, a shockwave; its dash phases through
+  // bodies and attacks, its dash attack throws a firebolt behind, and its jump attack throws an ice spear down.
+  // MP skills are placeholders (the sword's) until the scepter gets its own.
+  scepter: {
+    name: 'Scepter', icon: '🔮', blurb: 'Magic: a long two-hit thrust; blink slash, earth spikes, a shockwave; a dash that phases through, a firebolt, an ice spear from the air.',
+    skills: ['special', 'sweeping', 'chariot'], untargetable: ['special', 'sweeping', 'leaping', 'plunging', 'dashing', 'jump-dashing'], phaseDash: true,
+    combo: ['attacking', 'attacking-2'],
+    branchNames: { up: 'Blink slash', down: 'Earth spikes', early: 'Shockwave', late: 'Shockwave' },
+    moves: {
+      // two thrusts forward, reaching further than the spear, no knockdown
+      attacking: { time: 0.42, active: [0.12, 0.2], fwd: [-8, 200], up: 1.0, down: -0.1, ratio: 80, lunge: 60, knockdowns: false, knockdownsInAir: false },
+      'attacking-2': { time: 0.42, active: [0.12, 0.2], fwd: [-8, 200], up: 1.0, down: -0.1, ratio: 80, lunge: 60, knockdowns: false, knockdownsInAir: false },
+      // up: a slash, and a blink forward past its reach (medium recovery after it)
+      'branch-up': { time: 0.8, lunge: 0, blink: { at: 0.2, dist: 260 }, hits: [{ at: [0.1, 0.22], fwd: [-10, 190], up: 1.3, down: 0.1, ratio: 90, knockdowns: false, knockdownsInAir: false, fx: { up: 500, rec: 0.7 } }] },
+      // down: the ground is punched, spikes come up in front: close enemies, a knockdown; a small recovery
+      'branch-down': { time: 0.75, lunge: 0, hits: [{ at: [0.3, 0.42], fwd: [-10, 130], up: 0.8, down: 0, ratio: 130, knockdowns: true, knockdownsInAir: false, fx: { push: 500 } }] },
+      // early / late dash: an air shockwave that throws enemies far, little damage
+      'branch-early': { time: 0.7, dashes: true, lunge: 700, slide: 0.35, hits: [{ at: [0.12, 0.3], fwd: [0, 260], up: 2.2, down: -0.5, ratio: 35, knockdowns: false, knockdownsInAir: false, fx: { push: 1400 } }] },
+      'branch-late': { time: 0.5, dashes: true, lunge: 900, slide: 0.5, hits: [{ at: [0.05, 0.2], fwd: [0, 260], up: 2.2, down: -0.5, ratio: 35, knockdowns: false, knockdownsInAir: false, fx: { push: 1400 } }] },
+      // dash attack: the phasing stops, and a firebolt flies the other way (the bow's dash attack in reverse)
+      'dash-attacking': { time: 0.7, active: [0.1, 0.3], fwd: [-10, 90], up: 1.0, down: 0, ratio: 60, lunge: 0, knockdowns: false, knockdownsInAir: false, shoot: [{ at: 0.12, angle: 0, speed: 900, ratio: 120, eth: 3, back: true, up: 0.6 }] },
+      // jump attack: a diagonal ice spear down that knocks down
+      'jump-attacking': { time: 0.5, active: [0.08, 0.22], fwd: [-10, 60], up: 1.0, down: 0.3, ratio: 60, knockdowns: false, knockdownsInAir: false, shoot: [{ at: 0.1, angle: 50, speed: 900, ratio: 110, eth: 4, knockdowns: true, up: 0.8 }] },
+    },
+  },
   bow: {
     name: 'Bow', icon: '🏹', blurb: 'Hold attack to aim (up/down), release to shoot, then three more shots; punch up, hop-shoot down, dash-and-shoot.',
     skills: ['special', 'volley', 'aimcast'], starter: 'aiming', untargetable: ['aimcast', 'aimshot'], combo: ['attacking', 'attacking-2', 'attacking-3', 'attacking-4'],

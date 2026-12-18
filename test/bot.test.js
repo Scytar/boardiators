@@ -86,3 +86,38 @@ test('a bot fight in pure simulation ends with someone getting hit', async () =>
   assert.ok(hits > 0, 'bots found each other within 20 s');
   assert.ok(a.x >= WORLD.left && a.x <= WORLD.right);
 });
+
+test('a spear bot closes in to the point, and backs off when too close to stab', () => {
+  const me = Object.assign(spawnFighter('bot', 0), { x: 400, facing: 1, weapon: 'spear' });
+  const foe = Object.assign(spawnFighter('a', 1), { x: 900 });
+  assert.equal(think(me, [foe]).x, 1, 'far away: close in');
+  foe.x = 520;
+  assert.equal(think(me, [foe]).attack, true, 'in the point\'s reach: stab');
+  foe.x = 430;
+  const near = think(me, [foe]);
+  assert.equal(near.x, -1, 'too close: back off');
+  assert.equal(near.attack, false);
+});
+
+test('a bow bot keeps its distance: it backs off when close, looses in range, closes in when far', () => {
+  const me = Object.assign(spawnFighter('bot', 0), { x: 500, facing: 1, weapon: 'bow' });
+  const foe = Object.assign(spawnFighter('a', 1), { x: 600 }); // 100 px away
+  let inp = think(me, [foe]);
+  assert.equal(inp.x, -1, 'too close for arrows');
+  assert.equal(inp.attack, false);
+  foe.x = 900; // 400 px away: in range
+  assert.equal(think(me, [foe]).attack, true, 'looses an arrow');
+  me.x = 300;
+  foe.x = 1100; // 800 px away: too far
+  assert.equal(think(me, [foe]).x, 1, 'closes in');
+});
+
+test('an axe bot dashes in less often than a sword bot (same roll: the sword dashes, the axe does not)', () => {
+  const dashes = (weapon) => {
+    const me = Object.assign(spawnFighter('bot', 0), { x: 300, facing: 1, weapon });
+    const foe = Object.assign(spawnFighter('a', 1), { x: 500 }); // 200 px: a dash-attack distance
+    return botInput(me, [foe], {}, 'normal', 1, () => 0.1).dash === 1;
+  };
+  assert.equal(dashes('sword'), true);
+  assert.equal(dashes('axe'), false);
+});

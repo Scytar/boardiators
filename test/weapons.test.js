@@ -16,7 +16,7 @@ const secs = (s) => Math.round(s / (SIM_DT * TIME_SCALE));
 const as = (weapon, x = 600) => Object.assign(spawnFighter('a', 0), { x, y: WORLD.floorY, weapon });
 
 test('weapons: every weapon id has a name, blurb and a move table that merges into the sword’s', () => {
-  assert.deepEqual([...WEAPON_IDS], ['sword', 'spear', 'axe', 'bow']);
+  assert.deepEqual([...WEAPON_IDS], ['sword', 'spear', 'axe', 'bow', 'scepter']);
   for (const id of WEAPON_IDS) {
     assert.ok(WEAPONS[id].name && WEAPONS[id].blurb, id);
     const t = attacksOf({ weapon: id });
@@ -119,7 +119,7 @@ test('bow: releasing a 2-section charge runs the volley; the sword’s runs the 
   for (const [w, state] of [['bow', 'volley'], ['sword', 'sweeping'], ['spear', 'spear2'], ['axe', 'axe2']]) {
     const f = as(w);
     f.mp = 100;
-    run(f, I({ attackHeld: true }), Math.round(1.3 / SIM_DT));
+    run(f, I({ attackHeld: true }), Math.round(1.3 / 0.8 / SIM_DT)); // (80% of the old charge speed)
     assert.ok(f.charge >= (2 * MP.section) - 3, `${w} charged`);
     run(f, NO_INPUT, 1);
     assert.equal(f.state, state, w);

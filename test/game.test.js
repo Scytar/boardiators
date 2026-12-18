@@ -118,6 +118,10 @@ test('bots: host adds/removes them in the lobby, always ready, two difficulties'
   s = ok(s, { type: 'botDifficulty', id: 'bot-1', difficulty: 'hard' }, 'host');
   assert.equal(P(s, 'bot-1').difficulty, 'hard');
   assert.match(err(s, { type: 'botDifficulty', id: 'bot-1', difficulty: 'evil' }, 'host'), /Unknown/);
+  s = ok(s, { type: 'botWeapon', id: 'bot-1', weapon: 'bow' }, 'host'); // the host picks a bot's weapon in the lobby
+  assert.equal(P(s, 'bot-1').weapon, 'bow');
+  assert.match(err(s, { type: 'botWeapon', id: 'bot-1', weapon: 'hammer' }, 'host'), /Unknown weapon/);
+  assert.match(err(s, { type: 'botWeapon', id: 'bot-1', weapon: 'axe' }, 'b'), /host/);
   s = ok(s, { type: 'start' }, 'host'); // host + a bot is enough
   assert.equal(s.phase, Phase.PLAYING);
   assert.match(err(s, { type: 'removeBot', id: 'bot-1' }, 'host'), /progress/);

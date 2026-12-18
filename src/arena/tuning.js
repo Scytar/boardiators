@@ -23,7 +23,7 @@ const MOVE_NAMES = { attacking: 'Hit 1', 'attacking-2': 'Hit 2', 'attacking-3': 
 const BASE_RATIO = new Map();
 const RATIO_ROWS = WEAPON_IDS.flatMap((id) => {
   const w = WEAPONS[id];
-  const states = [...w.combo, 'branch-up', 'branch-down', 'branch-early', 'branch-late', 'jump-attacking', 'dash-attacking', ...({ sword: ['special'], bow: ['special', 'volley', 'aimshot'], axe: ['axe1', 'axe1b', 'axe2', 'axe3b', 'axe3c'], spear: ['spear1', 'spear2', 'aimshot'] }[id])];
+  const states = [...w.combo, 'branch-up', 'branch-down', 'branch-early', 'branch-late', 'jump-attacking', 'dash-attacking', ...({ sword: ['special'], bow: ['special', 'volley', 'aimshot'], axe: ['axe1', 'axe1b', 'axe2', 'axe3b', 'axe3c'], spear: ['spear1', 'spear2', 'aimshot'] }[id] ?? [])];
   return states.map((st) => [`Attack ratios › ${w.name}`, `WRATIO.${id}.${st}`, `${MOVE_NAMES[st]}${st === w.combo.at(-1) ? ' (last hit of the combo)' : ''}`, '%', 0, 3000, 5]);
 });
 

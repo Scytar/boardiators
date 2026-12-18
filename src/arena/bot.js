@@ -14,6 +14,13 @@
 //     and release a skill: the spin (1 section) or the sweep strike (2) when
 //     someone is close, the golden chariot (3) at anyone on the same level,
 //   • and now and then, taunt from a safe distance.
+//
+// The weapon (me.weapon) changes how it fights:
+//   • sword: the default above,
+//   • axe: as the sword, but it dashes in half as often (the chop is slow),
+//   • spear: it closes to the point's reach and steps back when too close to stab,
+//   • bow: it keeps its distance: steps back when someone is close, looses arrows in range,
+//     closes in when far, and never charges a skill (the bow has no charge to hold).
 
 import { NO_INPUT, PHYS, MP, MAP, ATTACKS, groundAt, platformY, chargedSections } from './sim.js';
 import { lineY } from './maps.js';
@@ -25,6 +32,9 @@ export const BOT_REACT = { normal: 0.32, hard: 0.14 }; // seconds between decisi
 /** Hit-stunned, launched or lying down: no control. */
 const stunned = (f) => f.state === 'hit-recovery' || f.state === 'blocking' || f.state === 'downed' || f.state === 'knocked-down';
 const isHard = (d) => d === 'hard' || (typeof d === 'number' && d <= 0.5);
+const SPEAR_REACH = 165; // the reach a spear bot closes to (the thrust itself reaches ~177 px)
+const SPEAR_TOO_CLOSE = 55; // nearer than this the spear is useless: back off
+const BOW_RANGE = { min: 230, max: 640 }; // arrows: nearer than min step back, farther than max close in
 
 export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, rand = Math.random) {
   if (difficulty === 'idle') return { ...NO_INPUT }; // the debug dummy: no action at all
@@ -75,7 +85,8 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   const dy = target.y - me.y; // < 0: target is higher up
   const adx = Math.abs(dx);
   const dir = Math.sign(dx) || me.facing;
-  const reach = PHYS.attackReach + PHYS.width * 0.6;
+  const weapon = me.weapon ?? 'sword';
+  const reach = weapon === 'spear' ? SPEAR_REACH : PHYS.attackReach + PHYS.width * 0.6;
   const out = { ...NO_INPUT };
 
   // Horizontal: close in, but stop at sword distance.
@@ -105,8 +116,30 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
 
   terrain(me, mem, out);
 
-  const closeEnough = adx < reach && Math.abs(dy) < PHYS.height * 0.8;
+  // a spear too close to stab backs off to the point's reach
+  const tooClose = weapon === 'spear' && adx < SPEAR_TOO_CLOSE && clearPath(me, -dir);
+  if (tooClose) mem.x = -dir;
+  const closeEnough = !tooClose && adx < reach && Math.abs(dy) < PHYS.height * 0.8;
   const busy = me.state in ATTACKS || me.state === 'dashing' || me.state === 'jump-dashing' || me.state === 'taunting' || me.state === 'leaping' || me.state === 'stuck' || me.state === 'knocked-down' || me.state === 'summoning';
+
+  // A bow keeps its distance: back off when close (dash away when very close), loose when in range on the same level.
+  if (weapon === 'bow' && !busy && Math.abs(dy) < PHYS.height * 0.8) {
+    if (adx < BOW_RANGE.min && clearPath(me, -dir)) {
+      mem.x = -dir;
+      if (adx < 150 && me.dashCd <= 0 && rand() < (isHard(difficulty) ? 0.5 : 0.3)) out.dash = -dir;
+      return { ...out, x: mem.x, down: mem.down, jumpHeld: mem.hold > 0 };
+    }
+    if (adx > BOW_RANGE.max) {
+      mem.x = dir;
+      return { ...out, x: mem.x, down: mem.down, jumpHeld: mem.hold > 0 };
+    }
+    if (adx >= BOW_RANGE.min) { // in range: turn to them, then loose
+      mem.x = 0;
+      if (me.facing !== dir) mem.x = dir;
+      else out.attack = true;
+      return { ...out, x: mem.x, down: mem.down, jumpHeld: mem.hold > 0 };
+    }
+  }
   const finish = Boolean(target.fatal) && me.dashCd <= 0 && adx > 40 && adx < 230 && clearPath(me, dir); // a Fatal target: a dash attack knocks down
   if (closeEnough && !busy && !finish) {
     if (me.facing !== dir) mem.x = dir; // turn first, swing on the next decision
@@ -120,7 +153,7 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
       out.jump = true;
       mem.hold = 0.3;
     } else if (clearPath(me, -dir)) out.dash = -dir;
-  } else if (!busy && !out.attack && me.dashCd <= 0 && (adx > reach || finish) && adx < 230 && Math.abs(dy) < PHYS.height && clearPath(me, dir) && rand() < (finish ? 0.9 : isHard(difficulty) ? 0.35 : 0.15)) {
+  } else if (!busy && !out.attack && me.dashCd <= 0 && (adx > reach || finish) && adx < 230 && Math.abs(dy) < PHYS.height && clearPath(me, dir) && rand() < (finish ? 0.9 : (isHard(difficulty) ? 0.35 : 0.15) * (weapon === 'axe' ? 0.5 : 1))) {
     out.dash = dir; // dash attack: dash in now, swing on the next frame
     mem.x = dir;
     mem.attackNext = true;
@@ -133,7 +166,7 @@ export function botInput(me, others, mem, difficulty = 'normal', dt = 1 / 60, ra
   // afar; the sweep strike (2) or the spin (1) when an opponent is close.
   const sections = chargedSections(me.mp ?? 0);
   const level = Math.abs(dy) < PHYS.height;
-  if (sections >= 1 && me.grounded && !busy && !out.attack && level) {
+  if (sections >= 1 && me.grounded && !busy && !out.attack && level && weapon !== 'bow') {
     const hard = isHard(difficulty);
     let k = 0;
     if (sections >= 3 && adx < 900 && rand() < (hard ? 0.25 : 0.12)) k = 3;

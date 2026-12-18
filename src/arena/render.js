@@ -342,10 +342,30 @@ export function createRenderer(canvas) {
       clock: f.freeze > 0 ? 0 : (time / 1000) * TIME_SCALE, // frozen: the pose holds
       vy: f.vy ?? 0,
       color,
+      weapon: f.weapon ?? 'sword',
     });
   }
 
+  /** A dark aura behind a Fatal fighter (0 HP, still standing): a soft ellipse around the body that breathes. */
+  function drawFatalAura(f, time) {
+    const b = 0.5 + 0.5 * Math.sin(time / 380);
+    const r = 48 + 6 * b;
+    g.save();
+    g.translate(f.x, f.y - PHYS.height / 2);
+    g.scale(1, 1.35);
+    const grad = g.createRadialGradient(0, 0, 4, 0, 0, r);
+    grad.addColorStop(0, `rgba(8,4,10,${(0.55 + 0.2 * b).toFixed(2)})`);
+    grad.addColorStop(0.6, `rgba(8,4,10,${(0.3 + 0.1 * b).toFixed(2)})`);
+    grad.addColorStop(1, 'rgba(8,4,10,0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(0, 0, r, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+
   function drawSprite(f, player, me, rel, blink, time) {
+    if (player.fatal) drawFatalAura(f, time);
     let fr = f.freeze > 0 ? heldFrames.get(f.id) : null;
     if (!fr) fr = pickFrame(f, time);
     if (f.freeze > 0) heldFrames.set(f.id, fr);
@@ -361,13 +381,9 @@ export function createRenderer(canvas) {
     const ring = OUTLINE[rel];
     const filters = [];
     if (f.freeze > 0) filters.push('saturate(0.25) brightness(1.15)'); // frozen in time: drained of colour
-    if (player.fatal) { // Fatal (0 HP, still standing): tinted red, breathing
-      const b = 0.5 + 0.5 * Math.sin(time / 380);
-      filters.push(`sepia(1) saturate(${(3 + 4 * b).toFixed(2)}) hue-rotate(-52deg) brightness(${(0.8 + 0.4 * b).toFixed(2)})`);
-    }
     if (ring) filters.push(`drop-shadow(1px 0 0 ${ring}) drop-shadow(-1px 0 0 ${ring}) drop-shadow(0 1px 0 ${ring}) drop-shadow(0 -1px 0 ${ring})`);
     if (filters.length) g.filter = filters.join(' ');
-    const pd = paperDoll && (!f.weapon || f.weapon === 'sword'); // the paper doll is for the sword fighter only
+    const pd = paperDoll; // the paper doll draws every weapon (see paperdoll.js)
     const paint = () => (pd ? paperDollPaint(f, player.color, time) : g.drawImage(sheet, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H));
     paint();
     if ((f.state === 'hit-recovery' || f.state === 'downed') && f.t < 0.1) {
@@ -513,6 +529,15 @@ export function createRenderer(canvas) {
     'branch-early': { stab: true, reach: 190, up: 0.52 },
     'branch-late': [{ stab: true, reach: 160, up: 0.52 }, { from: 10, to: 190, r: 130, ry: 30, fwd: 0, up: 0.5 }], // the impaling stab, then the swing back that throws them behind
   };
+  // The scepter: thrusts are long thin stabs, the blink slash a fast arc, the ice spear's stab goes down, the shockwave a ring
+  const SCEPTER_SLASHES = {
+    attacking: { stab: true, reach: 200, up: 0.5 },
+    'attacking-2': { stab: true, reach: 200, up: 0.5 },
+    'branch-up': { from: 70, to: -130, r: 110, fwd: 4, up: 0.6 }, // the slash; the blink itself is drawn in drawBlink
+    'branch-early': { from: -120, to: 240, r: 96, ry: 40, fwd: 0, up: 0.55, spin: true },
+    'branch-late': { from: 180, to: -180, r: 100, ry: 22, fwd: 0, up: 0.5, spin: true },
+    'jump-attacking': { stab: true, reach: 120, up: 0.7, ang: 50 },
+  };
   // the bow's uppercut
   const BOW_SLASHES = { 'branch-up': { from: 80, to: -120, r: 66, fwd: 6, up: 0.5 } };
   /** A stab: the blade/point travels from near the fighter's hand to `reach` (px), a bright streak behind the tip. `ang`: degrees (negative = up). */
@@ -584,7 +609,8 @@ export function createRenderer(canvas) {
   }
   function drawSlash(f, color) {
     const w = f.weapon ?? 'sword';
-    const sl = (w === 'sword' ? SLASHES : w === 'axe' ? AXE_SLASHES : w === 'spear' ? SPEAR_SLASHES : w === 'bow' ? BOW_SLASHES : null)?.[f.state];
+    if (w === 'scepter' && f.state === 'branch-down') return drawSpikes(f, color);
+    const sl = (w === 'sword' ? SLASHES : w === 'axe' ? AXE_SLASHES : w === 'spear' ? SPEAR_SLASHES : w === 'bow' ? BOW_SLASHES : w === 'scepter' ? SCEPTER_SLASHES : null)?.[f.state];
     const m = attacksOf(f)[f.state];
     if (!sl || !m) return;
     const fade = 0.14; // the trail lingers a little after the hit window
@@ -752,6 +778,34 @@ export function createRenderer(canvas) {
   }
 
   /** MP3 of the axe: the shockwave along the ground (the hit window's reach). */
+  /** The scepter's down branch: earth spikes rise from the ground in front, near first, then fade back down. */
+  function drawSpikes(f, color) {
+    const m = attacksOf(f)[f.state];
+    const [a0, a1] = m.wins[0].at;
+    if (f.t < a0 - 0.04 || f.t > a1 + 0.25) return;
+    const rise = Math.min(1, (f.t - a0 + 0.04) / 0.08);
+    const fade = f.t > a1 ? Math.max(0, 1 - (f.t - a1) / 0.25) : 1;
+    g.save();
+    g.globalAlpha = fade;
+    g.fillStyle = '#b08a5a';
+    g.strokeStyle = color;
+    g.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      const d = 40 + i * 28; // distance in front of the caster
+      const h = (34 - i * 5) * rise;
+      const x = f.x + f.facing * d;
+      const y = groundAt(x)?.y ?? f.y;
+      g.beginPath();
+      g.moveTo(x - 9, y);
+      g.lineTo(x, y - h);
+      g.lineTo(x + 9, y);
+      g.closePath();
+      g.fill();
+      g.stroke();
+    }
+    g.restore();
+  }
+
   function drawShockwave(f) {
     const [a0, a1] = attacksOf(f).axe3c.wins[0].at;
     if (f.t < a0 || f.t > a1 + 0.3) return;
@@ -761,7 +815,7 @@ export function createRenderer(canvas) {
     g.strokeStyle = '#ffe9b0';
     g.lineWidth = 8 * (1 - p) + 2;
     g.beginPath();
-    g.ellipse(f.x, f.y - 4, 30 + 290 * p, 6 + 22 * p, 0, 0, Math.PI * 2);
+    g.ellipse(f.x, f.y - 4, 30 + (MAP.right - MAP.left) * 0.5 * p, 6 + 22 * p, 0, 0, Math.PI * 2); // the whole arena
     g.stroke();
     g.restore();
   }
@@ -811,6 +865,25 @@ export function createRenderer(canvas) {
       g.translate(hx, hy);
       g.scale(a.dir, 1);
       g.rotate(Math.atan2(arrowVy(a), Math.abs(a.speed))); // it points where it's going: nose down as it falls
+      if (a.eth === 3 || a.eth === 4) { // the scepter's magic: a firebolt (a glowing orb with a flame trail), an ice spear (a cold blue shard)
+        const [len, h] = arrowSize(a);
+        const fire = a.eth === 3;
+        g.globalAlpha = 0.85;
+        const trail = g.createLinearGradient(-len * 2, 0, 0, 0);
+        trail.addColorStop(0, 'rgba(255,120,40,0)');
+        trail.addColorStop(1, fire ? 'rgba(255,170,60,0.85)' : 'rgba(170,230,255,0.85)');
+        g.fillStyle = trail;
+        g.beginPath(); g.moveTo(-len * 2, 0); g.lineTo(-len * 0.2, -h * 0.4); g.lineTo(0, 0); g.lineTo(-len * 0.2, h * 0.4); g.closePath(); g.fill();
+        g.globalAlpha = 1;
+        g.fillStyle = fire ? '#ff7a2a' : '#bfefff';
+        g.beginPath();
+        if (fire) g.arc(0, 0, h * 0.5, 0, Math.PI * 2); // the orb
+        else { g.moveTo(14, 0); g.lineTo(-len * 0.4, -h * 0.5); g.lineTo(-len * 0.5, 0); g.lineTo(-len * 0.4, h * 0.5); g.closePath(); } // the shard
+        g.fill();
+        if (fire) { g.fillStyle = '#ffe7a0'; g.beginPath(); g.arc(0, 0, h * 0.22, 0, Math.PI * 2); g.fill(); }
+        g.restore();
+        continue;
+      }
       if (a.eth) { // ethereal: a big, pale, glowing shape with a long ghostly trail
         const [len, h] = arrowSize(a);
         const grad = g.createLinearGradient(-len * 2.2, 0, 0, 0);
@@ -1347,6 +1420,7 @@ export function createRenderer(canvas) {
   // Name under the feet, the enemy health bar, the chat balloon and the "you" marker over the head.
   // (Players' health is in the panels at the top left of the map, so no pips here.)
   function drawOverhead({ f, player, me, say }, y) {
+    if (player.fatal) text('Fatal', f.x, f.y - PHYS.height * 0.5, 10, '#ff6b5e', 800); // the centre of the body, smaller than the name
     text(player.name, f.x, f.y + 14, 16, player.color);
     if (player.team) { // Team Clash: a bar in the team colour under the name, so allies and rivals read at a glance
       g.fillStyle = TEAMS[player.team]?.hex ?? '#fff';
