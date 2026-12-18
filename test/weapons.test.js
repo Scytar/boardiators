@@ -265,8 +265,9 @@ test('server: an archer who dies still has her arrow hit an enemy', async () => 
 
 test('bag filter: weapons, each weapon kind and each equipment slot', async () => {
   const { matchesBagFilter, BAG_FILTERS } = await import('../src/arena/items.js');
-  assert.equal(BAG_FILTERS.length, 12);
+  assert.equal(BAG_FILTERS.length, 13);
   const it = (def) => ({ def });
+  assert.ok(matchesBagFilter(it('scepter_10'), 'scepter') && matchesBagFilter(it('scepter_10'), 'weapons') && !matchesBagFilter(it('scepter_10'), 'bow'));
   assert.ok(matchesBagFilter(it('spear_10'), 'weapons') && matchesBagFilter(it('spear_10'), 'spear') && !matchesBagFilter(it('spear_10'), 'axe'));
   assert.ok(matchesBagFilter(it('hands_10'), 'sword') && matchesBagFilter(it('hands_10'), 'weapons'));
   assert.ok(matchesBagFilter(it('bow_10'), 'bow') && !matchesBagFilter(it('bow_10'), 'sword'));

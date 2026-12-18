@@ -178,7 +178,7 @@ const SLOT_RULES = {
 test('equipment levels: 1, then every 5 levels up to 40', () => {
   assert.deepEqual([...TIER_LEVELS], [1, 5, 10, 15, 20, 25, 30, 35, 40]);
   assert.equal(levelOf(1e12).level, 40, 'the level cap lets you reach the best gear');
-  assert.equal(Object.keys(ITEMS).length, 9 * (6 + 3 + 6)); // 9 tiers × (6 slot kinds + 3 other weapons + 6 accessory stats)
+  assert.equal(Object.keys(ITEMS).length, 9 * (6 + 4 + 6)); // 9 tiers × (6 slot kinds + 4 other weapons + 6 accessory stats)
 });
 
 test('each slot gives its own attributes, and accessories one single stat of any kind', () => {

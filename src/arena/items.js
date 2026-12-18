@@ -85,6 +85,7 @@ const WEAPON_KINDS = {
   spear: { noun: 'Spear', icon: '🔱', base: { attack: 5.5, critChance: 1 }, price: 65 },
   axe: { noun: 'Battle Axe', icon: '🪓', base: { attack: 7, critChance: 0.5 }, price: 70 },
   bow: { noun: 'Longbow', icon: '🏹', base: { attack: 5, critChance: 1.4 }, price: 65 },
+  scepter: { noun: 'Scepter', icon: '🔮', base: { attack: 5, critChance: 1.2 }, price: 70 },
 };
 /** Accessories: one def per stat. */
 const ACCESSORIES = {
@@ -278,14 +279,14 @@ export function refineCost(item) {
 }
 
 // The bag's equipment filter: [id, label]. `weapons` is every weapon; the weapon kinds narrow it.
-export const BAG_FILTERS = [['all', 'All'], ['weapons', 'Weapons'], ['sword', 'Swords'], ['axe', 'Axes'], ['spear', 'Spears'], ['bow', 'Bows'], ['head', 'Head'], ['body', 'Body'], ['arms', 'Hands'], ['legs', 'Pants'], ['feet', 'Boots'], ['accessory', 'Accessories']];
+export const BAG_FILTERS = [['all', 'All'], ['weapons', 'Weapons'], ['sword', 'Swords'], ['axe', 'Axes'], ['spear', 'Spears'], ['bow', 'Bows'], ['scepter', 'Scepters'], ['head', 'Head'], ['body', 'Body'], ['arms', 'Hands'], ['legs', 'Pants'], ['feet', 'Boots'], ['accessory', 'Accessories']];
 /** Does a bag item pass the equipment filter? */
 export function matchesBagFilter(item, how) {
   if (how === 'all') return true;
   const def = ITEMS[item.def];
   if (!def) return false;
   if (how === 'weapons') return def.slot === 'hands';
-  if (['sword', 'axe', 'spear', 'bow'].includes(how)) return def.slot === 'hands' && (def.weapon ?? 'sword') === how;
+  if (['sword', 'axe', 'spear', 'bow', 'scepter'].includes(how)) return def.slot === 'hands' && (def.weapon ?? 'sword') === how;
   return def.slot === how;
 }
 
