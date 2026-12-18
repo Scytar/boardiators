@@ -84,6 +84,7 @@ export const PHYS = {
   aimRate: 120, // the bow's aim moves this many degrees per game second (up/down)
   aimDelayMax: 0.5, // holding the attack key adds up to this long (game s) before the first arrow is loosed, to aim some more
   aimRange: [-80, 50], // [highest, lowest] aim, degrees (negative = up)
+  burnShare: 0.3, // an ignited fighter burns for this share of the flame's damage ratio each second
   impaleMax: 1.3, // an impaled victim is let go after this long at the latest (game s)
   dropTime: 0.22, // after pressing down on the platform, ignore it this long
   attackTime: 0.34, // whole swing
@@ -256,7 +257,7 @@ function skillState() {
       f.atkBuf = 0;
       f.jumped = false;
       if (m.freeze) f.spId = (f.spId ?? 0) + 1; // the time freeze starts as this phase begins
-      if (f.state === 'aimcast' && f.weapon !== 'bow') f.aim = 0;
+      if ((f.state === 'aimcast' || f.state === 'lightning') && f.weapon !== 'bow') f.aim = 0;
       if (m.dive) {
         f.vx = 0;
         f.vy = 0;
@@ -635,6 +636,9 @@ export const STATES = {
   axe3c: skillState(),
   spear1: skillState(),
   spear2: skillState(),
+  flame: skillState(), // the scepter's first skill: a short flame thrower
+  lightning: skillState(), // the scepter's second: aimed bolts for five seconds
+  meteor: skillState(), // the scepter's third: a channel, then meteors over the arena
   aimcast: skillState(), // the bow's and the spear's third skill: aim, ...
   aimshot: skillState(), // ... then the freeze and the ethereal shot
 
@@ -848,7 +852,7 @@ export const RATIO = {
 };
 
 /** How long (game s) a skill makes its caster untargetable from the moment it is cast (on top of anything the move itself gives). Debug-tunable. */
-export const SKILL_INVULN = { special: 0.62, sweeping: 0.3, volley: 0.85, chariot: 0.5, axe1: 0.45, axe2: 0.1, axe3: 0.25, spear1: 0.1, spear2: 0.1, aimcast: 0.5 };
+export const SKILL_INVULN = { special: 0.62, sweeping: 0.3, volley: 0.85, chariot: 0.5, axe1: 0.45, axe2: 0.1, axe3: 0.25, spear1: 0.1, spear2: 0.1, aimcast: 0.5, flame: 0.3, lightning: 0.3, meteor: 0.5 };
 
 export const FREEZE = { near: 200, far: 400, nearTime: 1.2, farTime: 0.5 };
 
@@ -878,13 +882,13 @@ export const chargedSections = (charge) => Math.min(3, Math.floor(charge / MP.se
 // A bow's arrow is a straight-flying hitbox (no physics): position from where it left, its direction and its age,
 // like the chariot, plus gravity (ARROW.gravity): it flies in an arc. It ends when it has flown ARROW.life real seconds,
 // leaves the arena, or hits the ground. Projectiles (arrows, the chariot) keep going when their owner dies: see stepProjectiles.
-export const ARROW = { life: 1.1, len: 46, h: 14, max: 14, gravity: 500, ethLife: 2.4 }; // `eth`: an ethereal arrow (1) / spear (2): big, no drop, flies through everything // gravity: px/s² (real seconds), the arrow drops the further it flies
+export const ARROW = { life: 1.1, len: 46, h: 14, max: 40, gravity: 500, ethLife: 2.4 }; // `eth`: an ethereal arrow (1) / spear (2): big, no drop, flies through everything // gravity: px/s² (real seconds), the arrow drops the further it flies
 export const arrowX = (a) => a.x0 + a.dir * a.speed * a.age;
 export const arrowY = (a) => a.y0 + a.vy * a.age + (a.eth ? 0 : 0.5 * ARROW.gravity * a.age * a.age);
 /** The arrow's vertical speed now (px/s, + = falling): where it points. */
 export const arrowVy = (a) => a.vy + (a.eth ? 0 : ARROW.gravity * a.age);
 /** The arrow's size [length, height]. */
-export const arrowSize = (a) => (a.eth === 2 ? [200, 38] : a.eth === 3 ? [70, 30] : a.eth === 4 ? [110, 26] : a.eth ? [150, 64] : [ARROW.len, ARROW.h]);
+export const arrowSize = (a) => (a.eth === 2 ? [200, 38] : a.eth === 3 ? [70, 30] : a.eth === 4 ? [110, 26] : a.eth === 5 ? [120, 22] : a.eth === 6 ? [40, 34] : a.eth ? [150, 64] : [ARROW.len, ARROW.h]);
 /** The arrow's hitbox: its head is at the front. */
 export function arrowBox(a) {
   const hx = arrowX(a);
@@ -898,7 +902,7 @@ function stepArrows(f, realDt) {
     a.age += realDt;
     const x = arrowX(a);
     const y = arrowY(a);
-    const gy = !a.eth && arrowVy(a) > 0 ? groundAt(x)?.y : undefined; // only a falling arrow can hit the ground (an ethereal one never does)
+    const gy = (!a.eth || a.eth === 6) && arrowVy(a) > 0 ? groundAt(x)?.y : undefined; // a falling arrow hits the ground; an ethereal one doesn't, but a meteor (eth 6) does
     if (a.age > (a.eth ? ARROW.ethLife : ARROW.life) || x < -60 || x > MAP.width + 60 || (gy !== undefined && y >= gy)) a.dead = true;
   }
   f.arrows = f.arrows.filter((a) => !a.dead);
@@ -914,9 +918,9 @@ function fireShots(f, m) {
     f.arrowId = (f.arrowId ?? 0) + 1;
     if (f.arrows.length >= ARROW.max) f.arrows.shift();
     f.arrows.push({
-      id: f.arrowId, x0: f.x + dir * 30, y0: f.y - PHYS.height * (sh.up ?? 0.62), dir,
+      id: f.arrowId, x0: sh.sx !== undefined ? MAP.left + sh.sx * (MAP.right - MAP.left) : f.x + dir * 30, y0: sh.sy ?? f.y - PHYS.height * (sh.up ?? 0.62), dir, // (sx/sy: where a meteor starts, over the arena)
       speed: Math.cos(rad) * sh.speed, vy: Math.sin(rad) * sh.speed, age: 0,
-      ratio: sh.ratio ?? 100, kd: Boolean(sh.knockdowns), kdAir: Boolean(sh.knockdownsInAir), pierce: Boolean(sh.pierce), ...(sh.eth ? { eth: sh.eth } : {}), ...(sh.fx ? { fx: sh.fx } : {}),
+      ratio: sh.ratio ?? 100, kd: Boolean(sh.knockdowns), kdAir: Boolean(sh.knockdownsInAir), fin: Boolean(sh.finish), unblock: Boolean(sh.unblockable), pierce: Boolean(sh.pierce), ...(sh.eth ? { eth: sh.eth } : {}), ...(sh.fx ? { fx: sh.fx } : {}),
     });
   }
 }
@@ -941,7 +945,7 @@ function stepChariot(f, realDt) {
 // swings, if the fighter can, exactly as without MP). Only being hit (until the
 // key is let go) stops it. The charge effect is only drawn after MP.showAfter.
 // Where a release can't cast (the charge just fizzles, costing nothing).
-const NO_CAST = new Set(['hit-recovery', 'downed', 'knocked-down', 'fallen', 'special', 'sweeping', 'volley', 'leaping', 'plunging', 'stuck', 'summoning', 'axe1', 'axe1b', 'axe2', 'axe3', 'axe3b', 'axe3c', 'spear1', 'spear2', 'aimcast', 'aimshot']);
+const NO_CAST = new Set(['hit-recovery', 'downed', 'knocked-down', 'fallen', 'special', 'sweeping', 'volley', 'leaping', 'plunging', 'stuck', 'summoning', 'axe1', 'axe1b', 'axe2', 'axe3', 'axe3b', 'axe3c', 'spear1', 'spear2', 'aimcast', 'aimshot', 'flame', 'lightning', 'meteor']);
 
 /** MP regen (in half-second ticks) and the hold-to-charge / release-to-spin logic. Real time. */
 function stepMp(f, inp, dt) {
@@ -1147,7 +1151,7 @@ const WIN_FIELDS = ['fwd', 'up', 'down', 'ratio', 'knockdowns', 'knockdownsInAir
 function normalize(m) {
   const own = Object.fromEntries(WIN_FIELDS.filter((k) => m[k] !== undefined).map((k) => [k, m[k]]));
   m.wins = m.hits ? m.hits.map((h) => ({ ...own, ...h })) : m.active ? [{ ...own, at: m.active }] : [];
-  if (m.hits) m.active = [m.wins[0].at[0], m.wins.at(-1).at[1]];
+  if (m.hits?.length) m.active = [m.wins[0].at[0], m.wins.at(-1).at[1]]; // (a blink-only move has no hit windows)
   m.active ??= [9, 9];
   m.wins.forEach((w) => { w.fx = w.fx ?? m.fx; });
 }
@@ -1280,6 +1284,8 @@ const BLOCKING_STATES = new Set(['walking', 'running', 'dashing', 'jumping', 'ju
 
 /** Does this fighter stop the arrow? Only a sword, only while walking / running / dashing / jumping towards it. */
 export const canBlockArrow = (f, ar) => !ar.eth && (!f.weapon || f.weapon === 'sword') && BLOCKING_STATES.has(f.state) && f.facing === -ar.dir;
+/** A sword guards against the scepter's flame thrower the same way: on its feet, facing the flame. */
+export const canBlockFlame = (f, attacker) => (!f.weapon || f.weapon === 'sword') && BLOCKING_STATES.has(f.state) && f.facing === Math.sign(attacker.x - f.x);
 
 /** Does a hit now break the fighter's MP charge (and so knock it down)? */
 export const chargeBreaks = (f) => Boolean(f.charging && f.charge >= MP.section - 1e-6);
@@ -1355,7 +1361,8 @@ export function findHits(fighters, seen, onlyBy = null) {
       const fx = atk.fx ? { ...atk.fx } : null;
       if (fx?.snap) { fx.x = a.f.x + a.f.facing * fx.snap; delete fx.snap; }
       if (fx?.hold) fx.hold = a.id;
-      hits.push({ by: a.id, victim: v.id, dir: Math.sign(v.f.x - a.f.x) || a.f.facing, ratio, knockdown, win: aw.i, ...(kind ? { kind } : {}), ...(fx ? { fx } : {}) });
+      const blocked = kind === 'flame' && canBlockFlame(v.f, a.f); // a flame can be guarded
+      hits.push({ by: a.id, victim: v.id, dir: Math.sign(v.f.x - a.f.x) || a.f.facing, ratio, knockdown: knockdown && !blocked, win: aw.i, ...(kind ? { kind } : {}), ...(fx ? { fx } : {}), ...(blocked ? { blocked: true } : {}) });
     }
   }
   // Arrows: each flies straight on and hits the first fighter it meets (a piercing one, every fighter once).
@@ -1369,8 +1376,8 @@ export function findHits(fighters, seen, onlyBy = null) {
         const key = `${a.id}:a${ar.id}:${v.id}`;
         if (seen.has(key) || !overlaps(box, hurtbox(v.f))) continue;
         seen.add(key);
-        const blocked = canBlockArrow(v.f, ar); // blocking ignores the arrow's knockdown
-        hits.push({ by: a.id, victim: v.id, dir: ar.dir, ratio: ar.ratio, knockdown: !blocked && Boolean(ar.kd || (ar.kdAir && !v.f.grounded)), kind: 'arrow', ...(blocked ? { blocked: true } : {}), ...(ar.fx ? { fx: { ...ar.fx } } : {}) });
+        const blocked = !ar.unblock && canBlockArrow(v.f, ar); // blocking ignores the arrow's knockdown; a meteor can't be blocked
+        hits.push({ by: a.id, victim: v.id, dir: ar.dir, ratio: ar.ratio, knockdown: !blocked && Boolean(ar.kd || (ar.kdAir && !v.f.grounded) || (ar.fin && v.f.fatal)), kind: 'arrow', ...(blocked ? { blocked: true } : {}), ...(ar.fx ? { fx: { ...ar.fx } } : {}) });
         if (!ar.pierce) { ar.dead = true; break; }
       }
     }
@@ -1396,9 +1403,9 @@ export function findHits(fighters, seen, onlyBy = null) {
 
 export function pack(f) {
   const r = (v) => Math.round(v * 10) / 10;
-  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, hv: f.heavy ? 1 : 0, fk: f.flinch ? 1 : 0, fz: Math.round((f.freeze ?? 0) * 100) / 100, sp: f.spId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100, ...(f.dnd ? { dn: 1 } : {}), ...(f.dur ? { du: Math.round(f.dur * 100) / 100 } : {}), ...(f.mph ? { mv: f.mvi, ph: f.mph, tl: Math.round(f.mtl * 100) / 100 } : {}), ...(f.weapon && f.weapon !== 'sword' ? { w: weaponIndex(f.weapon) } : {}), ...(f.state === 'aiming' || f.aim ? { am: Math.round(f.aim ?? 0) } : {}), ...(f.arrows?.length ? { ar: f.arrows.map((a) => [r(a.x0), r(a.y0), a.dir, Math.round(a.age * 1000) / 1000, a.id, Math.round(a.speed), Math.round(a.vy), a.eth ?? 0]) } : {}), cr: f.chariot ? [r(f.chariot.x0), r(f.chariot.y), f.chariot.dir, Math.round(f.chariot.age * 1000) / 1000, f.chariot.id] : 0 };
+  return { id: f.id, x: r(f.x), y: r(f.y), vx: r(f.vx), vy: r(f.vy), fc: f.facing, s: f.state, t: Math.round(f.t * 1000) / 1000, a: f.atkId, fl: f.fallId ?? 0, lv: f.specialLv ?? 0, hv: f.heavy ? 1 : 0, fk: f.flinch ? 1 : 0, fz: Math.round((f.freeze ?? 0) * 100) / 100, sp: f.spId ?? 0, g: f.grounded ? 1 : 0, iv: Math.round(f.invuln * 100) / 100, ...(f.dnd ? { dn: 1 } : {}), ...(f.dur ? { du: Math.round(f.dur * 100) / 100 } : {}), ...(f.mph ? { mv: f.mvi, ph: f.mph, tl: Math.round(f.mtl * 100) / 100 } : {}), ...(f.weapon && f.weapon !== 'sword' ? { w: weaponIndex(f.weapon) } : {}), ...(f.state === 'aiming' || f.aim ? { am: Math.round(f.aim ?? 0) } : {}), ...(f.arrows?.length ? { ar: f.arrows.map((a) => [r(a.x0), r(a.y0), a.dir, Math.round(a.age * 1000) / 1000, a.id, Math.round(a.speed), Math.round(a.vy), a.eth ?? 0]) } : {}), ...(f.burn ? { bn: 1 } : {}), cr: f.chariot ? [r(f.chariot.x0), r(f.chariot.y), f.chariot.dir, Math.round(f.chariot.age * 1000) / 1000, f.chariot.id] : 0 };
 }
 
 export function unpack(o) {
-  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, heavy: Boolean(o.hv), flinch: Boolean(o.fk), freeze: o.fz ?? 0, spId: o.sp ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0, dnd: Boolean(o.dn), dur: o.du ?? 0, mvi: o.mv ?? 0, mph: o.ph ?? 0, mtl: o.tl ?? 0, weapon: WEAPON_IDS[o.w] ?? 'sword', aim: o.am ?? 0, conn: 0, arrows: Array.isArray(o.ar) ? o.ar.map((a) => ({ x0: a[0], y0: a[1], dir: a[2] < 0 ? -1 : 1, age: a[3], id: a[4], speed: a[5], vy: a[6], ...(a[7] ? { eth: a[7] } : {}) })) : [], chariot: Array.isArray(o.cr) ? { x0: o.cr[0], y: o.cr[1], dir: o.cr[2] < 0 ? -1 : 1, age: o.cr[3], id: o.cr[4] } : null };
+  return { id: o.id, x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.fc, state: STATES[o.s] ? o.s : 'idle', t: o.t, atkId: o.a, fallId: o.fl ?? 0, specialLv: o.lv ?? 0, heavy: Boolean(o.hv), flinch: Boolean(o.fk), freeze: o.fz ?? 0, spId: o.sp ?? 0, grounded: Boolean(o.g), invuln: o.iv ?? 0, dnd: Boolean(o.dn), dur: o.du ?? 0, mvi: o.mv ?? 0, mph: o.ph ?? 0, mtl: o.tl ?? 0, weapon: WEAPON_IDS[o.w] ?? 'sword', aim: o.am ?? 0, burn: Boolean(o.bn), conn: 0, arrows: Array.isArray(o.ar) ? o.ar.map((a) => ({ x0: a[0], y0: a[1], dir: a[2] < 0 ? -1 : 1, age: a[3], id: a[4], speed: a[5], vy: a[6], ...(a[7] ? { eth: a[7] } : {}) })) : [], chariot: Array.isArray(o.cr) ? { x0: o.cr[0], y: o.cr[1], dir: o.cr[2] < 0 ? -1 : 1, age: o.cr[3], id: o.cr[4] } : null };
 }

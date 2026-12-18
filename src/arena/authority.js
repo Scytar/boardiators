@@ -88,6 +88,8 @@ export class Authority {
     this.seenFalls = new Map();
     this.seenSpecials = new Map();
     this.nextRegen = 0;
+    this.flameCount = new Map(); // `by>victim` → { n, until }: the flame thrower's hits on one target (five ignite it)
+    this.burns = new Map(); // victim id → { by, ratio, until, next }: ignited fighters, burning once a second
     // campaign: the stage we are simulating, enemies on the field, who was down, and boss summons
     this.stage = s.campaign?.stage ?? -1;
     this.spawned = 0;
@@ -483,7 +485,29 @@ export class Authority {
         const dmg = hit.blocked ? Math.max(1, Math.round(calc.dmg * PHYS.blockFactor)) : calc.dmg; // a blocked arrow: 30% of the damage
         const VF = this.fighters.get(hit.victim)?.f;
         const knockdown = hit.knockdown || (!hit.blocked && VF && chargeBreaks(VF)); // breaking a charge knocks down too (it finishes a Fatal fighter)
+        if (hit.kind === 'flame' && !hit.blocked) { // five flame hits on one target within two seconds ignite it
+          const key = `${hit.by}>${hit.victim}`;
+          let c = this.flameCount.get(key);
+          if (!c || now > c.until) c = { n: 0, until: now + 2000 / TIME_SCALE };
+          c.n += 1;
+          this.flameCount.set(key, c);
+          if (c.n === 5) {
+            this.flameCount.delete(key);
+            this.burns.set(hit.victim, { by: hit.by, ratio: hit.ratio * PHYS.burnShare, until: now + 3000 / TIME_SCALE, next: now + 1000 / TIME_SCALE });
+          }
+        }
         this.dispatch({ type: 'hit', by: hit.by, victim: hit.victim, dir: hit.dir, dmg, crit: calc.crit, knockdown, kind: hit.kind, fx: hit.fx, blocked: hit.blocked });
+        this.onState();
+      }
+    }
+    for (const [vid, b] of this.burns) { // ignited fighters burn: once a second, a share of the flame's damage ratio
+      const VF = this.fighters.get(vid)?.f;
+      if (!this.player(vid)?.alive || now > b.until) { this.burns.delete(vid); if (VF) VF.burn = false; continue; }
+      if (VF) VF.burn = true;
+      if (now >= b.next) {
+        b.next += 1000 / TIME_SCALE;
+        const calc = computeDamage(b.ratio, this.player(b.by)?.stats, this.player(vid)?.stats);
+        this.dispatch({ type: 'hit', by: b.by, victim: vid, dir: 1, dmg: calc.dmg, crit: false, knockdown: false, kind: 'burn' });
         this.onState();
       }
     }

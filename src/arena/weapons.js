@@ -167,24 +167,30 @@ export const WEAPONS = Object.freeze({
   // MP skills are placeholders (the sword's) until the scepter gets its own.
   scepter: {
     name: 'Scepter', icon: '🔮', blurb: 'Magic: a long two-hit thrust; blink slash, earth spikes, a shockwave; a dash that phases through, a firebolt, an ice spear from the air.',
-    skills: ['special', 'sweeping', 'chariot'], untargetable: ['special', 'sweeping', 'leaping', 'plunging', 'dashing', 'jump-dashing'], phaseDash: true,
+    skills: ['flame', 'lightning', 'meteor'], untargetable: ['leaping', 'plunging', 'dashing', 'jump-dashing'], phaseDash: true,
     combo: ['attacking', 'attacking-2'],
     branchNames: { up: 'Blink slash', down: 'Earth spikes', early: 'Shockwave', late: 'Shockwave' },
     moves: {
-      // two thrusts forward, reaching further than the spear, no knockdown
-      attacking: { time: 0.42, active: [0.12, 0.2], fwd: [-8, 200], up: 1.0, down: -0.1, ratio: 80, lunge: 60, knockdowns: false, knockdownsInAir: false },
-      'attacking-2': { time: 0.42, active: [0.12, 0.2], fwd: [-8, 200], up: 1.0, down: -0.1, ratio: 80, lunge: 60, knockdowns: false, knockdownsInAir: false },
-      // up: a slash, and a blink forward past its reach (medium recovery after it)
-      'branch-up': { time: 0.8, lunge: 0, blink: { at: 0.2, dist: 260 }, hits: [{ at: [0.1, 0.22], fwd: [-10, 190], up: 1.3, down: 0.1, ratio: 90, knockdowns: false, knockdownsInAir: false, fx: { up: 500, rec: 0.7 } }] },
-      // down: the ground is punched, spikes come up in front: close enemies, a knockdown; a small recovery
-      'branch-down': { time: 0.75, lunge: 0, hits: [{ at: [0.3, 0.42], fwd: [-10, 130], up: 0.8, down: 0, ratio: 130, knockdowns: true, knockdownsInAir: false, fx: { push: 500 } }] },
-      // early / late dash: an air shockwave that throws enemies far, little damage
+      // telekinetic double slash: slower, hits harder, reaches past the spear, but not right up against the caster
+      attacking: { time: 0.6, active: [0.22, 0.36], fwd: [40, 250], up: 1.0, down: -0.1, ratio: 120, lunge: 40, knockdowns: false, knockdownsInAir: false },
+      'attacking-2': { time: 0.6, active: [0.22, 0.36], fwd: [40, 250], up: 1.0, down: -0.1, ratio: 120, lunge: 40, knockdowns: false, knockdownsInAir: false },
+      // up: a teleport only, no attack; the blink is past the slash's reach (medium recovery)
+      'branch-up': { time: 0.8, lunge: 0, blink: { at: 0.2, dist: 260 }, hits: [] },
+      // down: earth spikes both sides of the caster, knock down
+      'branch-down': { time: 0.75, lunge: 0, hits: [{ at: [0.3, 0.42], fwd: [-130, 130], up: 0.8, down: 0, ratio: 130, knockdowns: true, knockdownsInAir: false, fx: { push: 500 } }] },
+      // early / late dash: an air shockwave that throws enemies far, little damage, no knockdown
       'branch-early': { time: 0.7, dashes: true, lunge: 700, slide: 0.35, hits: [{ at: [0.12, 0.3], fwd: [0, 260], up: 2.2, down: -0.5, ratio: 35, knockdowns: false, knockdownsInAir: false, fx: { push: 1400 } }] },
       'branch-late': { time: 0.5, dashes: true, lunge: 900, slide: 0.5, hits: [{ at: [0.05, 0.2], fwd: [0, 260], up: 2.2, down: -0.5, ratio: 35, knockdowns: false, knockdownsInAir: false, fx: { push: 1400 } }] },
-      // dash attack: the phasing stops, and a firebolt flies the other way (the bow's dash attack in reverse)
-      'dash-attacking': { time: 0.7, active: [0.1, 0.3], fwd: [-10, 90], up: 1.0, down: 0, ratio: 60, lunge: 0, knockdowns: false, knockdownsInAir: false, shoot: [{ at: 0.12, angle: 0, speed: 900, ratio: 120, eth: 3, back: true, up: 0.6 }] },
-      // jump attack: a diagonal ice spear down that knocks down
-      'jump-attacking': { time: 0.5, active: [0.08, 0.22], fwd: [-10, 60], up: 1.0, down: 0.3, ratio: 60, knockdowns: false, knockdownsInAir: false, shoot: [{ at: 0.1, angle: 50, speed: 900, ratio: 110, eth: 4, knockdowns: true, up: 0.8 }] },
+      // dash attack: the phasing stops; the sprite turns to face the firebolt's way, and keeps the dash's momentum forward
+      'dash-attacking': { time: 0.7, backwards: true, active: [0.1, 0.3], fwd: [-10, 90], up: 1.0, down: 0, ratio: 60, lunge: 320, slide: 0.6, knockdowns: false, knockdownsInAir: false, shoot: [{ at: 0.12, angle: 0, speed: 900, ratio: 120, eth: 3, finish: true, up: 0.6 }] },
+      // skill 1: a short flame thrower up front, ten small hits over two seconds; five on one target ignite it
+      flame: { time: 2, lunge: 0, hits: Array.from({ length: 10 }, (_, i) => ({ at: [+(0.2 + i * 0.18).toFixed(2), +(0.3 + i * 0.18).toFixed(2)], fwd: [0, 170], up: 1.0, down: 0, ratio: 30, kind: 'flame', knockdowns: false, knockdownsInAir: false, fx: { push: 60, rec: 0.25 } })) },
+      // skill 2: five seconds of bolts along the aim (up and down while it lasts); each one can finish a Fatal fighter
+      lightning: { time: 5, aim: true, lunge: 0, shoot: Array.from({ length: 20 }, (_, i) => ({ at: +(0.1 + i * 0.25).toFixed(2), angle: 'aim', speed: 1400, ratio: 45, eth: 5, finish: true, unblockable: true, up: 0.62 })) },
+      // skill 3: a second of channel, then twenty meteors fall across the whole arena (their places are fixed by index, so every client agrees)
+      meteor: { time: 3.6, lunge: 0, shoot: Array.from({ length: 20 }, (_, i) => ({ at: +(1 + i * 0.12).toFixed(2), sx: +((i * 0.6180339) % 1).toFixed(4), sy: -700, angle: 90, speed: 900, ratio: 70, eth: 6, finish: true, unblockable: true })) },
+      // jump attack: an ice spear thrown diagonally down; no knockdown
+      'jump-attacking': { time: 0.5, active: [0.08, 0.22], fwd: [-10, 60], up: 1.0, down: 0.3, ratio: 60, knockdowns: false, knockdownsInAir: false, shoot: [{ at: 0.1, angle: 50, speed: 900, ratio: 110, eth: 4, up: 0.8 }] },
     },
   },
   bow: {

@@ -147,6 +147,9 @@ function movePose(state, p, weapon, base) {
       switch (state) {
         case 'attacking': case 'attacking-2': case 'branch-down': return T(STAB);
         case 'branch-up': return T(OVERHEAD);
+        case 'flame': return T(STAB);
+        case 'lightning': return T(SPEAR_AIM);
+        case 'meteor': return T(OVERHEAD);
         case 'branch-early': case 'branch-late': case 'dash-attacking': return T(DASH_ATTACK);
         case 'jump-attacking': return T(JUMP_ATTACK);
         default: return null;

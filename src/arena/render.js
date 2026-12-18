@@ -334,6 +334,13 @@ export function createRenderer(canvas) {
     drawOverhead({ f, player, me, say }, player.kind ? f.y - ((creatureSheets[player.kind] ? SHEET_HEIGHT : CREATURE_HEIGHT)[player.kind] ?? PHYS.height) : y);
   }
 
+  /** Opacity through a phasing dash: fades down over the first 0.05 s, stays see-through, and fades back in over the last 0.05 s. */
+  function dashPhaseAlpha(f) {
+    const dur = PHYS.dashTime;
+    const edge = Math.min(1, f.t / 0.05, (dur - f.t) / 0.05);
+    return 1 - 0.7 * Math.max(0, edge);
+  }
+
   /** The paper-doll fighter, in sprite pixels with the feet at (0, 0): drawSprite's transform applies. `ring`: its outline colour. */
   function paperDollPaint(f, color, time, ring) {
     const span = f.state === 'knocked-down' ? f.dur || 1 : attacksOf(f)[f.state]?.time || 0.6;
@@ -399,13 +406,15 @@ export function createRenderer(canvas) {
     const sheet = sprites.sheetFor(player.color);
     g.save();
     g.imageSmoothingEnabled = false;
-    g.globalAlpha = blink ? 0.4 : 1;
+    g.globalAlpha = (blink ? 0.4 : 1) * phase;
     g.translate(Math.round(f.x), Math.round(f.y));
     g.scale(f.facing < 0 ? -SCALE : SCALE, SCALE);
     // an outline says who is who: white = you, blue = allies, red = enemies (baked in: no filters at draw time)
     const ring = OUTLINE[rel];
     const pd = paperDoll; // the paper doll draws every weapon (see paperdoll.js)
     const src = pd || (!ring && !f.freeze) ? sheet : bakedSheet(sheet, ring, f.freeze > 0);
+    // a phasing dash (the scepter's) fades the fighter out and back in, so the ghosting reads clearly
+    const phase = f.weapon === 'scepter' && (f.state === 'dashing' || f.state === 'jump-dashing') ? dashPhaseAlpha(f) : 1;
     const paint = () => (pd ? paperDollPaint(f, player.color, time, ring) : g.drawImage(src, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H));
     paint();
     if ((f.state === 'hit-recovery' || f.state === 'downed') && f.t < 0.1) {
@@ -553,9 +562,9 @@ export function createRenderer(canvas) {
   };
   // The scepter: thrusts are long thin stabs, the blink slash a fast arc, the ice spear's stab goes down, the shockwave a ring
   const SCEPTER_SLASHES = {
-    attacking: { stab: true, reach: 200, up: 0.5 },
-    'attacking-2': { stab: true, reach: 200, up: 0.5 },
-    'branch-up': { from: 70, to: -130, r: 110, fwd: 4, up: 0.6 }, // the slash; the blink itself is drawn in drawBlink
+    // the telekinetic double slash: two wide arcs, the second mirrored
+    attacking: { from: -70, to: 70, r: 150, ry: 36, fwd: 0, up: 0.5 },
+    'attacking-2': { from: 70, to: -70, r: 150, ry: 36, fwd: 0, up: 0.5 },
     'branch-early': { from: -120, to: 240, r: 96, ry: 40, fwd: 0, up: 0.55, spin: true },
     'branch-late': { from: 180, to: -180, r: 100, ry: 22, fwd: 0, up: 0.5, spin: true },
     'jump-attacking': { stab: true, reach: 120, up: 0.7, ang: 50 },
@@ -629,7 +638,37 @@ export function createRenderer(canvas) {
     }
     g.restore();
   }
+  /** The scepter's flame thrower: a cone of flames in front, flickering, for the skill's two seconds. */
+  function drawFlame(f) {
+    if (f.t < 0 || f.t > 2) return;
+    g.save();
+    g.globalAlpha = 0.85;
+    for (let i = 0; i < 9; i++) {
+      const x = f.x + f.facing * (30 + i * 16 + 4 * Math.sin(f.t * 20 + i));
+      const y = f.y - PHYS.height * 0.55 + Math.sin(f.t * 12 + i) * 4;
+      const h = 22 + 8 * Math.sin(f.t * 16 + i * 2);
+      g.fillStyle = i % 2 ? '#ff9a2a' : '#ffd05a';
+      g.beginPath(); g.moveTo(x - 10, y + 12); g.lineTo(x, y - h); g.lineTo(x + 10, y + 12); g.closePath(); g.fill();
+    }
+    g.restore();
+  }
+
+  /** An ignited fighter: small flames licking around the body, flickering. */
+  function drawBurning(f, time) {
+    g.save();
+    g.globalAlpha = 0.9;
+    for (let i = 0; i < 3; i++) {
+      const x = f.x + (i - 1) * 9;
+      const y = f.y - PHYS.height * 0.3 - Math.abs(Math.sin(time / 90 + i)) * 10;
+      g.fillStyle = i === 1 ? '#ffd05a' : '#ff7a2a';
+      g.beginPath(); g.arc(x, y, 4 + (i % 2), 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
+  }
+
   function drawSlash(f, color) {
+    if (f.burn) drawBurning(f, performance.now());
+    if (f.weapon === 'scepter' && f.state === 'flame') drawFlame(f);
     const w = f.weapon ?? 'sword';
     if (w === 'scepter' && f.state === 'branch-down') return drawSpikes(f, color);
     const sl = (w === 'sword' ? SLASHES : w === 'axe' ? AXE_SLASHES : w === 'spear' ? SPEAR_SLASHES : w === 'bow' ? BOW_SLASHES : w === 'scepter' ? SCEPTER_SLASHES : null)?.[f.state];
@@ -812,18 +851,20 @@ export function createRenderer(canvas) {
     g.fillStyle = '#b08a5a';
     g.strokeStyle = color;
     g.lineWidth = 2;
-    for (let i = 0; i < 4; i++) {
-      const d = 40 + i * 28; // distance in front of the caster
-      const h = (34 - i * 5) * rise;
-      const x = f.x + f.facing * d;
-      const y = groundAt(x)?.y ?? f.y;
-      g.beginPath();
-      g.moveTo(x - 9, y);
-      g.lineTo(x, y - h);
-      g.lineTo(x + 9, y);
-      g.closePath();
-      g.fill();
-      g.stroke();
+    for (const side of [1, -1]) { // both sides of the caster
+      for (let i = 0; i < 4; i++) {
+        const d = 40 + i * 28; // distance from the caster
+        const h = (64 - i * 9) * rise; // taller than before
+        const x = f.x + side * d;
+        const y = groundAt(x)?.y ?? f.y;
+        g.beginPath();
+        g.moveTo(x - 10, y);
+        g.lineTo(x, y - h);
+        g.lineTo(x + 10, y);
+        g.closePath();
+        g.fill();
+        g.stroke();
+      }
     }
     g.restore();
   }
@@ -887,6 +928,29 @@ export function createRenderer(canvas) {
       g.translate(hx, hy);
       g.scale(a.dir, 1);
       g.rotate(Math.atan2(arrowVy(a), Math.abs(a.speed))); // it points where it's going: nose down as it falls
+      if (a.eth === 5) { // lightning: a jagged bolt along its way, its kink pattern fixed by its id
+        const [len] = arrowSize(a);
+        g.strokeStyle = '#fff6b0';
+        g.lineWidth = 3;
+        g.lineCap = 'round';
+        g.lineJoin = 'round';
+        g.beginPath();
+        g.moveTo(-len, 0);
+        for (let k = 1; k <= 6; k++) g.lineTo(-len + (len / 6) * k, (k % 2 ? 1 : -1) * (5 + ((a.id * 7 + k * 13) % 5)));
+        g.stroke();
+        g.restore();
+        continue;
+      }
+      if (a.eth === 6) { // a meteor: a burning rock with a fiery trail behind it (up, once it's falling)
+        g.fillStyle = 'rgba(255,140,40,0.4)';
+        g.beginPath(); g.moveTo(-110, 0); g.lineTo(-8, -18); g.lineTo(-8, 18); g.closePath(); g.fill();
+        g.fillStyle = '#5a2a14';
+        g.beginPath(); g.arc(0, 0, 16, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#ff7a2a';
+        g.beginPath(); g.arc(0, 0, 9, 0, Math.PI * 2); g.fill();
+        g.restore();
+        continue;
+      }
       if (a.eth === 3 || a.eth === 4) { // the scepter's magic: a firebolt (a glowing orb with a flame trail), an ice spear (a cold blue shard)
         const [len, h] = arrowSize(a);
         const fire = a.eth === 3;

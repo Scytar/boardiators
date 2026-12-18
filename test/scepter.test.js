@@ -44,18 +44,22 @@ test('scepter: the blink slash teleports the caster forward past its reach, kept
   assert.equal(f.blinked, true);
 });
 
-test('scepter: the dash attack stops the phasing and throws a firebolt the other way', () => {
+test('scepter: the dash attack turns the sprite to the firebolt, keeps the dash momentum, and the bolt can finish a Fatal fighter', () => {
   const f = as('scepter', 600);
-  f.facing = 1;
+  f.dashDir = 1; // a dash to the right, then the attack: the sprite faces left, the bolt goes left
+  f.facing = -1;
   f.state = 'dash-attacking'; f.t = 0;
+  run(f, I(), 1);
   let shot = null;
   for (let i = 0; i < secs(0.5) && !shot; i++) { run(f, I()); shot = f.arrows?.[0] ?? null; }
   assert.ok(shot, 'a firebolt was fired');
   assert.equal(shot.eth, 3, 'the firebolt is the magic shape');
-  assert.equal(shot.dir, -1, 'fired behind the caster');
+  assert.equal(shot.dir, -1, 'fired the way the sprite faces');
+  assert.equal(shot.kd, false, 'no knockdown on its own');
+  assert.equal(shot.fin, true, 'but it finishes a Fatal fighter');
 });
 
-test('scepter: the jump attack throws a diagonal ice spear that knocks down', () => {
+test('scepter: the jump attack throws a diagonal ice spear with no knockdown', () => {
   const f = as('scepter', 600);
   f.y = WORLD.floorY - 200;
   f.facing = 1;
@@ -64,7 +68,7 @@ test('scepter: the jump attack throws a diagonal ice spear that knocks down', ()
   for (let i = 0; i < secs(0.5) && !spear; i++) { run(f, I()); spear = f.arrows?.[0] ?? null; }
   assert.ok(spear, 'an ice spear was thrown');
   assert.equal(spear.eth, 4, 'the ice spear shape');
-  assert.equal(spear.kd, true, 'it knocks down');
+  assert.equal(spear.kd, false, 'no knockdown');
 });
 
 test('axe: the heavy down strike shockwave covers the whole arena', () => {
@@ -85,4 +89,30 @@ test('axe: the high jump keeps its level when coming down, even over a platform 
   }
   assert.ok(dived, 'the jump went on to the dive');
   assert.equal(f.y, level, 'the dive lands at the level it started from');
+});
+
+test('scepter skills: a flame thrower of ten hits, a five-second lightning on the aim, meteors over the arena after a channel', async () => {
+  const { stepProjectiles } = await import('../src/arena/sim.js');
+  const t = attacksOf({ weapon: 'scepter' });
+  assert.deepEqual(WEAPONS.scepter.skills, ['flame', 'lightning', 'meteor']);
+  assert.equal(t.flame.wins.length, 10, 'ten flame hits');
+  assert.ok(t.flame.wins.every((w) => w.kind === 'flame' && w.knockdowns === false), 'flame hits: no knockdown, tagged for the ignite count');
+  assert.equal(t.flame.time, 2, 'two seconds');
+  assert.equal(t.lightning.time, 5, 'five seconds');
+  assert.equal(t.lightning.aim, true, 'aimable while it lasts');
+  assert.ok(t.lightning.shoot.every((s) => s.angle === 'aim' && s.eth === 5 && s.finish === true), 'every bolt follows the aim and can finish a Fatal fighter');
+  assert.ok(t.lightning.shoot.every((s) => s.unblockable === true), 'lightning can\'t be blocked');
+  assert.equal(t.meteor.shoot.length, 20, 'twenty meteors');
+  assert.ok(t.meteor.shoot.every((s) => s.eth === 6 && s.sx >= 0 && s.sx < 1 && s.sy < 0), 'meteors start over the arena at fixed places');
+  assert.ok(t.meteor.shoot[0].at >= 1, 'a one-second channel first');
+  assert.ok(t.meteor.shoot.every((s) => s.unblockable === true), 'meteors can\'t be blocked');
+  assert.ok(new Set(t.meteor.shoot.map((s) => s.sx)).size > 10, 'spread across the arena');
+});
+
+test('scepter meteors fall to the ground and are gone there', async () => {
+  const { stepProjectiles } = await import('../src/arena/sim.js');
+  const f = as('scepter', 600);
+  f.arrows = [{ id: 1, x0: 600, y0: -700, dir: 1, speed: 0, vy: 900, age: 0, ratio: 70, kd: false, kdAir: false, fin: true, eth: 6 }];
+  for (let i = 0; i < secs(2) && f.arrows.length; i++) stepProjectiles(f, SIM_DT);
+  assert.equal(f.arrows.length, 0, 'the meteor hit the ground and was removed');
 });

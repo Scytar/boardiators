@@ -472,14 +472,14 @@ const handlers = {
     if (now < s.startsAt) return 'Not started';
     const a = entityById(s, by);
     const v = entityById(s, victim);
-    if (!a || !v?.alive || a.id === v.id || (!a.alive && !['arrow', 'chariot'].includes(kind))) return 'Invalid hit'; // a dead fighter's arrows and chariot still count
+    if (!a || !v?.alive || a.id === v.id || (!a.alive && !['arrow', 'chariot', 'burn'].includes(kind))) return 'Invalid hit'; // a dead fighter's arrows and chariot still count
     if (s.campaign && isEnemyId(a.id) === isEnemyId(v.id)) return 'No friendly fire';
     if (allies(s, a.id, v.id)) return 'No friendly fire';
     if (s.campaign && s.campaign.phase !== 'fight' && s.campaign.phase !== 'clear') return 'Not fighting';
     const k = ['sweep', 'pin', 'chariot'].includes(kind) ? kind : undefined;
     const damage = k === 'sweep' ? 0 : clamp(Math.round(Number(dmg)) || 1, 1, MAX_HIT);
     const isCrit = damage > 0 && crit === true;
-    const blk = blocked === true && kind === 'arrow'; // (the referee already scaled the damage; a block never knocks down)
+    const blk = blocked === true && (kind === 'arrow' || kind === 'flame'); // (the referee already scaled the damage; a block never knocks down)
     const down = !blk && (knockdown === true || k === 'sweep' || k === 'pin'); // this blow knocks the victim down
     const enemy = isEnemyId(v.id);
     v.hp = Math.max(0, v.hp - damage);
