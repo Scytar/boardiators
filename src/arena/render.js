@@ -404,6 +404,8 @@ export function createRenderer(canvas) {
     else heldFrames.delete(f.id);
     const { row, col } = fr;
     const sheet = sprites.sheetFor(player.color);
+    // a phasing dash (the scepter's) fades the fighter out and back in, so the ghosting reads clearly
+    const phase = f.weapon === 'scepter' && (f.state === 'dashing' || f.state === 'jump-dashing') ? dashPhaseAlpha(f) : 1;
     g.save();
     g.imageSmoothingEnabled = false;
     g.globalAlpha = (blink ? 0.4 : 1) * phase;
@@ -413,8 +415,6 @@ export function createRenderer(canvas) {
     const ring = OUTLINE[rel];
     const pd = paperDoll; // the paper doll draws every weapon (see paperdoll.js)
     const src = pd || (!ring && !f.freeze) ? sheet : bakedSheet(sheet, ring, f.freeze > 0);
-    // a phasing dash (the scepter's) fades the fighter out and back in, so the ghosting reads clearly
-    const phase = f.weapon === 'scepter' && (f.state === 'dashing' || f.state === 'jump-dashing') ? dashPhaseAlpha(f) : 1;
     const paint = () => (pd ? paperDollPaint(f, player.color, time, ring) : g.drawImage(src, col * FRAME_W, row * FRAME_H, FRAME_W, FRAME_H, -ANCHOR.x, -ANCHOR.y, FRAME_W, FRAME_H));
     paint();
     if ((f.state === 'hit-recovery' || f.state === 'downed') && f.t < 0.1) {
